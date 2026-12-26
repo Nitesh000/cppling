@@ -1,0 +1,24 @@
+id = "01_basics"
+title = "Basics"
+part = "Foundations"
+summary = 'Programs, variables, types and printing. Everything else in C++ is built from these pieces, so take your time here.'
+
+[[exercise]]
+id = "hello"
+dir = "01_hello"
+title = "Hello, C++!"
+kind = "fix"
+mode = "run"
+level = 1
+edit = ["hello.cpp"]
+concepts = ["int main()", "std::cout", "statements"]
+docs = ["https://en.cppreference.com/w/cpp/language/main_function", "https://en.cppreference.com/w/cpp/io/cout"]
+hints = [
+  'Read the first error only. It names the file, the line and the column where the compiler got confused.',
+  'Every statement in C++ ends with a semicolon. One of the two printing lines has none.',
+  'After that, look at the name in front of the second `<<`. Everything from the standard library starts with `std::`.',
+]
+expect = '''
+Hello, C++!
+Let's build something fast.
+'''

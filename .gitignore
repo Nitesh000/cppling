@@ -1,0 +1,7 @@
+.cppling/
+_site/
+/build/
+*.o
+compile_commands.json
+.cache/
+.DS_Store

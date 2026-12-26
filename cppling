@@ -1,0 +1,65 @@
+#!/bin/sh
+# Starts cppling. The first time, and after an update, it compiles the program
+# first (a few seconds). All it needs is a C++23 compiler.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink "$self")
+    case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+bin=$root/.cppling/bin/cppling
+stamp=$root/.cppling/bin/compiler
+
+find_compiler() {
+    for c in ${CPPLING_CXX:-} g++-15 g++-14 g++ g++-13 clang++-21 clang++-20 clang++-19 clang++ c++; do
+        command -v "$c" >/dev/null 2>&1 || continue
+        if printf '#include <expected>\n#include <format>\nstd::expected<int,int> e = 1; auto s = std::format("{}", 1);\nint main() {}\n' |
+            "$c" -std=c++23 -x c++ -fsyntax-only - >/dev/null 2>&1; then
+            echo "$c"
+            return
+        fi
+    done
+}
+
+if [ ! -x "$bin" ] || [ ! -f "$stamp" ] || [ -n "$(find "$root/src" -type f -newer "$bin" -print 2>/dev/null | head -n 1)" ] ||
+    { [ -n "${CPPLING_CXX:-}" ] && [ "$CPPLING_CXX" != "$(cat "$stamp")" ]; }; then
+    cxx=$(find_compiler)
+    if [ -z "$cxx" ]; then
+        cat >&2 <<'MSG'
+cppling needs a C++23 compiler: GCC 13 or newer, or Clang 19 or newer.
+
+  Ubuntu 24.04 / Debian 13   sudo apt install g++
+  Fedora                     sudo dnf install gcc-c++
+  Arch                       sudo pacman -S gcc
+  macOS                      xcode-select --install   (Xcode 16 or newer), or: brew install gcc
+  Windows                    use WSL (wsl --install), then the Ubuntu line
+
+If you have one under another name: CPPLING_CXX=/path/to/g++ ./cppling
+MSG
+        exit 1
+    fi
+    echo "Building cppling with $cxx (only this once)..." >&2
+    work=$root/.cppling/bin/build.$$
+    mkdir -p "$work"
+    trap 'rm -rf "$work"' EXIT INT TERM
+    pids=
+    for src in $(cd "$root/src" && find . -name '*.cpp'); do
+        obj=$work/o$(echo "$src" | tr '/' '_').o
+        "$cxx" -std=c++23 -O1 -I"$root/src" -c "$root/src/$src" -o "$obj" &
+        pids="$pids $!"
+    done
+    ok=1
+    for p in $pids; do wait "$p" || ok=0; done
+    [ $ok = 1 ] || { echo "cppling could not be built. Please report this: https://github.com/Nitesh000/cppling/issues" >&2; exit 1; }
+    "$cxx" "$work"/*.o -pthread -o "$work/cppling"
+    mv "$work/cppling" "$bin"
+    echo "$cxx" >"$stamp"
+    rm -rf "$work"
+    trap - EXIT INT TERM
+fi
+
+CPPLING_CXX=${CPPLING_CXX:-$(cat "$stamp")}
+CPPLING_ROOT=$root
+export CPPLING_CXX CPPLING_ROOT
+exec "$bin" "$@"
