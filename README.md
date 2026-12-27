@@ -1,13 +1,13 @@
 <div align="center">
 
-```text
+<table><tr><td align="left"><pre>
     _______                        _ _
    / O   O \       ___ _ __  _ __ | (_)_ __   __ _
 +_/   \_/   \_+   / __| '_ \| '_ \| | | '_ \ / _` |
   \   C++   /    | (__| |_) | |_) | | | | | | (_| |
    \_______/      \___| .__/| .__/|_|_|_| |_|\__, |
      d   b            |_|   |_|              |___/
-```
+</pre></td></tr></table>
 
 ### Learn C++ by fixing small programs, in your own editor
 
