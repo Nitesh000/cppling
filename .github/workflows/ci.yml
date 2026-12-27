@@ -28,7 +28,7 @@ jobs:
 
   # Splits the chapters over parallel jobs, a few per job.
   chapters:
-    if: github.repository == 'Nitesh000/cppling'
+    if: github.event_name != 'workflow_dispatch' && github.repository == 'Nitesh000/cppling'
     runs-on: ubuntu-24.04
     outputs:
       groups: ${{ steps.split.outputs.groups }}

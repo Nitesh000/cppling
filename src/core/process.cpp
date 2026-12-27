@@ -15,6 +15,9 @@
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+
+extern char** environ;
 
 namespace cppling {
 
@@ -39,6 +42,17 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
     for (auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
 
+    // The environment is put together before fork. Afterwards the child must not
+    // allocate memory: another thread may have held the allocator's lock.
+    std::vector<char*> env;
+    for (char** e = environ; *e; ++e) {
+        std::string_view name(*e);
+        name = name.substr(0, name.find('=') + 1);
+        if (std::ranges::none_of(o.env, [&](auto& added) { return added.starts_with(name); })) env.push_back(*e);
+    }
+    for (auto& e : o.env) env.push_back(const_cast<char*>(e.c_str()));
+    env.push_back(nullptr);
+
     auto start = clock::now();
     pid_t pid = fork();
     if (pid < 0) throw std::runtime_error("cannot start a process");
@@ -51,7 +65,7 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
 #ifdef __linux__
         if (o.fixed_addresses) personality(ADDR_NO_RANDOMIZE);
 #endif
-        for (auto& e : o.env) putenv(const_cast<char*>(e.c_str()));
+        environ = env.data();
         if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) _exit(126);
         execvp(args[0], args.data());
         int code = errno;

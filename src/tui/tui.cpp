@@ -1,6 +1,7 @@
 #include "tui/tui.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <functional>
@@ -110,7 +111,7 @@ string fingerprint(const fs::path& dir) {
         if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".cc" && ext != ".cppm" && ext != ".txt" && ext != ".cmake" && ext != ".in" && ext != ".json") continue;
         auto size = it->file_size(gone);
         auto time = it->last_write_time(gone);
-        if (!gone) out += it->path().string() + " " + std::to_string(size) + " " + std::to_string(time.time_since_epoch().count()) + "\n";
+        if (!gone) out += it->path().string() + " " + std::to_string(size) + " " + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count()) + "\n";
     }
     return out;
 }
