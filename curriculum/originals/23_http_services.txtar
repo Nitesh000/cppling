@@ -1011,7 +1011,7 @@ TEST_CASE("with a real server that recovers") {
     auto a = send_with_retry(http_transport("127.0.0.1", server.port(), 2000ms), {"GET", "/"}, {.attempts = 10, .first_delay = 1ms}, [](auto) {});
     REQUIRE(a.has_value());
     CHECK(a->body == "back again");
-    CHECK(requests == 3);
+    CHECK(requests.load() == 3);
 }
 
 TEST_CASE("a server that never answers") {

@@ -2424,3 +2424,2780 @@ DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
     }                                               \
     static void function()
 #define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/05_load_balancer/load_balancer.hpp --
+// load_balancer: Capstone: a load balancer
+//
+// One server is never enough: it breaks, it needs updates, it gets too slow. So
+// clients connect to a load balancer, and it passes them on to one of many
+// equal servers, the BACKENDS. HAProxy, NGINX and Envoy do this for most of the
+// internet. Yours works on the level of TCP: it copies bytes in both directions
+// and doesn't care what they mean.
+//
+//     client ----\                      /---- backend 0
+//     client ------ [Proxy | Pool] ----------- backend 1   (broken: skipped)
+//     client ----/                      \---- backend 2
+//
+// The code has two halves. Pool decides which backend is next; it knows no sockets
+// and no real clock, so it's easy to test. Proxy moves the bytes.
+//
+// YOUR TASK, in stages:
+//
+//   1. pick with Policy::round_robin, weighted: a backend with weight 3 gets three
+//      times as many as one with weight 1, but not three in a row. "Smooth"
+//      weighted round robin, from NGINX: for each pick, add to the score of every
+//      candidate its weight. The highest score wins (the first one, if equal).
+//      Take the sum of the candidates' weights away from the winner's score.
+//   2. Policy::least_connections: the lowest active / weight wins (the first one,
+//      if equal). And max_active: a full backend is no candidate.
+//   3. Broken backends: after max_failures failed connections in a row, a
+//      backend is EJECTED: no candidate for `ejection` ms. Then one single
+//      connection may try. If it works, all is well again. If it fails, the
+//      backend is ejected at once, for twice as long as the last time.
+//   4. Health checks and draining. report_probe says whether a test worked: after
+//      2 bad ones in a row a backend is down, after 3 good ones in a row up again.
+//      drain takes a backend out of use for an update: no new connections, the old
+//      ones go on.
+//   5. Proxy::run: accept, pick, connect, copy in both directions, all in one
+//      thread with poll(). net.hpp has the socket parts.
+//   6. If connecting fails, tell the pool and try another backend, each at most
+//      once per client. If none is left, close the client's connection.
+//   7. Half-closed connections: if one side sends no more, pass that on
+//      (shutdown_write) after its last bytes, but keep the other direction open.
+//      And BACKPRESSURE: buffer at most about max_buffer bytes per direction. If the
+//      receiver is slow, stop reading from the sender.
+//   8. stop(): accept nobody new, serve the open connections to their end, return.
+//
+// Check it:  ./cppling check load_balancer
+// Stuck?     ./cppling hint load_balancer
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "net.hpp"
+
+using Millis = std::int64_t;
+
+enum class Policy { round_robin, least_connections };
+
+struct Backend {
+    std::uint16_t port = 0;
+    int weight = 1;
+    int max_active = 1'000'000;
+};
+
+struct PoolOptions {
+    Policy policy = Policy::round_robin;
+    int max_failures = 3;
+    Millis ejection = 1000;
+};
+
+class Pool {
+public:
+    Pool(std::vector<Backend> backends, PoolOptions options) : options_(options) {
+        // TODO: every backend needs some state next to its settings
+    }
+
+    // Chooses a backend for a new connection and counts it as active. Nothing
+    // if there is no candidate. Those in `except` are none.
+    std::optional<std::size_t> pick(Millis now, const std::set<std::size_t>& except = {}) {
+        // TODO
+        return std::nullopt;
+    }
+
+    // What became of a pick: connecting worked, or it failed (then the
+    // connection is no longer active).
+    void connected(std::size_t i) {
+        // TODO
+    }
+    void failed(std::size_t i, Millis now) {
+        // TODO
+    }
+
+    // A connection that had worked is over.
+    void closed(std::size_t i) {
+        // TODO
+    }
+
+    void report_probe(std::size_t i, bool ok) {
+        // TODO
+    }
+
+    void drain(std::size_t i) {
+        // TODO
+    }
+
+    int active(std::size_t i) const {
+        // TODO
+        return 0;
+    }
+
+    const Backend& backend(std::size_t i) const {
+        // TODO
+        static const Backend none;
+        return none;
+    }
+
+private:
+    PoolOptions options_;
+};
+
+class Proxy {
+public:
+    static constexpr std::size_t max_buffer = 64 * 1024;
+
+    Proxy(Pool& pool, std::function<Millis()> clock) : pool_(pool), clock_(std::move(clock)), listener_(net::listen_local()) {}
+
+    std::uint16_t port() const { return net::local_port(listener_); }
+
+    // Only one thread calls this. While it runs, nobody else uses the pool.
+    void run() {
+        // TODO: one connection has two sockets and two directions. A small
+        // struct for a direction (its buffer, "no more to come") saves a lot of code.
+    }
+
+    // May be called from any thread.
+    void stop() {
+        stopping_ = true;
+        wakeup_.notify();
+    }
+
+private:
+    Pool& pool_;
+    std::function<Millis()> clock_;
+    net::Fd listener_;
+    net::Wakeup wakeup_;
+    std::atomic<bool> stopping_ = false;
+};
+-- exercises/36_capstones/05_load_balancer/load_balancer_test.cpp --
+#include "load_balancer.hpp"
+
+#include <sys/time.h>
+
+#include <atomic>
+#include <future>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+std::vector<Backend> weights(const std::vector<int>& w) {
+    std::vector<Backend> out;
+    for (int weight : w) out.push_back({.port = 0, .weight = weight});
+    return out;
+}
+
+// Picks n times: "0120". A dash means that there was no candidate.
+std::string picks(Pool& pool, int n, Millis now = 0, const std::set<std::size_t>& except = {}) {
+    std::string out;
+    for (int i = 0; i < n; ++i) {
+        const auto choice = pool.pick(now, except);
+        out += choice ? static_cast<char>('0' + *choice) : '-';
+    }
+    return out;
+}
+
+// A blocking connection that gives up after 5 seconds of silence.
+struct Client {
+    net::Fd socket;
+    explicit Client(net::Fd fd) : socket(std::move(fd)) {
+        const timeval limit{5, 0};
+        ::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    }
+    explicit Client(std::uint16_t port) : Client(net::Fd(::socket(AF_INET, SOCK_STREAM, 0))) {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(port);
+        REQUIRE(::connect(socket.get(), reinterpret_cast<sockaddr*>(&address), sizeof address) == 0);
+    }
+    void send(std::string text) {
+        while (!text.empty())
+            if (net::write_some(socket, text) == net::Io::error) return;
+    }
+    void end() { net::shutdown_write(socket); }
+    // Reads n bytes, or until the other side ends.
+    std::string receive(std::size_t n = SIZE_MAX) {
+        std::string out;
+        while (out.size() < n) {
+            char chunk[65536];
+            const auto got = ::recv(socket.get(), chunk, std::min(sizeof chunk, n - out.size()), 0);
+            if (got < 0) return out + "(silence or error)";
+            if (got == 0) break;
+            out.append(chunk, static_cast<std::size_t>(got));
+        }
+        return out;
+    }
+};
+
+// A server that runs `serve` for each connection, in a thread of its own.
+struct TestServer {
+    net::Fd listener = net::listen_local();
+    std::atomic<int> connections = 0;
+    std::function<void(Client&)> serve;
+    std::atomic<bool> stopping = false;
+    std::vector<std::thread> threads;
+    std::thread acceptor;
+
+    explicit TestServer(std::function<void(Client&)> s) : serve(std::move(s)) {
+        acceptor = std::thread([this] {
+            while (!stopping) {
+                pollfd p{listener.get(), POLLIN, 0};
+                ::poll(&p, 1, 20);
+                const int fd = ::accept(listener.get(), nullptr, nullptr);
+                if (fd < 0) continue;
+                ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+                ++connections;
+                threads.emplace_back([this, fd] {
+                    Client c{net::Fd(fd)};
+                    serve(c);
+                });
+            }
+        });
+    }
+    ~TestServer() {
+        stopping = true;
+        acceptor.join();
+        for (auto& t : threads) t.join();
+    }
+    std::uint16_t port() const { return net::local_port(listener); }
+};
+
+// Says its name, then sends everything back.
+std::function<void(Client&)> echo(const std::string& name) {
+    return [name](Client& c) {
+        c.send(name + ":");
+        while (true) {
+            char chunk[4096];
+            const auto n = ::recv(c.socket.get(), chunk, sizeof chunk, 0);
+            if (n <= 0) return;
+            c.send(std::string(chunk, static_cast<std::size_t>(n)));
+        }
+    };
+}
+
+struct Running {
+    std::atomic<Millis> now = 0;
+    Pool pool;
+    Proxy proxy{pool, [this] { return now.load(); }};
+    std::thread thread;
+    Running(std::vector<Backend> backends, PoolOptions options) : pool(std::move(backends), options), thread([this] { proxy.run(); }) {}
+    ~Running() { stop(); }
+    void stop() {
+        proxy.stop();
+        if (thread.joinable()) thread.join();
+    }
+};
+
+// Taken, but nobody listens: connecting is refused, and no other program can get the port.
+std::uint16_t dead_port() {
+    static std::vector<net::Fd> bound;
+    bound.emplace_back(::socket(AF_INET, SOCK_STREAM, 0));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(::bind(bound.back().get(), reinterpret_cast<sockaddr*>(&address), sizeof address) == 0);
+    return net::local_port(bound.back());
+}
+
+}  // namespace
+
+STAGE(1, "round robin takes turns") {
+    Pool pool(weights({1, 1, 1}), {});
+    CHECK(picks(pool, 7) == "0120120");
+    CHECK(pool.active(0) == 3);
+    Pool none({}, {});
+    CHECK(picks(none, 1) == "-");
+}
+
+STAGE(1, "weighted round robin is smooth") {
+    Pool pool(weights({5, 1, 1}), {});
+    CHECK_MESSAGE(picks(pool, 14) == "00102000010200", "5 of 7 go to backend 0, but the others come in between");
+    Pool excluded(weights({1, 1, 1}), {});
+    CHECK(picks(excluded, 4, 0, {1}) == "0202");
+    CHECK(picks(excluded, 1, 0, {0, 1, 2}) == "-");
+}
+
+STAGE(2, "least connections") {
+    Pool pool(weights({1, 1, 1}), {.policy = Policy::least_connections});
+    CHECK(picks(pool, 3) == "012");
+    pool.connected(1);
+    pool.closed(1);
+    CHECK(pool.active(1) == 0);
+    CHECK_MESSAGE(picks(pool, 3) == "101", "first the empty one, then all are equal, then 1 and 2 have less than 0");
+    Pool weighted(weights({1, 3}), {.policy = Policy::least_connections});
+    CHECK_MESSAGE(picks(weighted, 8) == "01110111", "backend 1 can take three times as much");
+}
+
+STAGE(2, "full backends are left out") {
+    for (Policy policy : {Policy::round_robin, Policy::least_connections}) {
+        Pool pool({{.port = 0, .weight = 1, .max_active = 1}, {.port = 0, .weight = 1, .max_active = 2}}, {.policy = policy});
+        CHECK(picks(pool, 4) == "011-");
+        pool.connected(0);
+        pool.closed(0);
+        CHECK(picks(pool, 2) == "0-");
+    }
+}
+
+STAGE(3, "a broken backend is ejected") {
+    Pool pool(weights({1, 1}), {.policy = Policy::round_robin, .max_failures = 2, .ejection = 1000});
+    CHECK(picks(pool, 2, 0) == "01");
+    pool.failed(0, 0);
+    CHECK_MESSAGE(pool.active(0) == 0, "a failed connection isn't active");
+    pool.connected(1);
+    CHECK(picks(pool, 2, 0) == "01");
+    pool.connected(0);
+    CHECK(picks(pool, 1, 0) == "0");
+    pool.failed(0, 0);
+    CHECK_MESSAGE(picks(pool, 2, 0) == "10", "two failures, but one in between worked, so they aren't in a row");
+    pool.failed(0, 10);
+    CHECK_MESSAGE(picks(pool, 4, 10) == "1111", "that was the second in a row");
+    CHECK(picks(pool, 1, 1009, {1}) == "-");
+    CHECK_MESSAGE(picks(pool, 2, 1010, {1}) == "0-", "after 1000 ms, one connection may try, and only one");
+    pool.connected(0);
+    CHECK_MESSAGE(picks(pool, 3, 1010, {1}) == "000", "the trial worked");
+    pool.failed(0, 1020);
+    CHECK_MESSAGE(picks(pool, 1, 1020, {1}) == "0", "counting starts from zero again");
+}
+
+STAGE(3, "each failed trial doubles the time") {
+    Pool pool(weights({1}), {.policy = Policy::round_robin, .max_failures = 1, .ejection = 100});
+    Millis now = 0;
+    CHECK(picks(pool, 1, now) == "0");
+    pool.failed(0, now);
+    for (Millis wait : {100, 200, 400, 800}) {
+        CAPTURE(wait);
+        CHECK(picks(pool, 1, now + wait - 1) == "-");
+        now += wait;
+        CHECK(picks(pool, 1, now) == "0");
+        pool.failed(0, now);
+    }
+    now += 1600;
+    CHECK(picks(pool, 1, now) == "0");
+    pool.connected(0);
+    CHECK(picks(pool, 1, now) == "0");
+    pool.failed(0, now);
+    CHECK_MESSAGE(picks(pool, 1, now + 100) == "0", "after a success, the time begins at 100 again");
+}
+
+STAGE(3, "failures that come late don't make it longer") {
+    Pool pool(weights({1}), {.policy = Policy::round_robin, .max_failures = 2, .ejection = 100});
+    CHECK(picks(pool, 5, 0) == "00000");
+    for (int i = 0; i < 5; ++i) pool.failed(0, i);
+    CHECK(pool.active(0) == 0);
+    CHECK(picks(pool, 1, 100) == "-");
+    CHECK_MESSAGE(picks(pool, 1, 101) == "0", "it was ejected by the second failure, at 1. The others were already on their way");
+    pool.failed(0, 101);
+    CHECK(picks(pool, 1, 300) == "-");
+    CHECK(picks(pool, 1, 301) == "0");
+}
+
+STAGE(4, "health checks") {
+    Pool pool(weights({1, 1}), {});
+    pool.report_probe(0, false);
+    CHECK_MESSAGE(picks(pool, 2) == "01", "one bad probe isn't enough");
+    pool.report_probe(0, true);
+    pool.report_probe(0, false);
+    CHECK(picks(pool, 2) == "01");
+    pool.report_probe(0, false);
+    CHECK_MESSAGE(picks(pool, 2) == "11", "two bad ones in a row");
+    pool.report_probe(0, true);
+    pool.report_probe(0, true);
+    pool.report_probe(0, false);
+    pool.report_probe(0, true);
+    pool.report_probe(0, true);
+    CHECK_MESSAGE(picks(pool, 1) == "1", "never three good ones in a row");
+    pool.report_probe(0, true);
+    CHECK(picks(pool, 1, 0, {1}) == "0");
+}
+
+STAGE(4, "draining") {
+    Pool pool(weights({1, 1}), {});
+    CHECK(picks(pool, 2) == "01");
+    pool.connected(0);
+    pool.drain(0);
+    CHECK(picks(pool, 3) == "111");
+    CHECK_MESSAGE(pool.active(0) == 1, "the open connection goes on");
+    pool.closed(0);
+    CHECK_MESSAGE(pool.active(0) == 0, "now backend 0 can be switched off");
+}
+
+STAGE(5, "bytes go through in both directions") {
+    TestServer a(echo("a")), b(echo("b"));
+    Running r({{.port = a.port()}, {.port = b.port()}}, {});
+    for (const std::string name : {"a:", "b:", "a:", "b:"}) {
+        Client c(r.proxy.port());
+        CHECK_MESSAGE(c.receive(2) == name, "the server speaks first here, and the backends take turns");
+        c.send("hello");
+        CHECK(c.receive(5) == "hello");
+        c.send("again");
+        CHECK(c.receive(5) == "again");
+    }
+}
+
+STAGE(5, "many clients at the same time") {
+    TestServer a(echo("a"));
+    Running r({{.port = a.port()}}, {});
+    std::vector<Client> clients;
+    for (int i = 0; i < 40; ++i) clients.emplace_back(r.proxy.port());
+    for (auto& c : clients) CHECK(c.receive(2) == "a:");
+    for (std::size_t i = 0; i < clients.size(); ++i) clients[i].send("client " + std::to_string(10 + i));
+    for (std::size_t i = clients.size(); i-- > 0;) CHECK_MESSAGE(clients[i].receive(9) == "client " + std::to_string(10 + i), "every client should get its own bytes back");
+}
+
+STAGE(6, "clients don't notice a dead backend") {
+    TestServer b(echo("b"));
+    Running r({{.port = dead_port()}, {.port = b.port()}, {.port = dead_port()}}, {.policy = Policy::round_robin, .max_failures = 2, .ejection = 1000});
+    for (int i = 0; i < 10; ++i) {
+        CAPTURE(i);
+        Client c(r.proxy.port());
+        CHECK(c.receive(2) == "b:");
+    }
+    CHECK(b.connections == 10);
+}
+
+STAGE(6, "if nobody is left, the client is disconnected") {
+    Running r({{.port = dead_port()}, {.port = dead_port()}}, {});
+    Client c(r.proxy.port());
+    CHECK_MESSAGE(c.receive() == "", "the connection should be closed, instead of staying silent");
+}
+
+STAGE(7, "one side can end while the other goes on") {
+    TestServer counter([](Client& c) {
+        const auto all = c.receive();  // until the client ends
+        c.send("got " + std::to_string(all.size()) + " bytes");
+    });
+    Running r({{.port = counter.port()}}, {});
+    Client c(r.proxy.port());
+    c.send(std::string(3'000'000, 'x'));
+    c.end();
+    CHECK(c.receive() == "got 3000000 bytes");
+}
+
+STAGE(7, "a slow receiver slows the sender down") {
+    std::promise<void> go;
+    std::atomic<std::size_t> received = 0;
+    TestServer slow([&, gate = go.get_future().share()](Client& c) {
+        gate.wait();
+        received = c.receive().size();
+    });
+    Running r({{.port = slow.port()}}, {});
+    Client c(r.proxy.port());
+    net::set_nonblocking(c.socket.get());
+    constexpr std::size_t limit = 80'000'000;
+    std::size_t sent = 0;
+    std::string chunk;
+    while (sent < limit) {
+        pollfd p{c.socket.get(), POLLOUT, 0};
+        if (::poll(&p, 1, 500) == 0) break;  // nobody takes any more
+        chunk.resize(1'000'000);
+        if (net::write_some(c.socket, chunk) == net::Io::error) break;
+        sent += 1'000'000 - chunk.size();
+    }
+    CHECK_MESSAGE(sent < limit, "the server reads nothing, but the proxy took 80 MB. Where does it keep them?");
+    c.end();
+    go.set_value();
+    CHECK(c.receive(1) != "x");
+    r.stop();
+    CHECK_MESSAGE(received == sent, "once the server reads, everything should arrive");
+}
+
+STAGE(7, "connections that are over are closed on both sides") {
+    TestServer a(echo("a"));
+    Running r({{.port = a.port()}}, {});
+    for (int i = 0; i < 20; ++i) {
+        Client c(r.proxy.port());
+        CHECK(c.receive(2) == "a:");
+        c.end();
+        CHECK(c.receive() == "");
+    }
+    r.stop();
+    CHECK_MESSAGE(r.pool.active(0) == 0, "the pool still counts connections that are long gone");
+}
+
+STAGE(8, "stopping lets open connections finish") {
+    TestServer a(echo("a"));
+    Running r({{.port = a.port()}}, {});
+    Client c(r.proxy.port());
+    CHECK(c.receive(2) == "a:");
+    std::atomic<bool> returned = false;
+    std::thread waiter([&] {
+        r.stop();
+        returned = true;
+    });
+    for (int i = 0; i < 20; ++i) {
+        c.send("ping");
+        CHECK(c.receive(4) == "ping");
+    }
+    CHECK_FALSE_MESSAGE(returned, "run() returned although a client is still connected");
+    c.end();
+    CHECK(c.receive() == "");
+    waiter.join();
+    CHECK(returned);
+    CHECK(r.pool.active(0) == 0);
+}
+-- exercises/36_capstones/05_load_balancer/net.hpp --
+// The boring parts of sockets. You don't edit this file, but do read it.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) { throw std::system_error(errno, std::generic_category(), what); }
+
+// Owns a file descriptor and closes it.
+class Fd {
+public:
+    Fd() = default;
+    explicit Fd(int fd) : fd_(fd) {}
+    Fd(Fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Fd& operator=(Fd&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Fd() {
+        if (fd_ >= 0) ::close(fd_);
+    }
+    int get() const { return fd_; }
+
+private:
+    int fd_ = -1;
+};
+
+// Never wait: if there's nothing to do, the calls below return at once.
+inline void set_nonblocking(int fd) {
+    if (::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) fail("fcntl");
+    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+}
+
+// Listens on 127.0.0.1 on a free port. local_port tells which one.
+inline Fd listen_local() {
+    Fd fd(::socket(AF_INET, SOCK_STREAM, 0));
+    if (fd.get() < 0) fail("socket");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof address) < 0) fail("bind");
+    if (::listen(fd.get(), 128) < 0) fail("listen");
+    set_nonblocking(fd.get());
+    return fd;
+}
+
+inline std::uint16_t local_port(const Fd& fd) {
+    sockaddr_in address{};
+    socklen_t size = sizeof address;
+    if (::getsockname(fd.get(), reinterpret_cast<sockaddr*>(&address), &size) < 0) fail("getsockname");
+    return ntohs(address.sin_port);
+}
+
+// The next waiting client, or nothing.
+inline std::optional<Fd> accept_one(const Fd& listener) {
+    const int fd = ::accept(listener.get(), nullptr, nullptr);
+    if (fd < 0) return std::nullopt;
+    set_nonblocking(fd);
+    return Fd(fd);
+}
+
+// Starts to connect to a port on 127.0.0.1 and returns at once. When poll says
+// that the socket is writable, connect_worked tells how it went.
+inline Fd start_connect(std::uint16_t port) {
+    Fd fd(::socket(AF_INET, SOCK_STREAM, 0));
+    if (fd.get() < 0) fail("socket");
+    set_nonblocking(fd.get());
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(port);
+    // An error here shows up in connect_worked too, so it's ignored.
+    [[maybe_unused]] const int result = ::connect(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof address);
+    return fd;
+}
+
+inline bool connect_worked(const Fd& fd) {
+    int error = 0;
+    socklen_t size = sizeof error;
+    if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &error, &size) < 0 || error != 0) return false;
+    sockaddr_in address{};
+    size = sizeof address;
+    return ::getpeername(fd.get(), reinterpret_cast<sockaddr*>(&address), &size) == 0;
+}
+
+// again: nothing possible right now. eof: the other side will send no more,
+// but may still read. error: the connection is broken.
+enum class Io { ok, again, eof, error };
+
+// Appends what has arrived (at most 16 KB) to `buffer`.
+inline Io read_some(const Fd& fd, std::string& buffer) {
+    char chunk[16384];
+    const auto n = ::recv(fd.get(), chunk, sizeof chunk, 0);
+    if (n > 0) return buffer.append(chunk, static_cast<std::size_t>(n)), Io::ok;
+    if (n == 0) return Io::eof;
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? Io::again : Io::error;
+}
+
+// Sends the beginning of `buffer`, as much as fits now, and removes that part.
+inline Io write_some(const Fd& fd, std::string& buffer) {
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL;  // no signal if the other side has gone
+#else
+    constexpr int flags = 0;
+#endif
+    if (buffer.empty()) return Io::ok;
+    const auto n = ::send(fd.get(), buffer.data(), buffer.size(), flags);
+    if (n >= 0) return buffer.erase(0, static_cast<std::size_t>(n)), Io::ok;
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? Io::again : Io::error;
+}
+
+// Tells the other side "I will send no more". Reading still works.
+inline void shutdown_write(const Fd& fd) { ::shutdown(fd.get(), SHUT_WR); }
+
+// Wakes a poll() from another thread: poll on fd() for reading.
+class Wakeup {
+public:
+    Wakeup() {
+        int fds[2];
+        if (::pipe(fds) < 0) fail("pipe");
+        read_ = Fd(fds[0]);
+        write_ = Fd(fds[1]);
+        set_nonblocking(fds[0]);
+        set_nonblocking(fds[1]);
+    }
+    int fd() const { return read_.get(); }
+    void notify() const {
+        [[maybe_unused]] auto n = ::write(write_.get(), "x", 1);
+    }
+
+private:
+    Fd read_, write_;
+};
+
+}  // namespace net
+-- exercises/36_capstones/05_load_balancer/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/06_tiny_language/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/06_tiny_language/tiny.cpp --
+// tiny_language: Capstone: a programming language
+//
+// Tiny is a small language that looks like this:
+//
+//     fn fib(n) {
+//         if (n < 2) return n;
+//         return fib(n - 1) + fib(n - 2);
+//     }
+//     let i = 0;
+//     while (i < 10) { print fib(i); i = i + 1; }
+//
+// You write it the way Python, Lua and Java work: source -> tokens -> bytecode
+// -> a virtual machine that runs the bytecode. The machine has a stack:
+//
+//     1 + 2 * 3   becomes     constant 1      stack: 1
+//                             constant 2             1 2
+//                             constant 3             1 2 3
+//                             multiply               1 6
+//                             add                    7
+//
+// The parser produces bytecode directly, while it reads. For expressions, use
+// PRECEDENCE CLIMBING (also called Pratt parsing): parse(level) reads one operand,
+// then goes on as long as the next operator binds at least as strongly as
+// `level`. Before the right side it calls itself with the next higher level.
+//
+// From weak to strong:  =   or   and   == !=   < <= > >=   + -   * / %   ! -(sign)   call()
+// "=" groups from the right, the others from the left.
+//
+// YOUR TASK, in stages. tiny.hpp has tokens, values and all instructions.
+//
+//   1. tokenize. Numbers: 12 or 1.5. Strings in "...", with \n \" and \\, and
+//      they may contain line breaks. Comments from // to the end of the line. Names:
+//      letters, digits and _, not starting with a digit.
+//   2. Statements `print expression;` and `expression;` with numbers, all operators
+//      for them, and parentheses.
+//   3. Strings (+ joins two of them), true, false, nil, ==, !=, !. Only false and
+//      nil count as false. Values of different types are never equal.
+//   4. `let x = value;` and assignment. Outside of blocks, x is global. Inside
+//      { } it is a local, lives in a slot of the stack and ends with the block. An
+//      inner x hides an outer one. `let x = x;` still sees the outer one.
+//   5. if (c) s else s, while (c) s, and, or. The last two give one of their
+//      operands back, and evaluate the right one only if necessary.
+//   6. fn, return and calls. Functions are defined outside of blocks, are global
+//      values, and see only their own locals and globals. Without return the
+//      result is nil. Globals are looked up while running, so functions can call
+//      each other in any order.
+//   7. Errors with the right line: of the token that can't be right for
+//      CompileError; of the operator, the name or the "(" of a call for RuntimeError.
+//   8. The limits: a program from a stranger can't hang or crash the host.
+//
+// Compile errors: anything that doesn't fit the grammar, an unknown character, a
+// string without end (the line where it starts), an assignment to something that isn't a
+// name, two locals with one name in the same block, two parameters with one name,
+// return outside of a function, fn inside a block, too deep nesting.
+// Runtime errors: operands of the wrong type (< and arithmetic want numbers), / or
+// % by zero, unknown global, calling something that isn't a function, wrong
+// number of arguments, too many steps, too many calls inside each other.
+//
+// Check it:  ./cppling check tiny_language
+// Stuck?     ./cppling hint tiny_language
+#include "tiny.hpp"
+
+
+namespace tiny {
+
+std::vector<Token> tokenize(std::string_view source) {
+    // TODO
+    return {{Kind::end, "", 1}};
+}
+
+std::shared_ptr<const Function> compile(std::string_view source, const Limits& limits) {
+    // TODO: a class Compiler, in an anonymous namespace above
+    return std::make_shared<Function>();
+}
+
+void run(std::string_view source, std::string& output, const Limits& limits) {
+    // TODO: a class Machine, with a stack of values and a stack of calls
+}
+
+}  // namespace tiny
+-- exercises/36_capstones/06_tiny_language/tiny.hpp --
+// The pieces of the Tiny language that are the same for everybody. You don't
+// edit this file; tokenize, compile and run are yours to write in tiny.cpp.
+#pragma once
+
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace tiny {
+
+// ---------------------------------------------------------------- tokens
+
+enum class Kind {
+    number, string, name,
+    // keywords: let fn return if else while print true false nil and or
+    let_, fn_, return_, if_, else_, while_, print_, true_, false_, nil_, and_, or_,
+    // ( ) { } , ; + - * / %
+    left_paren, right_paren, left_brace, right_brace, comma, semicolon, plus, minus, star, slash, percent,
+    // = == ! != < <= > >=
+    assign, equal, not_, not_equal, less, less_equal, greater, greater_equal,
+    end,  // always the last token
+};
+
+struct Token {
+    Kind kind;
+    std::string text;  // as in the source. For strings: the finished value, without quotes
+    int line;          // starts at 1
+};
+
+// ---------------------------------------------------------------- values
+
+struct Function;
+using Value = std::variant<std::monostate, bool, double, std::string, std::shared_ptr<const Function>>;  // monostate is nil
+
+// ---------------------------------------------------------------- bytecode
+
+enum class Op {
+    constant,       // push constants[arg]
+    nil,            // push nil
+    pop,            // throw the top away
+    get_local,      // push a copy of slot arg of this call
+    set_local,      // copy the top into slot arg. The top stays: an assignment has a value
+    define_global,  // pop, and store it as the global with the name constants[arg]
+    get_global,     // push the global with the name constants[arg]
+    set_global,     // copy the top into this global. The top stays
+    add, subtract, multiply, divide, modulo,                                 // pop b, pop a, push a op b
+    equal, not_equal, less, less_equal, greater, greater_equal,              // the same
+    negate, not_,   // replace the top
+    jump,           // go on at instruction arg
+    jump_if_false,  // the same, if the top is false or nil. The top stays
+    call,           // call with arg arguments. The stack: function, argument 1, 2, ...
+    return_,        // pop the result, drop everything of this call, push the result
+    print,          // pop and print with a line break
+};
+
+// Real virtual machines pack this into 1 to 4 bytes.
+struct Instruction {
+    Op op;
+    int arg = 0;
+    int line = 0;  // for error messages
+};
+
+// The program itself is a function too, with an empty name.
+struct Function {
+    std::string name;
+    int parameters = 0;
+    std::vector<Instruction> code;
+    std::vector<Value> constants;
+};
+
+// ---------------------------------------------------------------- errors
+
+struct Error : std::runtime_error {
+    Error(int l, const std::string& what) : std::runtime_error("line " + std::to_string(l) + ": " + what), line(l) {}
+    int line;
+};
+struct CompileError : Error {
+    using Error::Error;
+};
+struct RuntimeError : Error {
+    using Error::Error;
+};
+
+// ---------------------------------------------------------------- the library
+
+struct Limits {
+    long long steps = 100'000'000;  // instructions
+    std::size_t calls = 1000;       // functions inside each other
+    int nesting = 200;              // expressions and statements inside each other
+};
+
+std::vector<Token> tokenize(std::string_view source);
+std::shared_ptr<const Function> compile(std::string_view source, const Limits& limits = {});
+// Compiles and runs. Adds everything that is printed to `output`, also if an error follows.
+void run(std::string_view source, std::string& output, const Limits& limits = {});
+
+// What print shows.
+inline std::string show(const Value& value) {
+    if (auto* b = std::get_if<bool>(&value)) return *b ? "true" : "false";
+    if (auto* s = std::get_if<std::string>(&value)) return *s;
+    if (auto* f = std::get_if<std::shared_ptr<const Function>>(&value)) return "<fn " + (*f)->name + ">";
+    if (auto* n = std::get_if<double>(&value)) {
+        if (std::abs(*n) < 1e15 && *n == std::floor(*n)) return std::to_string(static_cast<long long>(*n));
+        char buffer[32];
+        return {buffer, std::to_chars(buffer, buffer + sizeof buffer, *n).ptr};
+    }
+    return "nil";
+}
+
+}  // namespace tiny
+-- exercises/36_capstones/06_tiny_language/tiny_test.cpp --
+#include "tiny.hpp"
+
+#include <string>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+// The printed lines, separated by spaces, and an error at the end if there was one.
+std::string run(const std::string& source, const tiny::Limits& limits = {}) {
+    std::string out, error;
+    try {
+        tiny::run(source, out, limits);
+    } catch (const tiny::CompileError& e) {
+        error = "compile error in line " + std::to_string(e.line);
+    } catch (const tiny::RuntimeError& e) {
+        error = "runtime error in line " + std::to_string(e.line);
+    }
+    std::string shown;
+    for (char c : out) shown += c == '\n' ? ' ' : c;
+    if (error.empty() && !shown.empty()) shown.pop_back();
+    return shown + error;
+}
+
+std::string value(const std::string& expression) { return run("print " + expression + ";"); }
+
+std::string tokens(const std::string& source) {
+    std::string out;
+    try {
+        for (const auto& t : tiny::tokenize(source)) {
+            if (t.kind == tiny::Kind::end) return out + "end@" + std::to_string(t.line);
+            out += t.text + "@" + std::to_string(t.line) + " ";
+        }
+    } catch (const tiny::CompileError& e) {
+        return "error@" + std::to_string(e.line);
+    }
+    return out + "(no end token)";
+}
+
+}  // namespace
+
+STAGE(1, "tokens") {
+    using enum tiny::Kind;
+    CHECK(tokens("") == "end@1");
+    CHECK(tokens("let x = 12 + 1.5;\nfoo_2(x)") == "let@1 x@1 =@1 12@1 +@1 1.5@1 ;@1 foo_2@2 (@2 x@2 )@2 end@2");
+    CHECK(tokens("a // b c\n// d\nb") == "a@1 b@3 end@3");
+    CHECK(tokens("a<=b>=c==d!=e<f>g=!h") == "a@1 <=@1 b@1 >=@1 c@1 ==@1 d@1 !=@1 e@1 <@1 f@1 >@1 g@1 =@1 !@1 h@1 end@1");
+    std::vector<tiny::Kind> kinds;
+    for (const auto& t : tiny::tokenize("12 \"12\" fn fnord while { } ( ) , ; + - * / % = == nil")) kinds.push_back(t.kind);
+    CHECK((kinds == std::vector{number, string, fn_, name, while_, left_brace, right_brace, left_paren, right_paren, comma, semicolon, plus, minus, star, slash, percent, assign, equal, nil_, end}));
+}
+
+STAGE(1, "strings and unknown characters") {
+    CHECK(tokens(R"("a b" "say \"hi\"" "back\\slash" "")") == R"(a b@1 say "hi"@1 back\slash@1 @1 end@1)");
+    CHECK(tokens("\"x\\ny\"") == "x\ny@1 end@1");
+    CHECK_MESSAGE(tokens("\"two\nlines\" b") == "two\nlines@1 b@2 end@2", "a string counts for the line where it starts");
+    CHECK_MESSAGE(tokens("a\n\"no end\n\n") == "error@2", "the line where the string starts");
+    CHECK(tokens("\"ends in a backslash\\") == "error@1");
+    CHECK(tokens("\"\\x\"") == "error@1");
+    CHECK(tokens("a\nb $ c") == "error@2");
+}
+
+STAGE(2, "printing and calculating") {
+    CHECK(value("7") == "7");
+    CHECK(value("1 + 2 * 3") == "7");
+    CHECK(value("(1 + 2) * 3") == "9");
+    CHECK_MESSAGE(value("10 - 3 - 2") == "5", "- groups from the left: (10 - 3) - 2");
+    CHECK(value("100 / 10 / 4") == "2.5");
+    CHECK(value("17 % 5 * 2") == "4");
+    CHECK(value("-3 + 5") == "2");
+    CHECK(value("- - 3") == "3");
+    CHECK(value("2 * -3") == "-6");
+    CHECK(value("-2 * -(3 - 4)") == "-2");
+    CHECK(value("0.1 + 0.2") == "0.30000000000000004");
+    CHECK(run("print 1; 2; print 3;") == "1 3");
+    CHECK(run("") == "");
+}
+
+STAGE(2, "comparing numbers") {
+    CHECK(value("1 < 2") == "true");
+    CHECK(value("2 <= 1") == "false");
+    CHECK(value("2 > 1 + 1") == "false");
+    CHECK(value("2 >= 1 + 1") == "true");
+    CHECK_MESSAGE(value("1 + 1 == 2") == "true", "== binds less than +");
+    CHECK_MESSAGE(value("1 < 2 == 3 < 4") == "true", "== binds less than <");
+    CHECK(value("1 != 1") == "false");
+}
+
+STAGE(3, "strings, truth and nil") {
+    CHECK(value("\"foo\" + \"bar\" + \"!\"") == "foobar!");
+    CHECK(value("\"a\" == \"a\"") == "true");
+    CHECK(value("nil") == "nil");
+    CHECK(value("nil == false") == "false");
+    CHECK(value("\"1\" == 1") == "false");
+    CHECK(value("nil == nil") == "true");
+    CHECK(value("!true") == "false");
+    CHECK(value("!nil") == "true");
+    CHECK_MESSAGE(value("!0") == "false", "only false and nil count as false");
+    CHECK(value("!\"\"") == "false");
+    CHECK(value("!!1") == "true");
+    CHECK_MESSAGE(value("!1 == 2") == "false", "(!1) == 2");
+}
+
+STAGE(4, "global variables") {
+    CHECK(run("let a = 1; let b = a + 1; print a + b;") == "3");
+    CHECK(run("let a = 1; a = a + 5; print a;") == "6");
+    CHECK_MESSAGE(run("let a = 1; let b = 2; a = b = 7; print a; print b;") == "7 7", "an assignment has a value, and = groups from the right");
+    CHECK(run("let a = 1; print a = 2; print a;") == "2 2");
+    CHECK_MESSAGE(run("let a = 1; let a = a + 1; print a;") == "2", "a global may be defined again");
+}
+
+STAGE(4, "blocks and locals") {
+    CHECK(run("let a = 1; { let a = 2; print a; { let a = 3; print a; } print a; } print a;") == "2 3 2 1");
+    CHECK_MESSAGE(run("let a = 1; { let a = a + 10; print a; } print a;") == "11 1", "the new a begins after its let");
+    CHECK(run("{ let a = 1; let b = 2; { let c = 3; a = a + c; } let d = 4; print a; print b; print d; }") == "4 2 4");
+    CHECK(run("{ let a = 1; } { let b = 2; print b; }") == "2");
+    CHECK(run("{ let a = 1; } print a;") == "runtime error in line 1");
+}
+
+STAGE(5, "if and else") {
+    CHECK(run("if (1 < 2) print 1; else print 2; print 3;") == "1 3");
+    CHECK(run("if (nil) print 1; else print 2; print 3;") == "2 3");
+    CHECK(run("if (false) print 1; print 3;") == "3");
+    CHECK_MESSAGE(run("if (true) if (false) print 1; else print 2;") == "2", "an else belongs to the nearest if");
+    CHECK(run("let n = 5; if (n < 3) { print 1; } else if (n < 6) { print 2; } else { print 3; }") == "2");
+    CHECK(run("{ let a = 1; if (true) { let b = 2; a = b; } else { let c = 3; } let d = 4; print a; print d; }") == "2 4");
+}
+
+STAGE(5, "while") {
+    CHECK(run("let i = 0; while (i < 4) { print i; i = i + 1; } print \"end\";") == "0 1 2 3 end");
+    CHECK(run("while (false) print 1;") == "");
+    CHECK(run("{ let i = 0; let sum = 0; while (i < 100) { let square = i * i; sum = sum + square; i = i + 1; } print sum; }") == "328350");
+}
+
+STAGE(5, "and, or") {
+    CHECK(value("1 and 2") == "2");
+    CHECK(value("nil and 2") == "nil");
+    CHECK(value("1 or 2") == "1");
+    CHECK(value("false or \"x\"") == "x");
+    CHECK_MESSAGE(value("true or false and false") == "true", "and binds more than or");
+    CHECK(run("let a = 1; false and (a = 2); true or (a = 3); print a;") == "1");
+    CHECK_MESSAGE(value("1 < 2 and 2 < 3 or nil") == "true", "comparisons bind more than and");
+    CHECK(value("nil or nil or 3 and 4") == "4");
+}
+
+STAGE(6, "functions") {
+    CHECK(run("fn add(a, b) { return a + b; } print add(1, 2) * add(3, 4);") == "21");
+    CHECK(run("fn f() { print 1; } print f();") == "1 nil");
+    CHECK(run("fn f() { return; print 1; } print f();") == "nil");
+    CHECK(run("fn f() {} print f;") == "<fn f>");
+    CHECK(run("fn fib(n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); } print fib(15);") == "610");
+    CHECK_MESSAGE(run("fn even(n) { if (n == 0) return true; return odd(n - 1); } fn odd(n) { if (n == 0) return false; return even(n - 1); } print even(9);") == "false",
+                  "odd is defined after even, but before even is called");
+}
+
+STAGE(6, "functions and variables") {
+    CHECK(run("let a = 1; fn f(a) { a = a + 1; let b = a * 10; return b; } print f(5); print a;") == "60 1");
+    CHECK(run("let count = 0; fn up() { count = count + 1; return count; } up(); up(); print up();") == "3");
+    CHECK_MESSAGE(run("fn twice(f, x) { return f(f(x)); } fn inc(x) { return x + 1; } print twice(inc, 5);") == "7", "functions are values");
+    CHECK(run("fn inc(x) { return x + 1; } fn get() { return inc; } print get()(4);") == "5");
+    CHECK(run("fn f(n) { { let a = n; { let b = a; while (true) { let c = b; return c + 1; } } } } { let x = 1; let y = f(x); print x + y; }") == "3");
+    CHECK(run("{ let a = 1; let b = 2; print a + (b + 3) * 2; }") == "11");
+}
+
+STAGE(7, "compile errors") {
+    for (const std::string line3 : {"print 1", "print (1;", "print ;", "let = 3;", "let 3 = 3;", "let a;", "1 = 2;", "a + b = 3;", "(a) = 3;", "print 1 + ;", "if true print 1;", "else print 1;", "}", "return 1;",
+                                    "{ let a = 1; let a = 2; }", "{ fn f() {} }", "fn (a) {}", "fn f(a, a) {}", "fn f(a,) {}", "fn f(1) {}", "fn f() print 1;", "f(1;", "f(1,);", "print 1 2;", "print and;", "@"}) {
+        CAPTURE(line3);
+        // Nothing may be printed: the whole program is compiled before it runs.
+        CHECK(run("print 0;\n\n" + line3 + " }") == "compile error in line 3");
+    }
+    CHECK_MESSAGE(run("print 1\n\n;") == "1", "a statement may go over several lines");
+    CHECK_MESSAGE(run("print 1\n\nprint 2;") == "compile error in line 3", "in line 1 all is well. The second print is what can't be right");
+    CHECK(run("{\nprint 1;\n") == "compile error in line 3");
+    CHECK(run("fn f(a) { let a = 1; }") == "compile error in line 1");
+}
+
+STAGE(7, "runtime errors") {
+    for (const std::string line3 : {"1 + \"a\";", "\"a\" + 1;", "\"a\" - \"b\";", "-\"a\";", "nil < 1;", "\"a\" < \"b\";", "true * 2;", "1 / 0;", "1 % 0;", "nobody;", "nobody = 1;", "nobody();", "nil();", "\"f\"();", "3(4);", "f();", "f(1, 2);"}) {
+        CAPTURE(line3);
+        CHECK(run("fn f(a) { return a; }\nprint 0;\n" + line3 + "\nprint 1;") == "0 runtime error in line 3");
+    }
+    CHECK_MESSAGE(run("fn f(a) {\n  let b = 1;\n  return b +\n   a;\n}\nf(nil);") == "runtime error in line 3", "the line of the +");
+    CHECK(run("fn f(a) { return a; }\nprint f(\n1,\n2);") == "runtime error in line 2");
+}
+
+STAGE(8, "programs that never end are stopped") {
+    CHECK(run("let i = 0;\nwhile (true)\n  i = i + 1;", {.steps = 100'000}).starts_with("runtime error"));
+    CHECK(run("fn f(n) {\nreturn f(n + 1);\n}\nf(0);") == "runtime error in line 2");
+    CHECK(run("fn f(n) { if (n == 0) return 0; return 1 + f(n - 1); } print f(998);") == "998");
+    CHECK(run("fn f(n) { if (n == 0) return 0; return 1 + f(n - 1); } print f(20);", {.steps = 1'000'000, .calls = 10}) == "runtime error in line 1");
+}
+
+STAGE(8, "hostile sources are errors, not crashes") {
+    auto repeat = [](const std::string& s, int n) {
+        std::string out;
+        for (int i = 0; i < n; ++i) out += s;
+        return out;
+    };
+    CHECK(run("print " + repeat("(", 50) + "1" + repeat(")", 50) + ";") == "1");
+    for (const std::string s : {"(", "-", "!", "{", "a = ", "if (1) ", "f(", "1 + ("}) CHECK_MESSAGE(run(repeat(s, 100'000)) == "compile error in line 1", "100 000 times " << s);
+    CHECK_MESSAGE(run("print 0" + repeat(" + 1", 5000) + ";") == "5000", "a long sum isn't nested");
+    const std::string good = "fn f(a, b) { if (a < b and !nil) { let c = \"x\\n\"; return c; } else return -1.5; } let i = 0; while (i < 3) { print f(i, 1) == nil; i = i + 1; }";
+    CHECK(run(good) == "false false false");
+    for (std::size_t n = 0; n < good.size(); ++n) {
+        const auto result = run(good.substr(0, n), {.steps = 10'000});  // each result is fine, a crash isn't
+        CHECK(result.size() < 1'000'000);
+        std::string changed = good;
+        changed.erase(n, 1);
+        CHECK(run(changed, {.steps = 10'000}).size() < 1'000'000);
+    }
+}
+
+STAGE(8, "prime numbers") {
+    CHECK(run(R"(
+        // A complete program at the end.
+        fn is_prime(n) {
+            let d = 2;
+            while (d * d <= n) {
+                if (n % d == 0) return false;
+                d = d + 1;
+            }
+            return n > 1;
+        }
+        let n = 0;
+        let count = 0;
+        let list = "";
+        while (n < 3000) {
+            if (is_prime(n)) count = count + 1;
+            n = n + 1;
+        }
+        print count;
+    )") == "430");
+}
+-- exercises/36_capstones/07_search_engine/search_engine.hpp --
+// search_engine: Capstone: a search engine
+//
+// How does a search in millions of documents take milliseconds? Nobody reads
+// the documents when you search. They were read before, and turned into an INVERTED
+// INDEX, like the one at the end of a book:
+//
+//     document 0: "the cat sat"         cat -> 0 (position 1), 2 (position 0)
+//     document 2: "cat and dog"         dog -> 2 (position 2)
+//                                       sat -> 0 (position 2)
+//
+// "cat dog" then means: take two sorted lists and keep what is in both. Lucene
+// (inside Elasticsearch), and the full-text search of PostgreSQL and SQLite
+// work like this.
+//
+// The order of the results matters as much as finding them. BM25 is the
+// formula nearly everybody starts with. A document gets a higher score if it
+// contains the word often (tf), if few documents contain the word (df), and if
+// it is short. For each word of the query, add up:
+//
+//     idf = ln(1 + (N - df + 0.5) / (df + 0.5))
+//     idf * tf * (k + 1) / (tf + k * (1 - b + b * length / average_length))
+//
+// with N documents, lengths counted in words, k = 1.2 and b = 0.75.
+//
+// YOUR TASK, in stages:
+//
+//   1. tokenize: a word is a run of ASCII letters, digits and bytes from 0x80
+//      up (parts of UTF-8 characters). Capital ASCII letters become small.
+//   2. add, remove and search for a single word.
+//   3. The query language:   cat dog      both words
+//                            cat OR dog   one of them; binds less than "both"
+//                            cat -dog     cat without dog
+//                            (a OR b) c   parentheses
+//      OR is only an operator in capitals. A "-" in the middle of a word
+//      is none: well-known means the phrase "well known". A term without any
+//      letter or digit matches nothing. Throw QueryError if something is missing: an
+//      empty query, an open parenthesis or quote, OR without a side, a lonely "-".
+//   4. Phrases: "new york" matches these words right behind each other.
+//   5. Scores with BM25. All words of the query count, once each, also those in
+//      phrases, but not what stands behind a "-". Best first; equal: smaller id first.
+//   6. Prefixes: comp* finds all words that start with comp. Every one of
+//      them counts for the score. And suggest, for typing mistakes.
+//   7. snippet: the best place in the text, with the hits marked.
+//   8. Compression: neighbours in a sorted list are close, so store the gaps, and
+//      small numbers in few bytes. Then save and load. Damaged data must give
+//      a std::runtime_error, never a crash.
+//
+// Check it:  ./cppling check search_engine
+// Stuck?     ./cppling hint search_engine
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <functional>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using DocId = std::uint32_t;
+
+struct Token {
+    std::string word;       // in small letters
+    std::size_t begin = 0;  // where it is in the text: from begin to end - 1
+    std::size_t end = 0;
+};
+
+struct Posting {
+    DocId doc = 0;
+    std::vector<std::uint32_t> positions;  // the first word of a document has position 0
+    bool operator==(const Posting&) const = default;
+};
+
+struct Hit {
+    DocId doc = 0;
+    double score = 0;
+};
+
+struct QueryError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+inline std::vector<Token> tokenize(std::string_view text) {
+    // TODO
+    return {};
+}
+
+// Format: the number of postings, then for each: the gap to the document before
+// (the first one: its id), the number of positions, and the positions as gaps in the same
+// way. Every number is a varint: 7 bits per byte, the lowest first, and the
+// highest bit of a byte is set if more bytes follow. 300 is 0xAC 0x02.
+inline std::string encode_postings(const std::vector<Posting>& postings) {
+    // TODO
+    return "";
+}
+
+inline std::vector<Posting> decode_postings(std::string_view data) {
+    // TODO
+    return {};
+}
+
+class SearchEngine {
+public:
+    // Ids are 0, 1, 2... and are never used again.
+    DocId add(std::string text) {
+        // TODO
+        return 0;
+    }
+
+    // False if there is no such document.
+    bool remove(DocId id) {
+        // TODO
+        return false;
+    }
+
+    std::vector<Hit> search(std::string_view query, std::size_t limit = 10) const {
+        // TODO
+        return {};
+    }
+
+    // For a word that isn't in the index: up to 3 words that are, at most 2 changes
+    // away (one letter more, less or different is one change). Fewer changes first, then
+    // words in more documents, then the alphabet. Nothing if the word is in the index.
+    std::vector<std::string> suggest(const std::string& word) const {
+        // TODO
+        return {};
+    }
+
+    // At most `width` neighbouring words of the document, from the first place with
+    // the most different words of the query. Hits are in brackets, and "..."
+    // shows that something is missing: "... the [cat] sat on ...". The text between
+    // the words stays as it is. No hit at all: the beginning of the document.
+    std::string snippet(DocId id, std::string_view query, std::size_t width = 8) const {
+        // TODO
+        return "";
+    }
+
+    // Everything in one text, for a file. The engine that load returns behaves
+    // exactly like this one, also when more documents are added.
+    std::string save() const {
+        // TODO
+        return "";
+    }
+
+    static SearchEngine load(std::string_view data) {
+        // TODO
+        return {};
+    }
+
+private:
+    // TODO: the index and the documents
+};
+-- exercises/36_capstones/07_search_engine/search_engine_test.cpp --
+#include "search_engine.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+std::string words(const std::string& text) {
+    std::string out;
+    for (const auto& t : tokenize(text)) {
+        if (t.end <= t.begin || t.end > text.size()) return "(wrong positions for " + t.word + ")";
+        out += t.word + "@" + std::to_string(t.begin) + " ";
+    }
+    return out;
+}
+
+// The ids in the order of the results, or "error" for a QueryError.
+std::string ranked(const SearchEngine& e, const std::string& query, std::size_t limit = 10) {
+    try {
+        std::string out;
+        for (const auto& hit : e.search(query, limit)) out += (out.empty() ? "" : " ") + std::to_string(hit.doc);
+        return out;
+    } catch (const QueryError&) {
+        return "error";
+    }
+}
+
+// The ids in ascending order, for tests that aren't about the ranking.
+std::string found(const SearchEngine& e, const std::string& query) {
+    try {
+        std::vector<DocId> ids;
+        for (const auto& hit : e.search(query, 1000)) ids.push_back(hit.doc);
+        std::ranges::sort(ids);
+        std::string out;
+        for (auto id : ids) out += (out.empty() ? "" : " ") + std::to_string(id);
+        return out;
+    } catch (const QueryError&) {
+        return "error";
+    }
+}
+
+SearchEngine animals() {
+    SearchEngine e;
+    e.add("The cat sat on the mat.");           // 0
+    e.add("A dog chased the cat!");             // 1
+    e.add("Dog and bird are friends");          // 2
+    e.add("New York is a big city");            // 3
+    e.add("York has a new big cat");            // 4
+    return e;
+}
+
+std::string bytes(const std::string& data) {
+    std::string out;
+    for (unsigned char c : data) out += std::to_string(c) + " ";
+    return out;
+}
+
+}  // namespace
+
+STAGE(1, "text becomes words") {
+    CHECK(words("") == "");
+    CHECK(words("Hello, World!") == "hello@0 world@7 ");
+    CHECK(words("  C++23 is-fun\n(really) ") == "c@2 23@5 is@8 fun@11 really@16 ");
+    CHECK(words("...") == "");
+    CHECK_MESSAGE(words("Gr\xc3\xbc\xc3\x9f""e x") == "gr\xc3\xbc\xc3\x9f""e@0 x@8 ", "bytes from 0x80 up belong to the word");
+}
+
+STAGE(2, "finding documents with a word") {
+    SearchEngine e;
+    CHECK(e.add("The cat sat. The cat ran.") == 0);
+    CHECK(e.add("A dog") == 1);
+    CHECK(e.add("CAT and dog") == 2);
+    CHECK(found(e, "cat") == "0 2");
+    CHECK(found(e, "Dog") == "1 2");
+    CHECK(found(e, "ca") == "");
+    CHECK(found(SearchEngine(), "cat") == "");
+}
+
+STAGE(2, "removing documents") {
+    auto e = animals();
+    CHECK(e.remove(1));
+    CHECK_FALSE(e.remove(1));
+    CHECK_FALSE(e.remove(99));
+    CHECK(found(e, "cat") == "0 4");
+    CHECK(found(e, "chased") == "");
+    CHECK_MESSAGE(e.add("new cat") == 5, "the id 1 isn't used again");
+    CHECK(found(e, "cat") == "0 4 5");
+}
+
+STAGE(3, "combining words") {
+    const auto e = animals();
+    CHECK(found(e, "cat dog") == "1");
+    CHECK(found(e, "cat OR dog") == "0 1 2 4");
+    CHECK(found(e, "cat -dog") == "0 4");
+    CHECK(found(e, "-dog cat") == "0 4");
+    CHECK(found(e, "-cat") == "2 3");
+    CHECK_MESSAGE(found(e, "bird OR cat dog") == "1 2", "bird OR (cat dog)");
+    CHECK(found(e, "(bird OR cat) dog") == "1 2");
+    CHECK(found(e, "(mat OR city) (cat OR york)") == "0 3");
+    CHECK(found(e, "-(cat OR dog)") == "3");
+    CHECK(found(e, "cat -(the OR dog)") == "4");
+    CHECK(found(e, "--cat") == "0 1 4");
+    CHECK(found(e, "(((cat)))(dog)") == "1");
+    CHECK_MESSAGE(found(e, "cat or dog") == "", "a small \"or\" is a normal word, and no document has it");
+    CHECK(found(e, "ORbird") == "");
+    CHECK(found(e, "cat +++") == "");
+}
+
+STAGE(3, "mistakes in queries") {
+    const auto e = animals();
+    for (const std::string query : {"", "  ", "(", ")", "()", "(cat", "cat)", "OR", "cat OR", "OR cat", "cat OR OR dog", "cat (OR dog)", "-", "cat - dog", "-)", "\"new york"}) {
+        CAPTURE(query);
+        CHECK(found(e, query) == "error");
+    }
+    CHECK(found(e, std::string(100'000, '(')) == "error");
+    CHECK_MESSAGE(found(e, std::string(100'000, '-') + "cat") == "error", "100 000 operators inside each other. Is there a limit?");
+}
+
+STAGE(4, "phrases") {
+    auto e = animals();
+    CHECK(found(e, "new york") == "3 4");
+    CHECK(found(e, "\"new york\"") == "3");
+    CHECK(found(e, "\"New, York\"") == "3");
+    CHECK(found(e, "\"york new\"") == "");
+    CHECK(found(e, "\"new big cat\"") == "4");
+    CHECK(found(e, "big -\"new york\"") == "4");
+    CHECK(found(e, "\"cat\"") == "0 1 4");
+    CHECK(found(e, "\"\"") == "");
+    CHECK_MESSAGE(found(e, "new-york") == "3", "a term that contains several words is a phrase");
+    e.add("a a a b a b c");  // 5
+    CHECK_MESSAGE(found(e, "\"a b c\"") == "5", "the first a b isn't followed by c, but the second is");
+    CHECK(found(e, "\"b a b a\"") == "");
+}
+
+STAGE(5, "the score is BM25") {
+    SearchEngine e;
+    e.add("cat dog");
+    e.add("cat cat bird fish");
+    e.add("bird");
+    const auto hits = e.search("cat");
+    REQUIRE(hits.size() == 2);
+    // N = 3, df = 2, average length 7/3
+    CHECK_MESSAGE(hits[0].doc == 1, "it has the word twice");
+    CHECK(hits[0].score == doctest::Approx(0.538).epsilon(0.003));
+    CHECK(hits[1].score == doctest::Approx(0.499).epsilon(0.003));
+    CHECK(e.search("-cat").at(0).score == 0);
+}
+
+STAGE(5, "the best results come first") {
+    SearchEngine e;
+    e.add("the river and the boat and the sea");       // 0
+    e.add("the the the the the the the the the the");  // 1
+    e.add("the boat");                                 // 2
+    e.add("a boat that belongs to a man who lives in a house near the river with his dog");  // 3
+    e.add("the end");                                  // 4
+    CHECK_MESSAGE(ranked(e, "boat") == "2 0 3", "all have it once, so the shortest text wins");
+    CHECK_MESSAGE(ranked(e, "the OR sea").starts_with("0"), "sea is rare, so it says much more than \"the\"");
+    CHECK(ranked(e, "boat", 2) == "2 0");
+    CHECK(ranked(e, "boat", 0) == "");
+    CHECK_MESSAGE(ranked(e, "boat -dog") == ranked(e, "(boat boat) -dog"), "repeating a word changes nothing");
+    const auto once = e.search("boat"), twice = e.search("boat boat");
+    REQUIRE(twice.size() == once.size());
+    CHECK(twice.at(0).score == doctest::Approx(once.at(0).score));
+    CHECK_MESSAGE(e.search("boat -(sea river)").at(0).score == doctest::Approx(once.at(0).score), "words behind a minus don't count");
+    e.add("the boat");  // 5, the same as 2
+    CHECK_MESSAGE(ranked(e, "boat", 2) == "2 5", "equal scores: the smaller id first");
+}
+
+STAGE(6, "prefixes") {
+    SearchEngine e;
+    e.add("computer science");
+    e.add("a company of computers");
+    e.add("come here");
+    CHECK(found(e, "comp*") == "0 1");
+    CHECK(found(e, "com*") == "0 1 2");
+    CHECK(found(e, "computer*") == "0 1");
+    CHECK(found(e, "COMPUTERS*") == "1");
+    CHECK(found(e, "x*") == "");
+    CHECK(found(e, "com* -comp*") == "2");
+    CHECK_MESSAGE(ranked(e, "comp*") == "1 0", "document 1 has two different words that match");
+    CHECK(found(e, "*") == "");
+}
+
+STAGE(6, "suggestions for typing mistakes") {
+    SearchEngine e;
+    e.add("house mouse horse");
+    e.add("mouse trap");
+    e.add("elephant");
+    auto suggest = [&e](const std::string& word) {
+        std::string out;
+        for (const auto& s : e.suggest(word)) out += s + " ";
+        return out;
+    };
+    CHECK_MESSAGE(suggest("mouse") == "", "this word is fine");
+    CHECK(suggest("elefant") == "elephant ");
+    CHECK_MESSAGE(suggest("mose") == "mouse horse house ", "mouse needs one change, the others two");
+    CHECK_MESSAGE(suggest("rouse") == "mouse house horse ", "house and mouse need one change each, but mouse is in more documents");
+    CHECK(suggest("xyz") == "");
+    CHECK(suggest("tr") == "trap ");
+}
+
+STAGE(7, "snippets show the best place") {
+    SearchEngine e;
+    const auto id = e.add("One day the Cat, the old cat, met a dog. They were friends -- cat and dog -- for ever.");
+    CHECK(e.snippet(id, "dog", 5) == "... old cat, met a [dog] ...");
+    CHECK_MESSAGE(e.snippet(id, "cat dog", 4) == "... [cat], met a [dog] ...", "the first four words with both");
+    CHECK(e.snippet(id, "one", 3) == "[One] day the ...");
+    CHECK(e.snippet(id, "ever", 2) == "... for [ever]");
+    CHECK(e.snippet(id, "nothing", 2) == "One day ...");
+    CHECK_MESSAGE(e.snippet(id, "day -cat", 4) == "One [day] the Cat ...", "words behind a minus aren't marked");
+    CHECK(e.snippet(id, "fri*", 1) == "... [friends] ...");
+    const auto small = e.add("(Just two)");
+    CHECK(e.snippet(small, "two") == "Just [two]");
+    CHECK(e.snippet(e.add("..."), "two") == "");
+}
+
+STAGE(8, "lists of numbers become small") {
+    CHECK(bytes(encode_postings({})) == "0 ");
+    CHECK(bytes(encode_postings({{5, {0, 3}}, {305, {200}}})) == "2 5 2 0 3 172 2 1 200 1 ");
+    std::vector<Posting> many;
+    for (std::uint32_t i = 0; i < 1000; ++i) many.push_back({1'000'000 + i * 3, {i, i + 1, i + 100}});
+    many.push_back({UINT32_MAX, {UINT32_MAX}});
+    const auto data = encode_postings(many);
+    CHECK_MESSAGE(data.size() < 7000, "16 KB of numbers should fit in 7 KB, but this has " << data.size() << " bytes");
+    CHECK((decode_postings(data) == many));
+}
+
+STAGE(8, "damaged lists are noticed") {
+    const auto good = encode_postings({{5, {0, 3}}, {305, {200}}});
+    for (std::size_t n = 0; n < good.size(); ++n) CHECK_THROWS_AS(decode_postings(good.substr(0, n)), std::runtime_error);
+    CHECK_THROWS_AS(decode_postings(good + "x"), std::runtime_error);
+    CHECK_THROWS_AS(decode_postings("\xff\xff\xff\xff\x0f"), std::runtime_error);      // four billion postings
+    CHECK_THROWS_AS(decode_postings("\xff\xff\xff\xff\xff\xff\xff"), std::runtime_error);  // a number without end
+    CHECK_THROWS_AS(decode_postings("\x01\xff\xff\xff\xff\x7f\x01\x01"), std::runtime_error);  // more than 32 bits
+}
+
+STAGE(8, "saving and loading") {
+    auto e = animals();
+    e.remove(4);
+    const auto data = e.save();
+    auto copy = SearchEngine::load(data);
+    for (const std::string query : {"cat", "big OR the", "\"new york\"", "-cat", "c*"}) {
+        CAPTURE(query);
+        CHECK(ranked(copy, query) == ranked(e, query));
+    }
+    REQUIRE(copy.search("cat").size() == 2);
+    CHECK(copy.search("cat").at(0).score == doctest::Approx(e.search("cat").at(0).score));
+    CHECK(copy.snippet(3, "york") == e.snippet(3, "york"));
+    CHECK_MESSAGE(copy.add("one more cat") == 5, "the id 4 was used before saving");
+    CHECK(copy.remove(0));
+    CHECK(found(copy, "cat") == "1 5");
+    CHECK(found(SearchEngine::load(SearchEngine().save()), "x") == "");
+
+    CHECK_THROWS_AS(SearchEngine::load(""), std::runtime_error);
+    for (std::size_t n = 0; n < data.size(); ++n) CHECK_THROWS_AS(SearchEngine::load(data.substr(0, n)), std::runtime_error);
+    for (std::size_t n = 0; n < data.size(); ++n)
+        for (int change : {1, 128, 255}) {
+            auto bad = data;
+            bad[n] = static_cast<char>(bad[n] ^ change);
+            try {
+                const auto engine = SearchEngine::load(bad);
+                CHECK(engine.search("cat OR new").size() <= 10);  // some changes only touch the texts
+            } catch (const std::runtime_error&) {
+            }
+        }
+}
+-- exercises/36_capstones/07_search_engine/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/08_raft_kv/raft_kv.hpp --
+// raft_kv: Capstone: a replicated key-value store
+//
+// This is where the whole course has been heading: the core of etcd, the
+// database that every Kubernetes cluster trusts. Five computers hold the same data. Any
+// two may crash, the network may lose, delay and repeat messages or fall apart,
+// and still no confirmed write is lost and no client ever reads old data.
+//
+//     client -- request --> Server ---- propose ----> Raft <-- messages --> others
+//                             ^                         |
+//                             |                         | apply, in the same order
+//                             +------ result ------ Store on every computer
+//
+//   Raft    keeps one log of commands on all computers. It doesn't know what they mean.
+//   Store   a map. The same commands in the same order give the same map.
+//   Server  connects both and answers the clients.
+//
+// You know elections and log replication from chapter 35. Here they come together,
+// and three new ideas make the system usable. The types are in types.hpp.
+//
+// YOUR TASK, in stages:
+//
+//   1. Elections, as in the exercise raft_election: random timeouts, one vote per
+//      term, vote only for a log at least as new as your own (compare the last
+//      term, then the last index). Leaders send an AppendRequest at once and then every
+//      heartbeat_interval ms, with whatever that follower misses.
+//   2. Replication, as in raft_log. propose appends on the leader and sends at
+//      once; others return nullopt. A new leader first appends an entry with an
+//      EMPTY command: with it, all older entries can be committed too (remember
+//      the rule about older terms). Call `apply` for every committed entry, in order,
+//      once, but not for empty commands.
+//   3. Crashes: a new Raft gets the old Disk. All that must survive is there
+//      before a message about it goes out. Commands are applied again from the start.
+//   4. Store: get, put, append and remove. A client that hears nothing asks again,
+//      so a command may be in the log twice. Remember for each client the last
+//      sequence number and its result. A repeated command changes nothing and
+//      gives the remembered result.
+//   5. Server: request answers not_leader at once if this isn't the leader.
+//      Otherwise it answers when the command is applied. If another command appears at
+//      that index, or this node stops being the leader, the answer is not_leader: the
+//      client will try again elsewhere. Reads go through the log as well, or an old
+//      leader that nobody listens to any more would answer with old data.
+//   6. Snapshots: a log can't grow for ever. When Disk::log has more than
+//      `snapshot_after` entries that are applied, the Server replaces them by a snapshot of the
+//      Store. A follower that needs entries that are gone gets InstallSnapshot.
+//      What does the Store have to remember besides the map?
+//   7. Chaos. Everything breaks all the time, and clients check every answer.
+//
+// If a test with a seed fails, print what happens. The same seed gives the same run.
+//
+// Check it:  ./cppling check raft_kv
+// Stuck?     ./cppling hint raft_kv
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "sim.hpp"
+#include "types.hpp"
+
+class Raft {
+public:
+    static constexpr sim::Time heartbeat_interval = 50;
+    static constexpr sim::Time timeout_min = 150;
+    static constexpr sim::Time timeout_max = 300;
+
+    struct Callbacks {
+        Send send;
+        std::function<void(Index, const std::string& command)> apply;
+        std::function<void(const std::string& data)> restore;  // replace the state by this snapshot
+    };
+
+    // The nodes have the ids 0 to cluster_size - 1.
+    Raft(int id, int cluster_size, Disk& disk, Callbacks callbacks, sim::Random random, sim::Time now)
+        : id_(id), cluster_size_(cluster_size), disk_(disk), callbacks_(std::move(callbacks)), random_(random) {
+        // TODO
+    }
+
+    bool is_leader() const {
+        // TODO
+        return false;
+    }
+    Term term() const { return disk_.term; }
+    // The leader of the current term, if known.
+    std::optional<int> leader() const {
+        // TODO
+        return std::nullopt;
+    }
+
+    // Runs every 10 ms.
+    void tick(sim::Time now) {
+        // TODO
+    }
+
+    void receive(int from, const Message& message, sim::Time now) {
+        // TODO
+    }
+
+    // Returns the index at which the command will be applied, if nothing goes wrong.
+    std::optional<Index> propose(std::string command, sim::Time now) {
+        // TODO
+        return std::nullopt;
+    }
+
+    // `data` is the state after the entry `index`, which must be applied. The
+    // log up to there isn't needed any more.
+    void compact(Index index, std::string data) {
+        // TODO
+    }
+
+private:
+    int id_;
+    int cluster_size_;
+    Disk& disk_;
+    Callbacks callbacks_;
+    sim::Random random_;
+};
+
+// The state machine. It must be deterministic: no clock, no random numbers.
+class Store {
+public:
+    // Returns the value for get ("" if the key is missing), and "" for all others.
+    std::string apply(const Command& command) {
+        // TODO
+        return "";
+    }
+
+    std::string snapshot() const {
+        // TODO: put_number and put_text in types.hpp help
+        return "";
+    }
+
+    void restore(const std::string& snapshot) {
+        // TODO
+    }
+};
+
+class Server {
+public:
+    static constexpr std::size_t snapshot_after = 50;
+    using Done = std::function<void(const Reply&)>;
+
+    Server(int id, int cluster_size, Disk& disk, Send send, sim::Random random, sim::Time now)
+        : disk_(disk),
+          raft_(id, cluster_size, disk,
+                {std::move(send), [this](Index index, const std::string& command) { apply(index, command); },
+                 [this](const std::string& data) { store_.restore(data); }},
+                random, now) {}
+
+    void tick(sim::Time now) {
+        // TODO: more than this
+        raft_.tick(now);
+    }
+
+    void receive(int from, const Message& message, sim::Time now) {
+        // TODO: more than this
+        raft_.receive(from, message, now);
+    }
+
+    // `done` is called once, now or later. Never, if this node crashes before.
+    void request(const Command& command, Done done, sim::Time now) {
+        // TODO
+    }
+
+    const Raft& raft() const { return raft_; }
+    const Store& store() const { return store_; }
+
+private:
+    Disk& disk_;
+    Store store_;  // before raft_: its constructor may already restore a snapshot
+    Raft raft_;
+
+    void apply(Index index, const std::string& text) {
+        // TODO
+    }
+};
+-- exercises/36_capstones/08_raft_kv/raft_kv_test.cpp --
+#include "raft_kv.hpp"
+
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+// What Cluster and ServerCluster have in common: nodes that start, stop and send.
+template <class Node>
+struct Base {
+    sim::Network<Message> network;
+    int size;
+    std::map<int, Disk> disks;
+    std::map<int, std::unique_ptr<Node>> nodes;
+    std::map<Term, int> leaders;
+
+    Base(std::uint64_t seed, int n) : network(seed), size(n) {}
+    virtual ~Base() = default;
+    virtual std::unique_ptr<Node> make(int id, sim::Random random) = 0;
+    virtual const Raft& raft(int id) const = 0;
+
+    void begin() {
+        for (int id = 0; id < size; ++id) start(id);
+        network.every(10, [this] {
+            for (auto& [id, node] : nodes) node->tick(network.now());
+            for (auto& [id, node] : nodes) {
+                if (!raft(id).is_leader()) continue;
+                auto [it, is_new] = leaders.emplace(raft(id).term(), id);
+                REQUIRE_MESSAGE((is_new || it->second == id), "term " << raft(id).term() << " has two leaders: " << it->second << " and " << id);
+            }
+        });
+    }
+    Send sender(int id) {
+        return [this, id](int to, const Message& m) { network.send(id, to, m); };
+    }
+    void start(int id) {
+        nodes[id] = make(id, sim::Random(network.random().next()));
+        network.attach(id, [this, id](int from, const Message& m) { nodes.at(id)->receive(from, m, network.now()); });
+    }
+    void stop(int id) {
+        network.detach(id);
+        nodes.erase(id);
+    }
+    // The leader with the highest term, or -1.
+    int leader() const {
+        int best = -1;
+        for (auto& [id, node] : nodes)
+            if (raft(id).is_leader() && (best < 0 || raft(id).term() > raft(best).term())) best = id;
+        return best;
+    }
+    int wait_for_leader() {
+        for (int i = 0; i < 300; ++i) {
+            network.run_for(10);
+            const int id = leader();
+            if (id < 0) continue;
+            int followers = 0;
+            for (auto& [other, node] : nodes) followers += raft(other).leader() == id;
+            if (followers * 2 > size) return id;
+        }
+        return -1;
+    }
+    // One of the usual accidents.
+    void accident() {
+        auto& random = network.random();
+        const int id = static_cast<int>(random.between(0, size - 1));
+        if (random.chance(0.3)) nodes.contains(id) ? stop(id) : start(id);
+        if (random.chance(0.15)) {
+            std::vector<std::set<int>> groups(2);
+            for (int i = 0; i < size; ++i) groups[random.chance(0.5)].insert(i);
+            network.partition(groups);
+        }
+        if (random.chance(0.25)) network.heal();
+    }
+    void repair() {
+        network.loss = network.duplicates = 0;
+        network.max_delay = 10;
+        network.heal();
+        for (int id = 0; id < size; ++id)
+            if (!nodes.contains(id)) start(id);
+    }
+};
+
+// Raft without a store: it only records what is applied.
+struct Cluster : Base<Raft> {
+    std::map<Index, std::string> truth;                 // index -> the command that anybody applied there
+    std::map<int, std::vector<std::string>> applied;    // by the current life of each node
+    std::map<int, Index> last;
+
+    Cluster(std::uint64_t seed, int n) : Base(seed, n) { begin(); }
+    const Raft& raft(int id) const override { return *nodes.at(id); }
+    std::unique_ptr<Raft> make(int id, sim::Random random) override {
+        applied[id].clear();
+        last[id] = 0;
+        auto apply = [this, id](Index index, const std::string& command) {
+            REQUIRE_MESSAGE(index > last[id], "node " << id << " applied entry " << index << " after entry " << last[id]);
+            last[id] = index;
+            REQUIRE_MESSAGE(!command.empty(), "empty commands shouldn't be applied");
+            auto [it, is_new] = truth.emplace(index, command);
+            REQUIRE_MESSAGE(it->second == command, "entry " << index << " is '" << command << "' on node " << id << ", but another node applied '" << it->second << "' there");
+            applied[id].push_back(command);
+        };
+        return std::make_unique<Raft>(id, size, disks[id], Raft::Callbacks{sender(id), apply, [](const std::string&) {}}, random, network.now());
+    }
+    bool propose(const std::string& command) {
+        const int id = leader();
+        return id >= 0 && nodes[id]->propose(command, network.now()).has_value();
+    }
+    std::string history(int id) const {
+        std::string out;
+        for (const auto& c : applied.at(id)) out += c + " ";
+        return out;
+    }
+};
+
+struct ServerCluster : Base<Server> {
+    ServerCluster(std::uint64_t seed, int n) : Base(seed, n) { begin(); }
+    const Raft& raft(int id) const override { return nodes.at(id)->raft(); }
+    std::unique_ptr<Server> make(int id, sim::Random random) override {
+        return std::make_unique<Server>(id, size, disks[id], sender(id), random, network.now());
+    }
+};
+
+// Sends one command after the other, and repeats each until somebody says ok.
+struct Client {
+    ServerCluster& cluster;
+    int id;
+    std::uint64_t sequence = 0;
+    int target = 0;
+    bool busy = false;
+    int attempts = 0;
+    std::string result = {};
+    std::function<void(const std::string&)> finished = {};
+
+    void start(Operation op, const std::string& key, const std::string& value, std::function<void(const std::string&)> then = {}) {
+        busy = true;
+        finished = std::move(then);
+        attempt({id, ++sequence, op, key, value});
+    }
+    void attempt(const Command& command) {
+        if (!busy || command.sequence != sequence) return;
+        ++attempts;
+        if (cluster.nodes.contains(target)) {
+            cluster.nodes[target]->request(command, [this, command](const Reply& reply) {
+                if (!busy || command.sequence != sequence || reply.status != Reply::ok) return;
+                busy = false;
+                result = reply.value;
+                if (finished) finished(result);
+            }, cluster.network.now());
+        }
+        if (!busy) return;
+        // No good answer in 400 ms: ask the next one.
+        cluster.network.after(400, [this, command] {
+            if (!busy || command.sequence != sequence) return;
+            target = (target + 1) % cluster.size;
+            attempt(command);
+        });
+    }
+    std::string run(Operation op, const std::string& key, const std::string& value = "") {
+        start(op, key, value);
+        for (int i = 0; i < 1000 && busy; ++i) cluster.network.run_for(10);
+        return busy ? "(no answer in 10 seconds)" : result;
+    }
+};
+
+}  // namespace
+
+STAGE(1, "a cluster elects one leader and keeps it") {
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        CAPTURE(seed);
+        Cluster c(seed, 5);
+        const int leader = c.wait_for_leader();
+        REQUIRE_MESSAGE(leader >= 0, "after 3 seconds a majority should follow one leader");
+        const Term term = c.raft(leader).term();
+        c.network.run_for(5000);
+        CHECK_MESSAGE((c.leader() == leader && c.raft(leader).term() == term), "nothing was wrong, so the leader should stay");
+        for (auto& [id, node] : c.nodes) CHECK(node->leader() == leader);
+    }
+}
+
+STAGE(1, "a new leader after a crash, but none without a majority") {
+    Cluster c(3, 5);
+    const int first = c.wait_for_leader();
+    REQUIRE(first >= 0);
+    c.stop(first);
+    c.network.run_for(1000);
+    const int second = c.wait_for_leader();
+    REQUIRE(second >= 0);
+    c.stop(second);
+    c.network.run_for(1000);
+    const int third = c.wait_for_leader();
+    REQUIRE(third >= 0);
+    c.stop(third);
+    c.network.run_for(3000);
+    CHECK_MESSAGE(c.leader() == -1, "only 2 of 5 are left");
+    c.start(first);
+    c.network.run_for(1000);
+    CHECK(c.wait_for_leader() >= 0);
+}
+
+STAGE(1, "votes follow the rules") {
+    Disk disk;
+    disk.term = 4;
+    disk.log = {{1, "a"}, {3, "b"}};
+    std::string answer;
+    Raft node(0, 3, disk, {[&](int, const Message& m) {
+        if (auto* reply = std::get_if<VoteReply>(&m)) {
+            answer = reply->granted ? "yes" : "no";
+            if (reply->granted) CHECK_MESSAGE(disk.voted_for.has_value(), "the vote must be on disk before it's sent");
+        }
+    }, [](Index, const std::string&) {}, [](const std::string&) {}}, sim::Random(1), 0);
+    auto ask = [&](int from, Term term, Index last_index, Term last_term) {
+        node.receive(from, VoteRequest{term, last_index, last_term}, 1);
+        return answer;
+    };
+    CHECK_MESSAGE(ask(1, 3, 9, 3) == "no", "term 3 is over");
+    CHECK_MESSAGE(ask(1, 5, 9, 2) == "no", "its last entry is from an older term");
+    CHECK_MESSAGE(ask(1, 5, 1, 3) == "no", "its log is shorter");
+    CHECK(ask(2, 5, 2, 3) == "yes");
+    CHECK_MESSAGE(ask(1, 5, 9, 9) == "no", "the vote of term 5 is given away");
+    CHECK(ask(2, 5, 2, 3) == "yes");
+    CHECK(ask(1, 6, 9, 9) == "yes");
+}
+
+STAGE(2, "commands are applied everywhere in the same order") {
+    Cluster c(1, 5);
+    const int leader = c.wait_for_leader();
+    REQUIRE(leader >= 0);
+    for (auto& [id, node] : c.nodes)
+        if (id != leader) CHECK_FALSE_MESSAGE(node->propose("x", c.network.now()).has_value(), "only the leader accepts commands");
+    for (const std::string command : {"a", "b", "c"}) CHECK(c.propose(command));
+    c.network.run_for(500);
+    for (int id = 0; id < 5; ++id) CHECK_MESSAGE(c.history(id) == "a b c ", "node " << id);
+}
+
+STAGE(2, "a cluster of one works alone") {
+    Cluster c(1, 1);
+    REQUIRE(c.wait_for_leader() == 0);
+    CHECK(c.propose("a"));
+    c.network.run_for(20);
+    CHECK(c.history(0) == "a ");
+}
+
+STAGE(2, "a leader without a majority commits nothing, and its entries are replaced") {
+    Cluster c(2, 5);
+    const int old = c.wait_for_leader();
+    REQUIRE(old >= 0);
+    CHECK(c.propose("before"));
+    c.network.run_for(300);
+    const int friend_of_old = (old + 1) % 5;
+    std::set<int> rest;
+    for (int id = 0; id < 5; ++id)
+        if (id != old && id != friend_of_old) rest.insert(id);
+    c.network.partition({{old, friend_of_old}, rest});
+    for (int i = 0; i < 5; ++i) c.nodes[old]->propose("lost" + std::to_string(i), c.network.now());
+    c.network.run_for(2000);
+    CHECK(c.history(old) == "before ");
+    const int now = c.leader();
+    REQUIRE_MESSAGE((now >= 0 && rest.contains(now)), "the three others should have a new leader");
+    CHECK(c.propose("after"));
+    c.network.run_for(500);
+    c.network.heal();
+    c.network.run_for(2000);
+    for (int id = 0; id < 5; ++id) CHECK_MESSAGE(c.history(id) == "before after ", "node " << id);
+}
+
+STAGE(2, "a new leader brings older entries to an end") {
+    // Entry 1 is on a majority, but its leader is gone. No client sends anything new.
+    Cluster c(4, 3);
+    for (int id = 0; id < 3; ++id) c.stop(id);
+    for (int id = 0; id < 2; ++id) {
+        c.disks[id].term = 1;
+        c.disks[id].log = {{1, "old"}};
+    }
+    for (int id = 0; id < 3; ++id) c.start(id);
+    REQUIRE(c.wait_for_leader() >= 0);
+    c.network.run_for(500);
+    for (int id = 0; id < 3; ++id) CHECK_MESSAGE(c.history(id) == "old ", "node " << id << ". Did the new leader add its empty entry?");
+}
+
+STAGE(3, "the whole cluster restarts") {
+    Cluster c(5, 3);
+    REQUIRE(c.wait_for_leader() >= 0);
+    std::string expected;
+    for (int i = 0; i < 20; ++i) {
+        CHECK(c.propose("c" + std::to_string(i)));
+        expected += "c" + std::to_string(i) + " ";
+        c.network.run_for(30);
+    }
+    c.network.run_for(300);
+    for (int id = 0; id < 3; ++id) c.stop(id);
+    c.network.run_for(1000);
+    for (int id = 0; id < 3; ++id) c.start(id);
+    REQUIRE(c.wait_for_leader() >= 0);
+    c.network.run_for(500);
+    for (int id = 0; id < 3; ++id) CHECK_MESSAGE(c.history(id) == expected, "node " << id << " should apply everything again after a restart");
+}
+
+STAGE(3, "entries are on disk before they are confirmed") {
+    Disk disk;
+    Index confirmed = 0;
+    Raft node(0, 3, disk, {[&](int, const Message& m) {
+        if (auto* reply = std::get_if<AppendReply>(&m); reply && reply->ok) {
+            confirmed = reply->match;
+            CHECK_MESSAGE(disk.log.size() >= reply->match, "it confirmed entries that would be lost in a crash right now");
+            CHECK(disk.term == reply->term);
+        }
+    }, [](Index, const std::string&) {}, [](const std::string&) {}}, sim::Random(1), 0);
+    node.receive(1, AppendRequest{2, 0, 0, {{1, "a"}, {2, "b"}}, 0}, 1);
+    CHECK(confirmed == 2);
+    node.receive(1, AppendRequest{2, 0, 0, {{1, "a"}}, 0}, 2);
+    CHECK_MESSAGE(disk.log.size() == 2, "a late copy of an old request must not shorten the log");
+}
+
+STAGE(3, "chaos: nodes never disagree about an entry") {
+    std::size_t total = 0;
+    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+        CAPTURE(seed);
+        Cluster c(seed, 5);
+        c.network.loss = 0.1;
+        c.network.duplicates = 0.1;
+        c.network.max_delay = 50;
+        for (int i = 0; i < 60; ++i) {
+            c.accident();
+            for (int k = 0; k < 3; ++k) {
+                for (auto& [id, node] : c.nodes) node->propose(std::to_string(i) + "." + std::to_string(k) + "@" + std::to_string(id), c.network.now());
+                c.network.run_for(c.network.random().between(1, 100));
+            }
+        }
+        c.repair();
+        c.network.run_for(3000);
+        for (int id = 1; id < 5; ++id) CHECK_MESSAGE(c.history(id) == c.history(0), "3 quiet seconds later, nodes 0 and " << id << " still differ");
+        CHECK(c.applied[0].size() == c.truth.size());
+        total += c.truth.size();
+    }
+    CHECK_MESSAGE(total > 150, "only " << total << " commands were applied in 8 runs");
+}
+
+STAGE(4, "the store executes each command once") {
+    Store s;
+    CHECK(s.apply({1, 1, Operation::get, "k", ""}) == "");
+    s.apply({1, 2, Operation::put, "k", "a"});
+    s.apply({2, 1, Operation::append, "k", "b"});
+    CHECK(s.apply({1, 3, Operation::get, "k", ""}) == "ab");
+    s.apply({2, 1, Operation::append, "k", "b"});
+    CHECK_MESSAGE(s.apply({1, 4, Operation::get, "k", ""}) == "ab", "client 2 sent its first command twice");
+    s.apply({2, 2, Operation::append, "k", "c"});
+    s.apply({2, 1, Operation::append, "k", "b"});
+    CHECK_MESSAGE(s.apply({1, 4, Operation::get, "k", ""}) == "ab", "a repeated get returns the same answer as the first time");
+    CHECK(s.apply({1, 5, Operation::get, "k", ""}) == "abc");
+    s.apply({1, 6, Operation::remove, "k", ""});
+    CHECK(s.apply({1, 7, Operation::get, "k", ""}) == "");
+    s.apply({1, 8, Operation::append, "new", "x"});
+    CHECK(s.apply({1, 9, Operation::get, "new", ""}) == "x");
+}
+
+STAGE(5, "clients get answers") {
+    ServerCluster c(1, 5);
+    Client client{c, 1};
+    CHECK(client.run(Operation::put, "name", "ada") == "");
+    CHECK(client.run(Operation::get, "name") == "ada");
+    client.run(Operation::append, "name", " lovelace");
+    CHECK(client.run(Operation::get, "name") == "ada lovelace");
+    Client other{c, 2};
+    CHECK(other.run(Operation::get, "name") == "ada lovelace");
+    for (int i = 0; i < 2; ++i) {
+        const int leader = c.wait_for_leader();
+        REQUIRE(leader >= 0);
+        c.stop(leader);
+        CHECK_MESSAGE(client.run(Operation::get, "name") == "ada lovelace", "after " << i + 1 << " of 5 nodes crashed");
+    }
+}
+
+STAGE(5, "followers send clients on") {
+    ServerCluster c(2, 3);
+    const int leader = c.wait_for_leader();
+    REQUIRE(leader >= 0);
+    c.network.run_for(200);
+    for (int id = 0; id < 3; ++id) {
+        if (id == leader) continue;
+        int calls = 0;
+        c.nodes[id]->request({1, 1, Operation::get, "k", ""}, [&](const Reply& r) {
+            ++calls;
+            CHECK(r.status == Reply::not_leader);
+            CHECK_MESSAGE(r.leader == leader, "the reply should say who the leader is");
+        }, c.network.now());
+        CHECK_MESSAGE(calls == 1, "this answer needs no waiting");
+    }
+}
+
+STAGE(5, "a leader that is cut off never answers with old data") {
+    ServerCluster c(3, 5);
+    const int old = c.wait_for_leader();
+    REQUIRE(old >= 0);
+    Client client{c, 1};
+    client.target = old;
+    client.run(Operation::put, "k", "old");
+    std::set<int> rest;
+    for (int id = 0; id < 5; ++id)
+        if (id != old) rest.insert(id);
+    c.network.partition({{old}, rest});
+    int answers = 0;
+    Reply answer;
+    auto done = [&](const Reply& r) {
+        ++answers;
+        answer = r;
+    };
+    c.nodes[old]->request({7, 1, Operation::get, "k", ""}, done, c.network.now());
+    client.target = (old + 1) % 5;
+    client.run(Operation::put, "k", "new");
+    c.network.run_for(1000);
+    CHECK_MESSAGE((answers == 0 || answer.status != Reply::ok), "it answered '" << answer.value << "', but the value is 'new' now");
+    c.network.heal();
+    c.network.run_for(1000);
+    CHECK_MESSAGE(answers == 1, "when it learns that it isn't the leader any more, it should tell the client, once");
+    CHECK(answer.status == Reply::not_leader);
+    CHECK(client.run(Operation::get, "k") == "new");
+}
+
+STAGE(6, "snapshots contain everything that matters") {
+    Store a;
+    a.apply({1, 1, Operation::put, "x;:", "1"});
+    a.apply({1, 2, Operation::put, "", "empty key"});
+    a.apply({2, 1, Operation::append, "y", "y"});
+    a.apply({3, 1, Operation::get, "x;:", ""});
+    Store b;
+    b.apply({9, 9, Operation::put, "other", "state"});
+    b.restore(a.snapshot());
+    CHECK(b.snapshot() == a.snapshot());
+    CHECK(b.apply({1, 3, Operation::get, "", ""}) == "empty key");
+    CHECK(b.apply({1, 4, Operation::get, "other", ""}) == "");
+    b.apply({2, 1, Operation::append, "y", "y"});
+    CHECK_MESSAGE(b.apply({1, 5, Operation::get, "y", ""}) == "y", "client 2 repeated a command from before the snapshot");
+    CHECK(b.apply({3, 1, Operation::get, "x;:", ""}) == "1");
+}
+
+STAGE(6, "the log stays short") {
+    ServerCluster c(1, 3);
+    Client client{c, 1};
+    for (int i = 0; i < 400; ++i) REQUIRE(client.run(Operation::append, "k", "x") == "");
+    c.network.run_for(500);
+    for (int id = 0; id < 3; ++id) {
+        CAPTURE(id);
+        CHECK_MESSAGE(c.disks[id].log.size() <= 2 * Server::snapshot_after, "after 400 commands there are still " << c.disks[id].log.size() << " entries on disk");
+        CHECK(c.disks[id].snapshot.index > 200);
+    }
+    for (int id = 0; id < 3; ++id) c.stop(id);
+    for (int id = 0; id < 3; ++id) c.start(id);
+    CHECK_MESSAGE(client.run(Operation::get, "k") == std::string(400, 'x'), "after all nodes restarted from their snapshots");
+}
+
+STAGE(6, "a node that missed too much gets a snapshot") {
+    ServerCluster c(2, 3);
+    Client client{c, 1};
+    client.run(Operation::put, "k", "");
+    const int leader = c.wait_for_leader();
+    REQUIRE(leader >= 0);
+    const int sleeper = (leader + 1) % 3, third = (leader + 2) % 3;
+    c.stop(sleeper);
+    for (int i = 0; i < 300; ++i) REQUIRE(client.run(Operation::append, "k", "x") == "");
+    c.start(sleeper);
+    c.network.run_for(1000);
+    CHECK_MESSAGE(c.nodes[sleeper]->store().snapshot() == c.nodes[leader]->store().snapshot(), "it was away for 300 commands, and the leader doesn't have these entries any more");
+    c.stop(third);  // now the sleeper is needed for a majority
+    CHECK(client.run(Operation::append, "k", "y") == "");
+    CHECK(client.run(Operation::get, "k") == std::string(300, 'x') + "y");
+}
+
+STAGE(7, "chaos: clients can't tell that five computers are failing all the time") {
+    int total = 0;
+    for (std::uint64_t seed = 1; seed <= 6; ++seed) {
+        CAPTURE(seed);
+        ServerCluster c(seed, 5);
+        c.network.loss = 0.08;
+        c.network.duplicates = 0.08;
+        c.network.max_delay = 40;
+        // Clients append words to one text, or read it. Each word is unique, so
+        // the text itself shows the order in which everything happened.
+        std::vector<std::unique_ptr<Client>> clients;
+        for (int id = 0; id < 4; ++id) clients.push_back(std::make_unique<Client>(Client{c, id, 0, id}));
+        std::vector<std::string> confirmed, reads;
+        std::string longest;
+        for (int i = 0; i < 250; ++i) {
+            if (i % 3 == 0) c.accident();
+            for (auto& client : clients) {
+                if (client->busy) continue;
+                if (c.network.random().chance(0.5)) {
+                    const std::string word = "<" + std::to_string(client->id) + "." + std::to_string(client->sequence) + ">";
+                    client->start(Operation::append, "text", word, [&confirmed, word](const std::string&) { confirmed.push_back(word); });
+                } else {
+                    // All this was confirmed before the read began, so it must be in the answer.
+                    client->start(Operation::get, "text", "", [&reads, &longest, before = confirmed, seen = longest](const std::string& text) {
+                        for (const auto& word : before) REQUIRE_MESSAGE(text.contains(word), word << " was confirmed, but a later read doesn't show it");
+                        REQUIRE_MESSAGE(text.starts_with(seen), "a read shows less than an earlier one");
+                        if (text.size() > longest.size()) longest = text;
+                        reads.push_back(text);
+                    });
+                }
+            }
+            c.network.run_for(c.network.random().between(1, 60));
+        }
+        c.repair();
+        for (int i = 0; i < 100; ++i) c.network.run_for(100);
+        for (auto& client : clients) CHECK_MESSAGE(!client->busy, "all is repaired, but client " << client->id << " gets no answer");
+        const std::string text = clients[0]->run(Operation::get, "text");
+        for (const auto& word : confirmed) {
+            const auto at = text.find(word);
+            CHECK_MESSAGE(at != std::string::npos, word << " was confirmed and got lost");
+            if (at != std::string::npos) CHECK_MESSAGE(text.find(word, at + 1) == std::string::npos, word << " was executed twice");
+        }
+        for (const auto& read : reads) CHECK_MESSAGE(text.starts_with(read), "a client read something that never was the truth");
+        c.network.run_for(500);
+        for (int id = 1; id < 5; ++id) CHECK_MESSAGE(c.nodes[id]->store().snapshot() == c.nodes[0]->store().snapshot(), "nodes 0 and " << id << " have different data");
+        total += static_cast<int>(confirmed.size() + reads.size());
+    }
+    CHECK_MESSAGE(total > 150, "only " << total << " commands were answered in 6 runs");
+}
+-- exercises/36_capstones/08_raft_kv/sim.hpp --
+// A whole network inside one thread. You don't edit this file, but do read it.
+//
+// Real networks are slow, lose messages, deliver them twice and in the wrong
+// order. This one does all of that too, with one difference: time is a number
+// and chance comes from a seed, so every run is the same. A bug that shows up
+// with seed 17 shows up every time you use seed 17. Real databases such as
+// FoundationDB and TigerBeetle are tested in exactly this way.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace sim {
+
+using Time = std::int64_t;  // milliseconds since the start of the simulation
+
+// The splitmix64 generator. The ones in <random> would do, but the
+// distributions there give different numbers on different platforms.
+class Random {
+public:
+    explicit Random(std::uint64_t seed) : state_(seed) {}
+
+    std::uint64_t next() {
+        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    // A number from low to high, both included.
+    std::int64_t between(std::int64_t low, std::int64_t high) {
+        return low + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(high - low + 1));
+    }
+    bool chance(double probability) { return static_cast<double>(next() >> 11) * 0x1.0p-53 < probability; }
+
+private:
+    std::uint64_t state_;
+};
+
+template <class Message>
+class Network {
+public:
+    using Handler = std::function<void(int from, const Message& message)>;
+
+    Time min_delay = 1;  // each message takes a random time in this range,
+    Time max_delay = 10; // so a later one can overtake an earlier one
+    double loss = 0;       // how often a message disappears
+    double duplicates = 0; // how often a message arrives twice
+
+    explicit Network(std::uint64_t seed) : random_(seed) {}
+
+    Time now() const { return now_; }
+    Random& random() { return random_; }
+    int sent() const { return sent_; }
+
+    // Messages to `node` go to this function from now on.
+    void attach(int node, Handler handler) { handlers_[node] = std::move(handler); }
+    // A crashed computer: whatever arrives for it is lost.
+    void detach(int node) { handlers_.erase(node); }
+
+    void send(int from, int to, Message message) {
+        ++sent_;
+        if (random_.chance(loss)) return;
+        const int copies = random_.chance(duplicates) ? 2 : 1;
+        for (int i = 0; i < copies; ++i)
+            after(random_.between(min_delay, max_delay), [this, from, to, message] {
+                if (!connected(from, to)) return;
+                if (auto it = handlers_.find(to); it != handlers_.end()) {
+                    Handler handler = it->second;  // a copy: it may detach itself
+                    handler(from, message);
+                }
+            });
+    }
+
+    // Calls `action` once, `delay` milliseconds from now.
+    void after(Time delay, std::function<void()> action) {
+        events_.emplace(std::pair(now_ + delay, order_++), std::move(action));
+    }
+
+    // Calls `action` every `interval` milliseconds, for ever.
+    void every(Time interval, std::function<void()> action) {
+        after(interval, [this, interval, action] {
+            action();
+            every(interval, action);
+        });
+    }
+
+    // Lets time pass, and with it everything that is planned for that time.
+    void run_for(Time duration) {
+        const Time end = now_ + duration;
+        while (!events_.empty() && events_.begin()->first.first <= end) {
+            auto event = events_.extract(events_.begin());
+            now_ = event.key().first;
+            event.mapped()();
+        }
+        now_ = end;
+    }
+
+    // Cuts the network: only nodes in the same group can talk. Nodes that are
+    // in no group are on their own.
+    void partition(const std::vector<std::set<int>>& groups) {
+        group_.clear();
+        int number = 1;
+        for (const auto& group : groups) {
+            for (int node : group) group_[node] = number;
+            ++number;
+        }
+        cut_ = true;
+    }
+    void heal() { cut_ = false; }
+
+    bool connected(int a, int b) const {
+        if (!cut_ || a == b) return true;
+        auto x = group_.find(a), y = group_.find(b);
+        return x != group_.end() && y != group_.end() && x->second == y->second;
+    }
+
+private:
+    Random random_;
+    Time now_ = 0;
+    std::uint64_t order_ = 0;  // events at the same time happen in this order
+    int sent_ = 0;
+    bool cut_ = false;
+    std::map<int, int> group_;
+    std::map<int, Handler> handlers_;
+    std::map<std::pair<Time, std::uint64_t>, std::function<void()>> events_;
+};
+
+}  // namespace sim
+-- exercises/36_capstones/08_raft_kv/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/08_raft_kv/types.hpp --
+// Messages, the disk, and commands of the replicated store. You don't edit this file.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using Term = std::uint64_t;
+using Index = std::uint64_t;  // log entries are numbered from 1; 0 means "before the first"
+
+struct Entry {
+    Term term = 0;
+    std::string command;  // empty: does nothing, see the task
+    bool operator==(const Entry&) const = default;
+};
+
+// The state after all entries up to `index`. It replaces these entries.
+struct Snapshot {
+    Index index = 0;  // 0: there is none yet
+    Term term = 0;    // of the entry `index`
+    std::string data;
+};
+
+// Survives a crash. Changing it counts as written.
+struct Disk {
+    Term term = 0;
+    std::optional<int> voted_for;
+    Snapshot snapshot;
+    std::vector<Entry> log;  // log[0] is the entry snapshot.index + 1
+};
+
+struct VoteRequest {
+    Term term;
+    Index last_index;
+    Term last_term;
+};
+struct VoteReply {
+    Term term;
+    bool granted;
+};
+struct AppendRequest {
+    Term term;
+    Index prev_index;
+    Term prev_term;
+    std::vector<Entry> entries;  // may be empty: a heartbeat
+    Index commit;
+};
+struct AppendReply {
+    Term term;
+    bool ok;
+    Index match;  // ok: up to here the logs are equal. Refused: the last index that the follower has
+};
+struct InstallSnapshot {  // is answered with an AppendReply
+    Term term;
+    Snapshot snapshot;
+};
+using Message = std::variant<VoteRequest, VoteReply, AppendRequest, AppendReply, InstallSnapshot>;
+using Send = std::function<void(int to, const Message&)>;
+
+// ---------------------------------------------------------------- the store
+
+enum class Operation { get, put, append, remove };
+
+struct Command {
+    int client = 0;
+    std::uint64_t sequence = 0;  // 1, 2, 3... per client. A repeated request has the same number
+    Operation operation = Operation::get;
+    std::string key;
+    std::string value;
+};
+
+struct Reply {
+    enum Status { ok, not_leader } status = not_leader;
+    std::string value;          // for get
+    std::optional<int> leader;  // for not_leader: whom to ask instead, if known
+};
+
+// Texts and numbers with their length in front: "3:abc" and "12;".
+inline void put_text(std::string& out, std::string_view text) {
+    out += std::to_string(text.size()) + ":";
+    out += text;
+}
+inline void put_number(std::string& out, std::uint64_t n) { out += std::to_string(n) + ";"; }
+
+// Reads them back, in the same order.
+class Reader {
+public:
+    explicit Reader(std::string_view data) : data_(data) {}
+    bool done() const { return data_.empty(); }
+    std::uint64_t number() { return until(';'); }
+    std::string text() {
+        const auto size = until(':');
+        std::string out(data_.substr(0, size));
+        data_.remove_prefix(out.size());
+        return out;
+    }
+
+private:
+    std::string_view data_;
+    std::uint64_t until(char stop) {
+        const auto end = data_.find(stop);
+        if (end == std::string_view::npos) throw std::runtime_error("bad data");
+        const auto n = std::stoull(std::string(data_.substr(0, end)));
+        data_.remove_prefix(end + 1);
+        return n;
+    }
+};
+
+inline std::string encode(const Command& c) {
+    std::string out;
+    put_number(out, static_cast<std::uint64_t>(c.client));
+    put_number(out, c.sequence);
+    put_number(out, static_cast<std::uint64_t>(c.operation));
+    put_text(out, c.key);
+    put_text(out, c.value);
+    return out;
+}
+inline Command decode(std::string_view data) {
+    Reader in(data);
+    Command c;
+    c.client = static_cast<int>(in.number());
+    c.sequence = in.number();
+    c.operation = static_cast<Operation>(in.number());
+    c.key = in.text();
+    c.value = in.text();
+    return c;
+}

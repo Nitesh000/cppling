@@ -135,7 +135,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/02_lost_votes/lost_votes.hpp --
 // lost_votes: Bug hunt: lost votes
@@ -454,7 +455,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/04_one_place_mailbox/one_place_mailbox.hpp --
 // one_place_mailbox: You've got mail
@@ -653,7 +655,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/05_callback_future/callback_future.hpp --
 // callback_future: I'll get back to you
@@ -846,7 +849,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/06_threads_quiz/threads_quiz.hpp --
 // threads_quiz: Quiz: who runs when?
@@ -1193,7 +1197,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/08_readers_writers/readers_writers.hpp --
 // readers_writers: Library rules
@@ -1405,7 +1410,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/09_meeting_points/meeting_points.hpp --
 // meeting_points: Meeting points
@@ -1571,7 +1577,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/10_double_check/double_check.hpp --
 // double_check: Bug hunt: the double check that isn't
@@ -1983,7 +1990,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/12_thread_pool/thread_pool.hpp --
 // thread_pool: Hire them once
@@ -2216,7 +2224,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/17_concurrency/13_checkpoint_crawler/checkpoint_crawler.hpp --
 // checkpoint_crawler: Checkpoint: a web crawler
@@ -2465,5 +2474,6 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }

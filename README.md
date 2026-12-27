@@ -115,7 +115,7 @@ The dashboard does everything, but each step is also a command. Leave out the ex
 The chapters build on each other, so the best route is from top to bottom. If you already know some C++, the [roadmap](https://nitesh000.github.io/cppling/roadmap/#where-to-start) tells you where to jump in.
 
 <!-- course:begin -->
-**345 exercises in 35 chapters.**
+**360 exercises in 36 chapters.**
 
 ### Foundations
 
@@ -164,28 +164,29 @@ The chapters build on each other, so the best route is from top to bottom. If yo
 | 21 | [Everyday libraries](exercises/21_libraries) | 11 | nlohmann/json, to_json, {fmt}, spdlog, CLI11, toml++, magic_enum, Taskflow, ConcurrentQueue, Google Benchmark |
 | 22 | [Networking](exercises/22_networking) | 12 | big endian, TCP, RAII, framing, testing protocols, poll, UDP, deadlines, Asio, asio::awaitable, event loop |
 | 23 | [HTTP services](exercises/23_http_services) | 9 | HTTP/1.1, cpp-httplib, REST, middleware, retries, HMAC, ETag, cursor pagination |
+| 24 | [Databases with SQLite](exercises/24_databases) | 11 | SQLite, prepared statements, NULL, SQL injection, transactions, schema migrations, repository pattern, indexes, N+1 problem, connection pool, job queue |
 
 ### Deep C++
 
 | | Chapter | Exercises | You'll meet |
 |--:|---|--:|---|
-| 24 | [Memory internals](exercises/25_memory_internals) | 10 | alignment, vtable, placement new, arena, allocator, std::pmr, small buffer optimisation, object pool, cache line, memory allocator |
-| 25 | [Performance](exercises/26_performance) | 10 | benchmark, const&, std::string::reserve, structure of arrays, branch prediction, false sharing, std::unordered_map, instruction-level parallelism, complexity, std::string_view |
-| 26 | [Build your own STL](exercises/27_own_stl) | 10 | std::unique_ptr, std::vector, short string optimisation, std::optional, std::shared_ptr, type erasure, std::list, open addressing, std::variant, ring buffer |
-| 27 | [Systems programming](exercises/28_systems_programming) | 12 | bit masks, C interop, byte order, varint, fork, pipe, sigaction, mmap, dlopen, state machine, tokenizer |
-| 28 | [Numerics, graphics & games](exercises/29_numerics_games) | 11 | floating point, cancellation, matrix multiplication, vectors, game loop, bounding boxes, spatial hashing, entity component system, dual numbers, random numbers, ray tracing |
+| 25 | [Memory internals](exercises/25_memory_internals) | 10 | alignment, vtable, placement new, arena, allocator, std::pmr, small buffer optimisation, object pool, cache line, memory allocator |
+| 26 | [Performance](exercises/26_performance) | 10 | benchmark, const&, std::string::reserve, structure of arrays, branch prediction, false sharing, std::unordered_map, instruction-level parallelism, complexity, std::string_view |
+| 27 | [Build your own STL](exercises/27_own_stl) | 10 | std::unique_ptr, std::vector, short string optimisation, std::optional, std::shared_ptr, type erasure, std::list, open addressing, std::variant, ring buffer |
+| 28 | [Systems programming](exercises/28_systems_programming) | 12 | bit masks, C interop, byte order, varint, fork, pipe, sigaction, mmap, dlopen, state machine, tokenizer |
+| 29 | [Numerics, graphics & games](exercises/29_numerics_games) | 11 | floating point, cancellation, matrix multiplication, vectors, game loop, bounding boxes, spatial hashing, entity component system, dual numbers, random numbers, ray tracing |
 
 ### Industry expert
 
 | | Chapter | Exercises | You'll meet |
 |--:|---|--:|---|
-| 29 | [Design patterns](exercises/30_design_patterns) | 10 | Strategy, Observer, Builder, Factory, Command, State machine, Visitor, Decorator, policy-based design |
-| 30 | [Software architecture](exercises/31_architecture) | 9 | hexagonal architecture, dependency injection, event bus, ABI stability, value semantics, modular monolith, error handling strategy, characterisation tests, compensation |
-| 31 | [Production readiness](exercises/32_production) | 11 | graceful shutdown, exponential backoff, circuit breaker, token bucket, metrics, structured logging, idempotency key, liveness, configuration, deadline propagation, resilience |
-| 32 | [Delivery](exercises/33_delivery) | 9 | Docker, continuous integration, semantic versioning, hardening, feature flags, canary release, secrets, crash reporting, pipeline |
-| 33 | [Low latency & trading](exercises/34_low_latency) | 9 | percentiles, fixed point, binary protocols, lock-free queue, object pool, order book, pre-trade risk, timers, matching engine |
-| 34 | [Distributed systems](exercises/35_distributed_systems) | 12 | Lamport clock, causality, consistent hashing, replication, lease, gossip protocol, CRDT, saga, two-phase commit, Raft, eventual consistency |
-| 35 | [Capstone projects](exercises/36_capstones) | 4 | recursive descent, event loop, LSM tree, work stealing |
+| 30 | [Design patterns](exercises/30_design_patterns) | 10 | Strategy, Observer, Builder, Factory, Command, State machine, Visitor, Decorator, policy-based design |
+| 31 | [Software architecture](exercises/31_architecture) | 9 | hexagonal architecture, dependency injection, event bus, ABI stability, value semantics, modular monolith, error handling strategy, characterisation tests, compensation |
+| 32 | [Production readiness](exercises/32_production) | 11 | graceful shutdown, exponential backoff, circuit breaker, token bucket, metrics, structured logging, idempotency key, liveness, configuration, deadline propagation, resilience |
+| 33 | [Delivery](exercises/33_delivery) | 9 | Docker, continuous integration, semantic versioning, hardening, feature flags, canary release, secrets, crash reporting, pipeline |
+| 34 | [Low latency & trading](exercises/34_low_latency) | 9 | percentiles, fixed point, binary protocols, lock-free queue, object pool, order book, pre-trade risk, timers, matching engine |
+| 35 | [Distributed systems](exercises/35_distributed_systems) | 12 | Lamport clock, causality, consistent hashing, replication, lease, gossip protocol, CRDT, saga, two-phase commit, Raft, eventual consistency |
+| 36 | [Capstone projects](exercises/36_capstones) | 8 | recursive descent, event loop, LSM tree, work stealing, load balancing, lexer, inverted index, Raft |
 
 <!-- course:end -->
 

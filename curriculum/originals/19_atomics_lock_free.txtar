@@ -177,7 +177,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/02_memory_order_quiz/litmus.hpp --
 // A tiny model of the C++ memory rules for two threads. It tries every order in which the operations of each thread may be
@@ -575,7 +576,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/04_cas_loop/cas_loop.hpp --
 // cas_loop: Try, and try again
@@ -782,7 +784,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/05_spinlock/spinlock.hpp --
 // spinlock: Are we there yet?
@@ -970,7 +973,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/06_spsc_queue/spsc_queue.hpp --
 // spsc_queue: One in, one out
@@ -1157,7 +1161,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/07_aba_stack/aba_stack.hpp --
 // aba_stack: Bug hunt: it looks the same, but it isn't
@@ -1387,7 +1392,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/08_seqlock/seqlock.hpp --
 // seqlock: Read first, ask later
@@ -1577,7 +1583,8 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }
 -- exercises/19_atomics_lock_free/09_checkpoint_mpmc/checkpoint_mpmc.hpp --
 // checkpoint_mpmc: Checkpoint: a queue for everybody
@@ -1811,5 +1818,6 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }

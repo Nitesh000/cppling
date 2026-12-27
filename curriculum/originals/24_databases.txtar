@@ -1,0 +1,3174 @@
+-- exercises/24_databases/01_sqlite_open/sqlite_open.hpp --
+// sqlite_open: A database in one file
+//
+// A database keeps data safe, also when the power fails, and finds it fast. Most are servers.
+// SQLite is a library: the whole database is one file (or lives in memory, with the name
+// ":memory:"). It is in every phone and every browser, and its SQL is close to that of the
+// big ones.
+//
+// It is written in C. So nobody cleans up for you, and errors are numbers:
+//
+//     sqlite3* db = nullptr;
+//     int code = sqlite3_open("notes.db", &db);       // SQLITE_OK is 0
+//     const char* why = sqlite3_errmsg(db);            // the last error as text
+//     sqlite3_close(db);                               // also needed if opening FAILED
+//
+//     sqlite3_exec(db, "CREATE TABLE ...; INSERT ...", nullptr, nullptr, nullptr);
+//
+// Exactly the job for RAII and exceptions: one small class, and the rest of the program
+// can forget these rules.
+//
+// YOUR TASK: complete the class Database.
+//
+// * The constructor opens the file, or throws an SqlError with SQLite's code and message.
+//   Nothing may leak, not even then.
+// * The destructor closes. A Database can be moved, but not copied.
+// * `exec` runs SQL, or throws an SqlError.
+//
+// Check it:  ./cppling check sqlite_open
+// Stuck?     ./cppling hint sqlite_open
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        // TODO
+        (void)path;
+    }
+
+    // TODO: closing, moving, no copying
+
+    void exec(const std::string& sql) {
+        // TODO
+        (void)sql;
+    }
+
+    // The id of the last row that was inserted (sqlite3_last_insert_rowid).
+    std::int64_t last_id() const {
+        // TODO
+        return 0;
+    }
+
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+-- exercises/24_databases/01_sqlite_open/sqlite_open_test.cpp --
+#include "sqlite_open.hpp"
+
+#include <doctest/doctest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace {
+namespace fs = std::filesystem;
+struct TempDir {
+    fs::path path = fs::temp_directory_path() / ("cppling_open_" + std::to_string(::getpid()));
+    TempDir() { fs::create_directories(path); }
+    ~TempDir() { fs::remove_all(path); }
+};
+int count(Database& db, const std::string& table) {
+    REQUIRE_MESSAGE(db.get() != nullptr, "the database isn't open");
+    int n = -1;
+    std::string sql = "SELECT count(*) FROM " + table;
+    sqlite3_exec(db.get(), sql.c_str(), [](void* out, int, char** row, char**) { return *static_cast<int*>(out) = std::stoi(row[0]), 0; }, &n, nullptr);
+    return n;
+}
+template <class F>
+SqlError error_of(F f) {
+    try {
+        f();
+    } catch (const SqlError& e) {
+        return e;
+    }
+    return {0, "(no SqlError was thrown)"};
+}
+}  // namespace
+
+TEST_CASE("exec creates tables and rows") {
+    Database db(":memory:");
+    db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT); INSERT INTO notes (text) VALUES ('a'), ('b')");
+    CHECK(count(db, "notes") == 2);
+    CHECK(db.last_id() == 2);
+}
+
+TEST_CASE("a file keeps the data") {
+    TempDir dir;
+    auto file = (dir.path / "notes.db").string();
+    {
+        Database db(file);
+        db.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('still here')");
+    }
+    Database again(file);
+    CHECK(count(again, "notes") == 1);
+}
+
+TEST_CASE("wrong SQL throws, with the reason") {
+    Database db(":memory:");
+    auto e = error_of([&] { db.exec("SELECT * FROM missing"); });
+    CHECK(e.code() == SQLITE_ERROR);
+    CHECK(std::string(e.what()) == "no such table: missing");
+    db.exec("CREATE TABLE t (n INTEGER UNIQUE); INSERT INTO t VALUES (1)");
+    CHECK(error_of([&] { db.exec("INSERT INTO t VALUES (1)"); }).code() == SQLITE_CONSTRAINT);
+    CHECK_MESSAGE(count(db, "t") == 1, "the database can still be used after an error");
+}
+
+TEST_CASE("a file that cannot be opened") {
+    auto e = error_of([] { Database db("/no/such/folder/notes.db"); });
+    CHECK(e.code() == SQLITE_CANTOPEN);
+    CHECK(std::string(e.what()) == "unable to open database file");
+}
+
+TEST_CASE("a Database can be moved, not copied") {
+    CHECK_MESSAGE(!std::is_copy_constructible_v<Database>, "two owners would close the same database twice");
+    CHECK(!std::is_copy_assignable_v<Database>);
+    REQUIRE(std::is_nothrow_move_constructible_v<Database>);
+    REQUIRE(std::is_nothrow_move_assignable_v<Database>);
+    Database a(":memory:");
+    a.exec("CREATE TABLE t (n)");
+    Database b(std::move(a));
+    CHECK(count(b, "t") == 0);
+    CHECK_MESSAGE(a.get() == nullptr, "the old object must not keep the pointer");
+    Database c(":memory:");
+    c = std::move(b);
+    CHECK(count(c, "t") == 0);
+}
+
+TEST_CASE("nothing stays open, and no memory is lost") {
+    auto before = sqlite3_memory_used();
+    {
+        Database a(":memory:");
+        a.exec("CREATE TABLE t (n)");
+        CHECK_MESSAGE(sqlite3_memory_used() > before, "nothing was opened at all");
+        Database b(std::move(a));
+        Database c(":memory:");
+        c.exec("CREATE TABLE t (n)");
+        c = std::move(b);
+        error_of([&] { c.exec("nonsense"); });
+        error_of([] { Database db("/no/such/folder/notes.db"); });
+    }
+    CHECK_MESSAGE(sqlite3_memory_used() == before, "SQLite still holds " << sqlite3_memory_used() - before << " bytes: something wasn't closed");
+}
+-- exercises/24_databases/02_sqlite_statements/database.hpp --
+// The class from the previous exercise. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <stdexcept>
+#include <string>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code == SQLITE_OK) return;
+        std::string message = sqlite3_errmsg(db_);
+        sqlite3_close(db_);
+        throw SqlError(code, message);
+    }
+    Database(const Database&) = delete;
+    Database& operator=(const Database&) = delete;
+    ~Database() { sqlite3_close(db_); }
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+-- exercises/24_databases/02_sqlite_statements/sqlite_statements.hpp --
+// sqlite_statements: Questions with gaps
+//
+// A *prepared statement* is SQL that the database has already understood, with a `?` for each
+// value. You fill in the values, run it, and can do so again and again. That is fast, and it is
+// safe: a value never gets mixed up with the SQL around it.
+//
+//     sqlite3_prepare_v2(db, "SELECT name FROM users WHERE age > ?", -1, &statement, nullptr);
+//     sqlite3_bind_int64(statement, 1, 18);              // the gaps count from 1 ...
+//     while (sqlite3_step(statement) == SQLITE_ROW)      // one row per call, then SQLITE_DONE
+//         sqlite3_column_text(statement, 0);             // ... but the columns from 0!
+//     sqlite3_reset(statement);                          // ready to run once more
+//     sqlite3_finalize(statement);                       // throw it away
+//
+// For text there are sqlite3_bind_text(statement, i, data, bytes, SQLITE_TRANSIENT), which makes
+// a copy, and sqlite3_column_bytes for the length. The pointer from sqlite3_column_text is valid
+// only until the next step. NULL has its own functions: sqlite3_bind_null, and
+// sqlite3_column_type(statement, i) == SQLITE_NULL.
+//
+// YOUR TASK: complete the class Statement. All errors become an SqlError. Then use it for the
+// two functions at the end.
+//
+// Check it:  ./cppling check sqlite_statements
+// Stuck?     ./cppling hint sqlite_statements
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "database.hpp"  // Database (exec, get) and SqlError
+
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        // TODO
+        (void)db;
+        (void)sql;
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() {
+        // TODO
+    }
+
+    // Fills gap number `index`, counted from 1. std::nullopt becomes NULL.
+    void bind(int index, std::int64_t value) {
+        // TODO
+        (void)index;
+        (void)value;
+    }
+    void bind(int index, std::optional<std::string_view> value) {
+        // TODO
+        (void)index;
+        (void)value;
+    }
+
+    // Goes to the next row. False if there is none.
+    bool step() {
+        // TODO
+        return false;
+    }
+
+    // Makes it ready to run again. The values stay in the gaps.
+    void reset() {
+        // TODO
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const {
+        // TODO
+        (void)column;
+        return 0;
+    }
+    std::optional<std::string> text(int column) const {  // std::nullopt for NULL
+        // TODO
+        (void)column;
+        return std::nullopt;
+    }
+
+private:
+    sqlite3_stmt* statement_ = nullptr;
+};
+
+struct Book {
+    std::string title;
+    std::int64_t year = 0;
+    std::optional<std::string> author;  // some are unknown
+    bool operator==(const Book&) const = default;
+};
+
+// The table: books (title TEXT NOT NULL, year INTEGER NOT NULL, author TEXT)
+// Prepares one statement and uses it for all of the books.
+inline void add_books(Database& db, const std::vector<Book>& books) {
+    // TODO
+    (void)db;
+    (void)books;
+}
+
+// All books from this year on, ordered by year, then by title.
+inline std::vector<Book> books_since(Database& db, std::int64_t year) {
+    // TODO
+    (void)db;
+    (void)year;
+    return {};
+}
+-- exercises/24_databases/02_sqlite_statements/sqlite_statements_test.cpp --
+#include "sqlite_statements.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+const std::string table = "CREATE TABLE books (title TEXT NOT NULL, year INTEGER NOT NULL, author TEXT)";
+template <class F>
+int code_of(F f) {
+    try {
+        f();
+    } catch (const SqlError& e) {
+        return e.code();
+    }
+    return 0;
+}
+}  // namespace
+
+TEST_CASE("rows come one after the other") {
+    Database db(":memory:");
+    Statement s(db, "VALUES (1, 'one'), (2, 'two')");
+    REQUIRE(s.step());
+    CHECK(s.integer(0) == 1);
+    CHECK(s.text(1) == "one");
+    REQUIRE(s.step());
+    CHECK(s.integer(0) == 2);
+    CHECK(s.text(1) == "two");
+    CHECK(!s.step());
+}
+
+TEST_CASE("values survive the journey") {
+    Database db(":memory:");
+    Statement s(db, "SELECT ?, ?, ?, ?");
+    s.bind(1, std::int64_t{9'000'000'000'000'000'000});
+    s.bind(2, "it's \"fine\"; DROP TABLE books --");
+    s.bind(3, std::nullopt);
+    s.bind(4, std::string_view("a\0b", 3));
+    REQUIRE(s.step());
+    CHECK(s.integer(0) == 9'000'000'000'000'000'000);
+    CHECK(s.text(1) == "it's \"fine\"; DROP TABLE books --");
+    CHECK_MESSAGE(s.text(2) == std::nullopt, "NULL isn't the same as an empty text");
+    CHECK_MESSAGE(s.text(3) == std::string("a\0b", 3), "a text may contain a zero byte: use the length");
+}
+
+TEST_CASE("an empty text is not NULL") {
+    Database db(":memory:");
+    Statement s(db, "SELECT ?");
+    s.bind(1, std::string_view());
+    REQUIRE(s.step());
+    CHECK(s.text(0) == "");
+}
+
+TEST_CASE("the text may be gone before the statement runs") {
+    Database db(":memory:");
+    Statement s(db, "SELECT ?");
+    {
+        std::string temporary = "a text that is long enough to live on the heap";
+        s.bind(1, temporary);
+    }
+    REQUIRE(s.step());
+    CHECK(s.text(0) == "a text that is long enough to live on the heap");
+}
+
+TEST_CASE("a statement runs again after reset") {
+    Database db(":memory:");
+    Statement s(db, "SELECT ? + 1");
+    for (std::int64_t n : {1, 5, 7}) {
+        s.bind(1, n);
+        REQUIRE(s.step());
+        CHECK(s.integer(0) == n + 1);
+        s.reset();
+    }
+}
+
+TEST_CASE("errors become exceptions") {
+    Database db(":memory:");
+    db.exec("CREATE TABLE t (n INTEGER UNIQUE); INSERT INTO t VALUES (1)");
+    CHECK(code_of([&] { Statement s(db, "SELEKT 1"); }) == SQLITE_ERROR);
+    Statement s(db, "INSERT INTO t VALUES (?)");
+    CHECK_MESSAGE(code_of([&] { s.bind(2, 5); }) == SQLITE_RANGE, "there is only one gap");
+    s.bind(1, 1);
+    CHECK(code_of([&] { s.step(); }) == SQLITE_CONSTRAINT);
+}
+
+TEST_CASE("adding and finding books") {
+    Database db(":memory:");
+    db.exec(table);
+    Book a{"Emma", 1815, "Jane Austen"}, b{"Beowulf", 1000, std::nullopt}, c{"Alice", 1865, "Lewis Carroll"}, d{"Walden", 1815, ""};
+    add_books(db, {a, b, c, d});
+    CHECK((books_since(db, 0) == std::vector<Book>{b, a, d, c}));
+    CHECK((books_since(db, 1815) == std::vector<Book>{a, d, c}));
+    CHECK(books_since(db, 1900).empty());
+}
+
+TEST_CASE("add_books prepares its statement once") {
+    Database db(":memory:");
+    db.exec(table);
+    static int prepared;
+    prepared = 0;
+    sqlite3_set_authorizer(db.get(), [](void*, int action, const char*, const char*, const char*, const char*) {
+        if (action == SQLITE_INSERT) ++prepared;
+        return SQLITE_OK;
+    }, nullptr);
+    add_books(db, std::vector<Book>(50, Book{"Emma", 1815, "Jane Austen"}));
+    CHECK(prepared == 1);
+    CHECK(books_since(db, 0).size() == 50);
+}
+
+TEST_CASE("no statement stays behind") {
+    Database db(":memory:");
+    db.exec(table);
+    add_books(db, {{"Emma", 1815, "Jane Austen"}});
+    { Statement s(db, "SELECT 1"); }
+    CHECK_MESSAGE(sqlite3_next_stmt(db.get(), nullptr) == nullptr, "a statement was never finalized");
+}
+-- exercises/24_databases/03_sql_quiz/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/03_sql_quiz/sql_quiz.hpp --
+// sql_quiz: Quiz: surprises in SQL
+//
+// SQL reads like English, and that is why it surprises people. The chief suspect is NULL. It
+// doesn't mean zero or empty, it means "unknown". Is one unknown thing equal to another? Unknown!
+// And WHERE keeps only those rows for which the condition is *true*.
+//
+// All questions use these two tables:
+//
+//     pets                              visits
+//     name   kind   age                 pet    cost
+//     -----  -----  ----                -----  ----
+//     Rex    dog    3                   Rex    20
+//     Tom    cat    NULL                Rex    30
+//     Mia    cat    5                   Mia    7
+//
+// YOUR TASK: predict the *one number* that each query returns, and replace the -100. The tests ask
+// SQLite.
+//
+// Check it:  ./cppling check sql_quiz
+// Stuck?     ./cppling hint sql_quiz
+#pragma once
+
+// Question 1.  SELECT count(*) FROM pets WHERE age = NULL
+inline constexpr int question1 = -100;
+
+// Question 2.  SELECT count(*) FROM pets WHERE age <> 3
+inline constexpr int question2 = -100;
+
+// Question 3.  SELECT count(age) FROM pets
+inline constexpr int question3 = -100;
+
+// Question 4.  SELECT count(*) FROM pets JOIN visits ON visits.pet = pets.name
+inline constexpr int question4 = -100;
+
+// Question 5.  SELECT count(*) FROM pets LEFT JOIN visits ON visits.pet = pets.name
+inline constexpr int question5 = -100;
+
+// Question 6.  SELECT 7 / 2
+inline constexpr int question6 = -100;
+
+// Question 7.  How many rows does this return?
+//              SELECT kind, count(*) FROM pets GROUP BY kind HAVING count(*) > 1
+inline constexpr int question7 = -100;
+-- exercises/24_databases/03_sql_quiz/sql_quiz_test.cpp --
+#include "sql_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+#include "db.hpp"
+
+namespace {
+long ask(const std::string& sql) {
+    Database db(":memory:");
+    db.exec(R"(CREATE TABLE pets (name TEXT, kind TEXT, age INTEGER);
+               INSERT INTO pets VALUES ('Rex', 'dog', 3), ('Tom', 'cat', NULL), ('Mia', 'cat', 5);
+               CREATE TABLE visits (pet TEXT, cost INTEGER);
+               INSERT INTO visits VALUES ('Rex', 20), ('Rex', 30), ('Mia', 7))");
+    Statement s(db, sql);
+    REQUIRE(s.step());
+    return static_cast<long>(s.integer(0));
+}
+}  // namespace
+
+TEST_CASE("question 1") {
+    bool right = ask("SELECT count(*) FROM pets WHERE age = NULL") == question1;
+    CHECK_MESSAGE(right, "question 1: wrong. Is something unknown equal to something unknown?");
+}
+TEST_CASE("question 2") {
+    bool right = ask("SELECT count(*) FROM pets WHERE age <> 3") == question2;
+    CHECK_MESSAGE(right, "question 2: wrong. Think about Tom. Do we know that Tom isn't 3?");
+}
+TEST_CASE("question 3") {
+    bool right = ask("SELECT count(age) FROM pets") == question3;
+    CHECK_MESSAGE(right, "question 3: wrong. count(*) counts rows. What does count(column) count?");
+}
+TEST_CASE("question 4") {
+    bool right = ask("SELECT count(*) FROM pets JOIN visits ON visits.pet = pets.name") == question4;
+    CHECK_MESSAGE(right, "question 4: wrong. There is one row for each pair that fits together");
+}
+TEST_CASE("question 5") {
+    bool right = ask("SELECT count(*) FROM pets LEFT JOIN visits ON visits.pet = pets.name") == question5;
+    CHECK_MESSAGE(right, "question 5: wrong. A LEFT JOIN also keeps rows of the left table without a partner");
+}
+TEST_CASE("question 6") {
+    bool right = ask("SELECT 7 / 2") == question6;
+    CHECK_MESSAGE(right, "question 6: wrong. What does C++ say to 7 / 2?");
+}
+TEST_CASE("question 7") {
+    bool right = ask("SELECT count(*) FROM (SELECT kind, count(*) FROM pets GROUP BY kind HAVING count(*) > 1)") == question7;
+    CHECK_MESSAGE(right, "question 7: wrong. First make one row per kind, then let HAVING throw rows away");
+}
+-- exercises/24_databases/04_sql_injection/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // The same for a list whose length is known only at run time.
+    template <class List>
+    Statement& bind_all(const List& values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        for (const auto& v : values) set(++index, v);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/04_sql_injection/sql_injection.hpp --
+// sql_injection: Bug hunt: the open back door
+//
+// Type  ' OR '1'='1  as the password, and you are logged in as anybody. The text of the user
+// becomes a part of the SQL:
+//
+//     ... WHERE name = 'ada' AND password = '' OR '1'='1'
+//                                            '---------' written by the attacker
+//
+// This has been known since 1998 and is still among the most common security holes. Removing
+// quotes from the input is no cure, there is always another trick. The cure: SQL and values travel
+// separately, as in the previous exercises.
+//
+//     Statement s(db, "SELECT name FROM users WHERE age > ?");
+//     s.bind(18);                      // sets all gaps in order: bind(18, "x", ...)
+//                                      // or from a std::vector: s.bind_all(values)
+//     while (s.step()) use(s.text(0));
+//
+// A `?` can stand only for a *value*, never for a name of a column or a word like DESC. For those,
+// choose between texts that you wrote yourself.
+//
+// YOUR TASK: close all the holes. For normal input nothing changes. Note the comments.
+//
+// Check it:  ./cppling check sql_injection
+// Stuck?     ./cppling hint sql_injection
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "db.hpp"
+
+// Are name and password right? (Real passwords must be stored as hashes, of course.)
+inline bool login(Database& db, const std::string& name, const std::string& password) {
+    Statement s(db, "SELECT count(*) FROM users WHERE name = '" + name + "' AND password = '" + password + "'");
+    s.step();
+    return s.integer(0) > 0;
+}
+
+// The names that contain `term`, sorted by the column `sort_by`: "name" or "age". Anything else means
+// "name". In LIKE, % and _ are wildcards. If the user types one, it has to be found literally.
+inline std::vector<std::string> search(Database& db, const std::string& term, const std::string& sort_by) {
+    Statement s(db, "SELECT name FROM users WHERE name LIKE '%" + term + "%' ORDER BY " + sort_by);
+    std::vector<std::string> names;
+    while (s.step()) names.push_back(s.text(0));
+    return names;
+}
+
+// Changes the password of one user.
+inline void change_password(Database& db, const std::string& name, const std::string& password) {
+    db.exec("UPDATE users SET password = '" + password + "' WHERE name = '" + name + "'");
+}
+
+// The ages of these users, sorted. An empty list of names gives an empty result.
+inline std::vector<int> ages(Database& db, const std::vector<std::string>& names) {
+    std::string list;
+    for (const auto& n : names) list += (list.empty() ? "'" : ", '") + n + "'";
+    Statement s(db, "SELECT age FROM users WHERE name IN (" + list + ") ORDER BY age");
+    std::vector<int> result;
+    while (s.step()) result.push_back(static_cast<int>(s.integer(0)));
+    return result;
+}
+-- exercises/24_databases/04_sql_injection/sql_injection_test.cpp --
+#include "sql_injection.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+using Names = std::vector<std::string>;
+struct Fixture {
+    Database db{":memory:"};
+    Fixture() {
+        db.exec(R"(CREATE TABLE users (name TEXT, age INTEGER, password TEXT);
+                   INSERT INTO users VALUES ('ada', 36, 'pw1'), ('bob', 20, 'pw2'), ('barb', 50, 'pw3'),
+                                            ('O''Neil', 41, 'pw4'), ('100%', 1, 'pw5'), ('a_b\c', 2, 'pw6'))");
+    }
+    long count(const std::string& where) {
+        Statement s(db, "SELECT count(*) FROM users WHERE " + where);
+        s.step();
+        return static_cast<long>(s.integer(0));
+    }
+};
+// The functions may not even stumble over strange input.
+template <class F>
+auto safely(F f) -> decltype(f()) {
+    try {
+        return f();
+    } catch (const SqlError& e) {
+        FAIL_CHECK("the input was understood as SQL: " << std::string(e.what()));
+        return {};
+    }
+}
+}  // namespace
+
+TEST_CASE_FIXTURE(Fixture, "login") {
+    CHECK(login(db, "ada", "pw1"));
+    CHECK(!login(db, "ada", "pw2"));
+    CHECK(!login(db, "eve", "pw1"));
+    CHECK_MESSAGE(safely([&] { return login(db, "O'Neil", "pw4"); }), "O'Neil is an honest person");
+    for (std::string evil : {"' OR '1'='1", "' OR 1=1 --", "'", "x' UNION SELECT 1 --"}) {
+        CAPTURE(evil);
+        CHECK(!safely([&] { return login(db, "ada", evil); }));
+        CHECK(!safely([&] { return login(db, evil, "x"); }));
+    }
+    CHECK_MESSAGE(!safely([&] { return login(db, "ada' --", ""); }), "logged in without a password");
+}
+
+TEST_CASE_FIXTURE(Fixture, "search") {
+    CHECK((search(db, "b", "name") == Names{"a_b\\c", "barb", "bob"}));
+    CHECK((search(db, "b", "age") == Names{"a_b\\c", "bob", "barb"}));
+    CHECK((safely([&] { return search(db, "'", "name"); }) == Names{"O'Neil"}));
+    CHECK_MESSAGE(safely([&] { return search(db, "x' UNION SELECT password FROM users --", "name"); }).empty(), "the search shows passwords");
+}
+
+TEST_CASE_FIXTURE(Fixture, "the order cannot be abused") {
+    const Names by_name{"a_b\\c", "barb", "bob"};
+    for (std::string evil : {"nonsense", "", "password", "age DESC", "(CASE WHEN (SELECT password FROM users LIMIT 1) = 'pw1' THEN age ELSE name END)"}) {
+        CAPTURE(evil);
+        CHECK((safely([&] { return search(db, "b", evil); }) == by_name));
+    }
+}
+
+TEST_CASE_FIXTURE(Fixture, "wildcards are found literally") {
+    CHECK((search(db, "%", "name") == Names{"100%"}));
+    CHECK((search(db, "_", "name") == Names{"a_b\\c"}));
+    CHECK((search(db, "\\", "name") == Names{"a_b\\c"}));
+    CHECK((search(db, "0%", "name") == Names{"100%"}));
+    CHECK(search(db, "", "name").size() == 6);
+}
+
+TEST_CASE_FIXTURE(Fixture, "change_password") {
+    change_password(db, "bob", "new");
+    CHECK(login(db, "bob", "new"));
+    CHECK(count("password = 'new'") == 1);
+    safely([&] { return change_password(db, "x' OR '1'='1", "hacked"), 0; });
+    CHECK_MESSAGE(count("password = 'hacked'") == 0, "everybody has the same password now");
+    safely([&] { return change_password(db, "bob", "x'; DROP TABLE users; --"), 0; });
+    CHECK_MESSAGE(safely([&] { return count("1"); }) == 6, "where are the users?");
+    CHECK(safely([&] { return login(db, "bob", "x'; DROP TABLE users; --"); }));
+}
+
+TEST_CASE_FIXTURE(Fixture, "ages") {
+    CHECK((ages(db, {"barb", "ada", "nobody"}) == std::vector<int>{36, 50}));
+    CHECK((safely([&] { return ages(db, {"O'Neil"}); }) == std::vector<int>{41}));
+    CHECK(safely([&] { return ages(db, {}); }).empty());
+    CHECK(safely([&] { return ages(db, {"x') OR 1=1 --"}); }).empty());
+}
+-- exercises/24_databases/05_sqlite_transactions/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/05_sqlite_transactions/sqlite_transactions.hpp --
+// sqlite_transactions: All or nothing
+//
+// Moving 50 from ada to bob takes two UPDATEs. If the program stops between them, 50 has vanished
+// from the world. A *transaction* ties statements together: all of them happen, or none.
+//
+//     BEGIN IMMEDIATE        start (IMMEDIATE: and reserve the right to write now)
+//       UPDATE ...
+//       UPDATE ...
+//     COMMIT                 now it is true, for everybody, also after a power cut
+//     ROLLBACK               or: forget all of it
+//
+// In C++, exceptions can leave a function at nearly every line. So who calls ROLLBACK? A destructor,
+// of course! The guard rolls back unless somebody has said commit():
+//
+//     Transaction t(db);
+//     ... anything may throw here ...
+//     t.commit();
+//
+// There is a trap: COMMIT itself can fail (another program is writing, or a rule is checked only at
+// the end). Then the transaction is still open.
+//
+// YOUR TASK: `Transaction` compiles but is broken, and `transfer` and `pay_all` don't use it. Repair
+// that. If anything goes wrong, an exception comes out, and the database is as before, with no open
+// transaction. A Transaction can't be copied.
+//
+// Check it:  ./cppling check sqlite_transactions
+// Stuck?     ./cppling hint sqlite_transactions
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "db.hpp"  // Database: exec, changes. Statement: bind, step, run
+
+class Transaction {
+public:
+    explicit Transaction(Database& db) : db_(db) { db_.exec("BEGIN IMMEDIATE"); }
+    ~Transaction() {}
+
+    void commit() { db_.exec("COMMIT"); }
+
+private:
+    Database& db_;
+};
+
+// The table: accounts (name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0))
+
+// Moves money. Throws std::invalid_argument if amount isn't positive or if one of the accounts doesn't
+// exist, and an SqlError if there isn't enough money (the CHECK of the table sees to that).
+inline void transfer(Database& db, const std::string& from, const std::string& to, long amount) {
+    if (amount <= 0) throw std::invalid_argument("the amount must be positive");
+    Statement add(db, "UPDATE accounts SET balance = balance + ? WHERE name = ?");
+    add.bind(static_cast<std::int64_t>(amount), to).run();
+    add.bind(static_cast<std::int64_t>(-amount), from).run();
+}
+
+struct Payment {
+    std::string to;
+    long amount = 0;
+};
+
+// Pays the wages. If one payment is impossible, nobody gets anything. (A transaction cannot be started
+// inside of another one.)
+inline void pay_all(Database& db, const std::string& from, const std::vector<Payment>& payments) {
+    for (const auto& p : payments) transfer(db, from, p.to, p.amount);
+}
+-- exercises/24_databases/05_sqlite_transactions/sqlite_transactions_test.cpp --
+#include "sqlite_transactions.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+namespace {
+struct Bank {
+    Database db{":memory:"};
+    Bank() {
+        db.exec(R"(CREATE TABLE accounts (name TEXT PRIMARY KEY, balance INTEGER NOT NULL CHECK (balance >= 0));
+                   INSERT INTO accounts VALUES ('ada', 100), ('bob', 50), ('cleo', 0))");
+    }
+    std::string all() {
+        Statement s(db, "SELECT group_concat(name || ' ' || balance, ', ') FROM (SELECT * FROM accounts ORDER BY name)");
+        s.step();
+        return s.text(0);
+    }
+    bool open_transaction() { return sqlite3_get_autocommit(db.get()) == 0; }
+};
+const std::string before = "ada 100, bob 50, cleo 0";
+}  // namespace
+
+TEST_CASE_FIXTURE(Bank, "a committed transaction stays") {
+    {
+        Transaction t(db);
+        db.exec("UPDATE accounts SET balance = 1 WHERE name = 'ada'");
+        t.commit();
+        CHECK(!open_transaction());
+    }
+    CHECK(all() == "ada 1, bob 50, cleo 0");
+    CHECK(!open_transaction());
+}
+
+TEST_CASE_FIXTURE(Bank, "without commit, everything is forgotten") {
+    {
+        Transaction t(db);
+        db.exec("UPDATE accounts SET balance = 1 WHERE name = 'ada'");
+    }
+    CHECK_MESSAGE(!open_transaction(), "the transaction is still open");
+    CHECK(all() == before);
+    CHECK_THROWS_AS(([&] {
+                        Transaction t(db);
+                        db.exec("DELETE FROM accounts");
+                        throw std::runtime_error("power cut");
+                    }()),
+                    std::runtime_error);
+    CHECK(all() == before);
+}
+
+TEST_CASE_FIXTURE(Bank, "a commit that fails") {
+    db.exec(R"(PRAGMA foreign_keys = ON;
+               CREATE TABLE cards (owner TEXT REFERENCES accounts(name) DEFERRABLE INITIALLY DEFERRED))");
+    {
+        Transaction t(db);
+        db.exec("INSERT INTO cards VALUES ('nobody')");  // checked only at the commit
+        CHECK_THROWS_AS(t.commit(), SqlError);
+    }
+    CHECK_MESSAGE(!open_transaction(), "after a failed commit the transaction is still open: somebody has to roll it back");
+    Statement s(db, "SELECT count(*) FROM cards");
+    s.step();
+    CHECK(s.integer(0) == 0);
+}
+
+TEST_CASE_FIXTURE(Bank, "the database may have rolled back by itself") {
+    // After some errors SQLite does that. The destructor must live with it: an exception out of a
+    // destructor would end the program.
+    {
+        Transaction t(db);
+        db.exec("ROLLBACK");
+    }
+    CHECK(all() == before);
+}
+
+TEST_CASE("a transaction cannot be copied") {
+    CHECK(!std::is_copy_constructible_v<Transaction>);
+}
+
+TEST_CASE_FIXTURE(Bank, "transfer") {
+    transfer(db, "ada", "bob", 30);
+    CHECK(all() == "ada 70, bob 80, cleo 0");
+    transfer(db, "ada", "cleo", 70);
+    CHECK(all() == "ada 0, bob 80, cleo 70");
+}
+
+TEST_CASE_FIXTURE(Bank, "a transfer that is impossible changes nothing") {
+    CHECK_THROWS_AS(transfer(db, "ada", "bob", 101), SqlError);
+    CHECK_MESSAGE(all() == before, "money was made out of nothing");
+    CHECK_THROWS_AS(transfer(db, "ada", "nobody", 10), std::invalid_argument);
+    CHECK_MESSAGE(all() == before, "money went to an account that doesn't exist");
+    CHECK_THROWS_AS(transfer(db, "nobody", "ada", 10), std::invalid_argument);
+    CHECK_THROWS_AS(transfer(db, "ada", "bob", 0), std::invalid_argument);
+    CHECK_THROWS_AS(transfer(db, "ada", "bob", -5), std::invalid_argument);
+    CHECK(all() == before);
+    CHECK(!open_transaction());
+    transfer(db, "ada", "bob", 1);
+    CHECK(all() == "ada 99, bob 51, cleo 0");
+}
+
+TEST_CASE_FIXTURE(Bank, "pay_all pays all or nobody") {
+    CHECK_NOTHROW(pay_all(db, "ada", {{"bob", 10}, {"cleo", 20}}));
+    CHECK(all() == "ada 70, bob 60, cleo 20");
+    CHECK_THROWS_AS(pay_all(db, "ada", {{"bob", 10}, {"cleo", 61}}), SqlError);
+    CHECK_MESSAGE(all() == "ada 70, bob 60, cleo 20", "bob was paid, cleo wasn't");
+    CHECK_THROWS_AS(pay_all(db, "ada", {{"bob", 10}, {"nobody", 1}}), std::invalid_argument);
+    CHECK(all() == "ada 70, bob 60, cleo 20");
+    CHECK(!open_transaction());
+}
+-- exercises/24_databases/06_sqlite_migrations/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/06_sqlite_migrations/sqlite_migrations.hpp --
+// sqlite_migrations: The table that grows with the program
+//
+// Version 2 of your program needs a new column. But a thousand users already have a database with the
+// old tables, full of data. *Migrations* solve that: a numbered list of small steps that is only ever
+// extended, never changed.
+//
+//     1  CREATE TABLE users (name TEXT)
+//     2  ALTER TABLE users ADD COLUMN email TEXT
+//     3  CREATE INDEX ...
+//
+// The database remembers how far it is. At each start the program runs what is missing. A new database
+// runs all steps, an old one only the last few, and both end up the same. Tools such as Flyway or
+// Liquibase do this for big systems.
+//
+// SQLite has a place for the number: `PRAGMA user_version` reads it (0 in a new database), and
+// `PRAGMA user_version = 3` writes it. A PRAGMA takes no `?`. The value takes part in transactions.
+//
+// YOUR TASK: write both functions. `migrate`
+//
+// * runs the missing migrations in order, each in its own transaction together with the new number;
+// * returns how many it ran;
+// * if one fails, throws a MigrationError with its version and its name in the text. Then the steps
+//   before it stay, and nothing of the failed one is left;
+// * throws a std::runtime_error if the database is *newer* than the program, and changes nothing;
+// * throws a std::invalid_argument if the versions in the list aren't 1, 2, 3, ..., before it does anything.
+//
+// Check it:  ./cppling check sqlite_migrations
+// Stuck?     ./cppling hint sqlite_migrations
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "db.hpp"
+
+struct Migration {
+    int version = 0;
+    std::string name;
+    std::string sql;  // may contain several statements
+};
+
+class MigrationError : public std::runtime_error {
+public:
+    MigrationError(int version, const std::string& message) : std::runtime_error(message), version_(version) {}
+    int version() const { return version_; }
+
+private:
+    int version_;
+};
+
+// How far is this database?
+inline int schema_version(Database& db) {
+    // TODO
+    (void)db;
+    return -1;
+}
+
+inline int migrate(Database& db, const std::vector<Migration>& migrations) {
+    // TODO
+    (void)db;
+    (void)migrations;
+    return 0;
+}
+-- exercises/24_databases/06_sqlite_migrations/sqlite_migrations_test.cpp --
+#include "sqlite_migrations.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+const std::vector<Migration> steps{
+    {1, "create users", "CREATE TABLE users (name TEXT)"},
+    {2, "add email", "ALTER TABLE users ADD COLUMN email TEXT; UPDATE users SET email = name || '@example.org'"},
+    {3, "add notes", "CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('welcome')"},
+};
+std::vector<Migration> first(std::size_t n) { return {steps.begin(), steps.begin() + static_cast<std::ptrdiff_t>(n)}; }
+long number(Database& db, const std::string& sql) {
+    Statement s(db, sql);
+    REQUIRE(s.step());
+    return static_cast<long>(s.integer(0));
+}
+long tables(Database& db) { return number(db, "SELECT count(*) FROM sqlite_master WHERE type = 'table'"); }
+bool open_transaction(Database& db) { return sqlite3_get_autocommit(db.get()) == 0; }
+}  // namespace
+
+TEST_CASE("a new database runs everything, once") {
+    Database db(":memory:");
+    CHECK(schema_version(db) == 0);
+    CHECK(migrate(db, steps) == 3);
+    CHECK(schema_version(db) == 3);
+    CHECK(tables(db) == 2);
+    CHECK_MESSAGE(migrate(db, steps) == 0, "the second start has nothing to do");
+    CHECK(number(db, "SELECT count(*) FROM notes") == 1);
+    CHECK(migrate(db, {}) == 0);
+}
+
+TEST_CASE("an old database runs only what is missing, and keeps its data") {
+    Database db(":memory:");
+    CHECK(migrate(db, first(1)) == 1);
+    db.exec("INSERT INTO users VALUES ('ada')");
+    CHECK(migrate(db, steps) == 2);
+    CHECK(schema_version(db) == 3);
+    CHECK(number(db, "SELECT count(*) FROM users WHERE email = 'ada@example.org'") == 1);
+}
+
+TEST_CASE("a migration that fails in the middle leaves nothing behind") {
+    Database db(":memory:");
+    auto broken = first(2);
+    broken.push_back({3, "shiny new feature", "CREATE TABLE half (n); INSERT INTO nowhere VALUES (1)"});
+    int version = 0;
+    std::string text;
+    try {
+        migrate(db, broken);
+    } catch (const MigrationError& e) {
+        version = e.version();
+        text = e.what();
+    }
+    CHECK_MESSAGE(version == 3, "expected a MigrationError for version 3");
+    CHECK_MESSAGE(text.find("shiny new feature") != std::string::npos, "the text should contain the name of the migration, but it is: " << text);
+    CHECK_MESSAGE(text.find("nowhere") != std::string::npos, "the text should also contain the reason, but it is: " << text);
+    CHECK_MESSAGE(schema_version(db) == 2, "the first two worked and stay");
+    CHECK_MESSAGE(number(db, "SELECT count(*) FROM sqlite_master WHERE name = 'half'") == 0, "half of the failed migration is still there");
+    CHECK(!open_transaction(db));
+    CHECK_MESSAGE(migrate(db, steps) == 1, "after a correction it goes on from there");
+}
+
+TEST_CASE("a database from the future is left alone") {
+    Database db(":memory:");
+    REQUIRE(migrate(db, steps) == 3);
+    CHECK_THROWS_AS(migrate(db, first(2)), std::runtime_error);
+    CHECK(schema_version(db) == 3);
+}
+
+TEST_CASE("a list with a wrong order or a gap is refused before anything happens") {
+    for (auto list : std::vector<std::vector<Migration>>{{steps[1], steps[0]}, {steps[0], steps[2]}, {steps[0], steps[0]}, {{0, "zero", ""}}, {steps[1]}}) {
+        CAPTURE(list[0].version);
+        Database db(":memory:");
+        CHECK_THROWS_AS(migrate(db, list), std::invalid_argument);
+        CHECK(tables(db) == 0);
+    }
+}
+-- exercises/24_databases/07_sqlite_repository/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/07_sqlite_repository/sqlite_repository.hpp --
+// sqlite_repository: SQL in its own room
+//
+// Below, the rules of a library ("at most 3 books per person") and SQL are mixed in every line. So you
+// can't test a rule without a database, and a change to a table touches the whole program.
+//
+// The usual cure is a *repository*: an interface that speaks the language of the rules, with no word
+// about SQL.
+//
+//     Lending  ---uses--->  LoanRepository  <---implements---  SqliteLoans     (the real one)
+//     (rules)               (interface)     <---implements---  a fake in the tests, just a std::map
+//
+// YOUR TASK: refactor.
+//
+// * `LoanRepository` is given. Write `SqliteLoans`, the only class that knows SQL.
+// * `Lending` gets a `LoanRepository&` in its constructor, instead of the Database. It keeps its rules,
+//   the order in which they are checked, and its messages.
+//
+// Check it:  ./cppling check sqlite_repository
+// Stuck?     ./cppling hint sqlite_repository
+#pragma once
+
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "db.hpp"
+
+struct Loan {
+    std::string book;
+    std::string person;
+    int due_day = 0;
+    bool operator==(const Loan&) const = default;
+};
+
+class LoanRepository {
+public:
+    virtual ~LoanRepository() = default;
+    virtual std::optional<Loan> find(const std::string& book) = 0;            // who has this book?
+    virtual std::vector<Loan> of_person(const std::string& person) = 0;      // ordered by book
+    virtual void save(const Loan& loan) = 0;                                  // new, or replaces the loan of this book
+    virtual void remove(const std::string& book) = 0;                         // no such loan: does nothing
+};
+
+// Uses the table loans (book TEXT PRIMARY KEY, person TEXT NOT NULL, due_day INTEGER NOT NULL). The constructor
+// creates it, if it doesn't exist.
+class SqliteLoans : public LoanRepository {
+public:
+    explicit SqliteLoans(Database& db) : db_(db) {
+        // TODO
+    }
+    std::optional<Loan> find(const std::string&) override { return std::nullopt; }  // TODO
+    std::vector<Loan> of_person(const std::string&) override { return {}; }         // TODO
+    void save(const Loan&) override {}                                              // TODO
+    void remove(const std::string&) override {}                                     // TODO
+
+private:
+    Database& db_;
+};
+
+class Lending {
+public:
+    explicit Lending(Database& db) : db_(db) {
+        db_.exec("CREATE TABLE IF NOT EXISTS loans (book TEXT PRIMARY KEY, person TEXT NOT NULL, due_day INTEGER NOT NULL)");
+    }
+
+    // Lends a book for 14 days and returns the day when it has to be back.
+    int lend(const std::string& book, const std::string& person, int today) {
+        Statement taken(db_, "SELECT count(*) FROM loans WHERE book = ?");
+        taken.bind(book).step();
+        if (taken.integer(0) > 0) throw std::runtime_error("the book is not here");
+        Statement late(db_, "SELECT count(*) FROM loans WHERE person = ? AND due_day < ?");
+        late.bind(person, today).step();
+        if (late.integer(0) > 0) throw std::runtime_error("bring back the late books first");
+        Statement count(db_, "SELECT count(*) FROM loans WHERE person = ?");
+        count.bind(person).step();
+        if (count.integer(0) >= 3) throw std::runtime_error("3 books are enough");
+        Statement(db_, "INSERT INTO loans VALUES (?, ?, ?)").bind(book, person, today + 14).run();
+        return today + 14;
+    }
+
+    // Returns the fine: 5 cents for each day too late.
+    int give_back(const std::string& book, int today) {
+        Statement s(db_, "SELECT due_day FROM loans WHERE book = ?");
+        if (!s.bind(book).step()) throw std::runtime_error("this book was not lent");
+        int days = today - static_cast<int>(s.integer(0));
+        Statement(db_, "DELETE FROM loans WHERE book = ?").bind(book).run();
+        return days > 0 ? days * 5 : 0;
+    }
+
+private:
+    Database& db_;
+};
+-- exercises/24_databases/07_sqlite_repository/sqlite_repository_test.cpp --
+#include "sqlite_repository.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace {
+// No database: a map is enough to test the rules.
+struct FakeLoans : LoanRepository {
+    std::map<std::string, Loan> all;
+    std::optional<Loan> find(const std::string& book) override {
+        auto it = all.find(book);
+        return it == all.end() ? std::nullopt : std::optional(it->second);
+    }
+    std::vector<Loan> of_person(const std::string& person) override {
+        std::vector<Loan> v;
+        for (auto& [book, loan] : all)
+            if (loan.person == person) v.push_back(loan);
+        return v;
+    }
+    void save(const Loan& loan) override { all[loan.book] = loan; }
+    void remove(const std::string& book) override { all.erase(book); }
+};
+template <class L>
+constexpr bool takes_repository = std::is_constructible_v<L, LoanRepository&>;
+
+template <class F>
+std::string message(F f) {
+    try {
+        f();
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "(no exception)";
+}
+// A template, so this file also compiles while Lending still wants a Database.
+template <class L>
+void rules(LoanRepository& loans) {
+    if constexpr (takes_repository<L>) {
+        L lending(loans);
+        CHECK(lending.lend("Emma", "ada", 100) == 114);
+        CHECK((loans.find("Emma") == Loan{"Emma", "ada", 114}));
+        CHECK(message([&] { lending.lend("Emma", "bob", 100); }) == "the book is not here");
+        lending.lend("Alice", "ada", 101);
+        lending.lend("Walden", "ada", 102);
+        CHECK(message([&] { lending.lend("Ulysses", "ada", 102); }) == "3 books are enough");
+        CHECK(message([&] { lending.lend("Ulysses", "ada", 114); }) == "3 books are enough");
+        CHECK_MESSAGE(message([&] { lending.lend("Ulysses", "ada", 115); }) == "bring back the late books first", "this rule comes before the one with 3 books");
+        CHECK(message([&] { lending.lend("Emma", "ada", 115); }) == "the book is not here");
+        CHECK(!loans.find("Ulysses"));
+        CHECK(lending.give_back("Emma", 114) == 0);
+        CHECK(lending.give_back("Alice", 117) == 10);
+        CHECK(message([&] { lending.give_back("Emma", 114); }) == "this book was not lent");
+        CHECK(lending.lend("Emma", "bob", 114) == 128);
+        CHECK(loans.of_person("ada").size() == 1);
+    } else {
+        (void)loans;
+        FAIL("Lending cannot be made from a LoanRepository& yet");
+    }
+}
+}  // namespace
+
+TEST_CASE("Lending depends on the interface only") {
+    CHECK_MESSAGE(takes_repository<Lending>, "the constructor should take a LoanRepository&");
+    CHECK_MESSAGE((!std::is_constructible_v<Lending, Database&>), "Lending should know nothing about databases");
+}
+
+TEST_CASE("the rules, without a database") {
+    FakeLoans loans;
+    rules<Lending>(loans);
+}
+
+TEST_CASE("the rules, with SQLite") {
+    Database db(":memory:");
+    SqliteLoans loans(db);
+    rules<Lending>(loans);
+}
+
+TEST_CASE("SqliteLoans: save, find, remove") {
+    Database db(":memory:");
+    SqliteLoans loans(db);
+    CHECK(loans.find("Emma") == std::nullopt);
+    loans.save({"Emma", "ada", 5});
+    CHECK((loans.find("Emma") == Loan{"Emma", "ada", 5}));
+    loans.save({"Emma", "O'Neil", 9});
+    CHECK_MESSAGE((loans.find("Emma") == Loan{"Emma", "O'Neil", 9}), "saving again replaces the loan");
+    loans.remove("Emma");
+    CHECK(loans.find("Emma") == std::nullopt);
+    CHECK_NOTHROW(loans.remove("Emma"));
+}
+
+TEST_CASE("SqliteLoans: of_person is ordered by book") {
+    Database db(":memory:");
+    SqliteLoans loans(db);
+    for (std::string book : {"C", "A", "B"}) loans.save({book, "ada", 1});
+    loans.save({"D", "bob", 1});
+    CHECK((loans.of_person("ada") == std::vector<Loan>{{"A", "ada", 1}, {"B", "ada", 1}, {"C", "ada", 1}}));
+    CHECK(loans.of_person("eve").empty());
+}
+
+TEST_CASE("SqliteLoans: the data is in the database, not in the object") {
+    Database db(":memory:");
+    SqliteLoans(db).save({"Emma", "ada", 5});
+    SqliteLoans again(db);
+    CHECK_MESSAGE(again.find("Emma").has_value(), "a second object for the same database should find it");
+}
+-- exercises/24_databases/08_sqlite_index/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/08_sqlite_index/sqlite_index.hpp --
+// sqlite_index: Look it up instead of reading the whole book
+//
+// Without an index, the database reads every row of a table to find one. An *index* is like the one at
+// the end of a book: sorted, with the places where to look.
+//
+//     CREATE INDEX by_city ON people (city, name)
+//
+// Such an index with two columns is sorted by city, and within one city by name. So it helps with
+// "WHERE city = ?", with "WHERE city = ? AND name > ?", and with "WHERE city = ? ORDER BY name". It
+// doesn't help with "WHERE name = ?" alone. (Think of a phone book: find everybody called Ada!)
+//
+// It is also useless if you put the column into a calculation: for "WHERE upper(city) = ?" the database
+// has to compute the value for every row. Compare the column itself.
+//
+// Ask the database what it does, by writing EXPLAIN QUERY PLAN in front of the query:
+//
+//     SCAN orders                                        reads everything
+//     SEARCH orders USING INDEX x (customer=?)           goes straight there
+//     USE TEMP B-TREE FOR ORDER BY                       has to sort afterwards
+//
+// YOUR TASK: make all four queries fast: no SCAN of the table and no sorting. Create at most 3 indexes,
+// because each one costs time with every INSERT. You may change the queries, but not their results and
+// not their parameters.
+//
+// Check it:  ./cppling check sqlite_index
+// Stuck?     ./cppling hint sqlite_index
+#pragma once
+
+// The table:
+//     orders (id INTEGER PRIMARY KEY, customer INTEGER NOT NULL, day TEXT NOT NULL,
+//             state TEXT NOT NULL, total INTEGER NOT NULL)
+// A day looks like '2025-03-17'. The state of nearly all orders is 'done', of a few 'open'.
+
+inline constexpr const char* create_indexes = R"(
+    CREATE INDEX orders_by_total ON orders (total);
+)";
+
+// The newest 10 orders of a customer.
+inline constexpr const char* newest_of_customer =
+    "SELECT id FROM orders WHERE customer = ? ORDER BY day DESC, id DESC LIMIT 10";
+
+// What a customer has spent altogether.
+inline constexpr const char* spent_by_customer =
+    "SELECT sum(total) FROM orders WHERE customer = ?";
+
+// The number of orders in a year. The parameter is a text such as '2025'.
+inline constexpr const char* orders_in_year =
+    "SELECT count(*) FROM orders WHERE substr(day, 1, 4) = ?";
+
+// The orders that somebody still has to work on, the oldest first.
+inline constexpr const char* open_orders =
+    "SELECT id FROM orders WHERE state = 'open' ORDER BY day, id";
+-- exercises/24_databases/08_sqlite_index/sqlite_index_test.cpp --
+#include "sqlite_index.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "db.hpp"
+
+namespace {
+struct Shop {
+    Database db{":memory:"};
+    explicit Shop(bool with_indexes = true) {
+        db.exec(R"(CREATE TABLE orders (id INTEGER PRIMARY KEY, customer INTEGER NOT NULL, day TEXT NOT NULL,
+                                        state TEXT NOT NULL, total INTEGER NOT NULL);
+                   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+                   INSERT INTO orders SELECT i, i * 7919 % 500, date('2020-01-01', (i * 104729 % 2200) || ' days'),
+                                             iif(i % 400 = 0, 'open', 'done'), i % 97 FROM n)");
+        if (with_indexes) db.exec(create_indexes);
+    }
+    template <class... Values>
+    std::vector<long> rows(const std::string& sql, const Values&... values) {
+        Statement s(db, sql);
+        s.bind(values...);
+        std::vector<long> v;
+        while (s.step()) v.push_back(static_cast<long>(s.integer(0)));
+        return v;
+    }
+    std::string plan(const std::string& sql) {
+        Statement s(db, "EXPLAIN QUERY PLAN " + sql);
+        std::string p;
+        while (s.step()) p += s.text(3) + "\n";
+        return p;
+    }
+};
+void check_plan(const std::string& sql) {
+    Shop shop;
+    auto plan = shop.plan(sql);
+    // Reading a whole index is fine if the index contains only the few rows we need.
+    bool small_index = false;
+    Statement partial(shop.db, "SELECT name FROM pragma_index_list('orders') WHERE partial");
+    while (partial.step()) small_index = small_index || plan.find("INDEX " + partial.text(0)) != std::string::npos;
+    INFO("the plan is:\n" << plan);
+    CHECK_MESSAGE((small_index || plan.find("SCAN") == std::string::npos), "it still reads everything");
+    CHECK_MESSAGE(plan.find("TEMP B-TREE") == std::string::npos, "it still sorts afterwards");
+}
+}  // namespace
+
+TEST_CASE("newest_of_customer") { check_plan(newest_of_customer); }
+TEST_CASE("spent_by_customer") { check_plan(spent_by_customer); }
+TEST_CASE("orders_in_year") { check_plan(orders_in_year); }
+TEST_CASE("open_orders") { check_plan(open_orders); }
+
+TEST_CASE("there are at most 3 indexes") {
+    Shop shop;
+    CHECK(shop.rows("SELECT count(*) FROM sqlite_master WHERE type = 'index'")[0] <= 3);
+}
+
+TEST_CASE("the results are still right") {
+    Shop plain(false), shop;
+    for (int customer : {0, 1, 250, 499, 1000}) {
+        CAPTURE(customer);
+        CHECK(shop.rows(newest_of_customer, customer) == plain.rows("SELECT id FROM orders WHERE customer = ? ORDER BY day DESC, id DESC LIMIT 10", customer));
+        CHECK(shop.rows(spent_by_customer, customer) == plain.rows("SELECT sum(total) FROM orders WHERE customer = ?", customer));
+    }
+    for (std::string year : {"2019", "2020", "2023", "2026", "2027"}) {
+        CAPTURE(year);
+        CHECK(shop.rows(orders_in_year, year) == plain.rows("SELECT count(*) FROM orders WHERE day LIKE ? || '-%'", year));
+    }
+    CHECK(shop.rows(open_orders) == plain.rows("SELECT id FROM orders WHERE state = 'open' ORDER BY day, id"));
+}
+
+TEST_CASE("the first and the last day of a year belong to it") {
+    Shop shop;
+    shop.db.exec("DELETE FROM orders; INSERT INTO orders (customer, day, state, total) VALUES "
+                 "(1, '2024-12-31', 'done', 1), (1, '2025-01-01', 'done', 1), (1, '2025-12-31', 'done', 1), (1, '2026-01-01', 'done', 1)");
+    CHECK(shop.rows(orders_in_year, "2025") == std::vector<long>{2});
+}
+-- exercises/24_databases/09_sqlite_n_plus_one/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // The same for a list whose length is known only at run time.
+    template <class List>
+    Statement& bind_all(const List& values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        for (const auto& v : values) set(++index, v);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/09_sqlite_n_plus_one/sqlite_n_plus_one.hpp --
+// sqlite_n_plus_one: One question instead of a thousand
+//
+// The code below is easy to read, and correct. It asks for the authors, and then, for each of them, for
+// their books. With 1000 authors that makes 1 + 1000 queries, which is why it is called the *N+1
+// problem*:
+//
+//     program --- authors? -------> database
+//     program --- books of 1? ----> database        with a database server, each arrow takes
+//     program --- books of 2? ----> database        perhaps a millisecond of travelling: a second
+//     ...                                           in all, for a few milliseconds of work
+//
+// It hides well: with the 3 authors on your own computer nobody notices. Libraries that turn tables into
+// objects (ORMs) produce it behind your back. It is the most frequent reason for slow pages.
+//
+// Databases are made for combining tables. Let them do it, with JOIN and GROUP BY:
+//
+//     SELECT teams.name, count(players.id)
+//     FROM teams LEFT JOIN players ON players.team = teams.id       -- LEFT: also teams without players
+//     GROUP BY teams.id
+//
+// YOUR TASK: rewrite the functions with the same results, but with at most one query for `catalogue`, one for
+// `top_authors`, and two for `add_books`, however much data there is. (`BEGIN` and `COMMIT` don't count.)
+// One INSERT can take many rows: VALUES (?, ?), (?, ?), ... and `s.bind_all(vector)` fills all gaps from a
+// vector of texts.
+//
+// Check it:  ./cppling check sqlite_n_plus_one
+// Stuck?     ./cppling hint sqlite_n_plus_one
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "db.hpp"
+
+// authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL)
+// books   (id INTEGER PRIMARY KEY, author INTEGER NOT NULL REFERENCES authors(id), title TEXT NOT NULL,
+//          sold INTEGER NOT NULL)
+
+struct Author {
+    std::string name;
+    std::vector<std::string> titles;
+    bool operator==(const Author&) const = default;
+};
+
+// All authors, ordered by name and then id, each with their titles in order. Two different authors may have the
+// same name. Authors without books belong to the list.
+inline std::vector<Author> catalogue(Database& db) {
+    std::vector<Author> result;
+    Statement authors(db, "SELECT id, name FROM authors ORDER BY name, id");
+    while (authors.step()) {
+        Author a{authors.text(1), {}};
+        Statement books(db, "SELECT title FROM books WHERE author = ? ORDER BY title");
+        books.bind(authors.integer(0));
+        while (books.step()) a.titles.push_back(books.text(0));
+        result.push_back(a);
+    }
+    return result;
+}
+
+struct Sales {
+    std::string name;
+    std::int64_t sold = 0;
+    bool operator==(const Sales&) const = default;
+};
+
+// The `n` authors with the most copies sold, the best first. If equal, by name.
+inline std::vector<Sales> top_authors(Database& db, int n) {
+    std::vector<Sales> all;
+    Statement authors(db, "SELECT id, name FROM authors");
+    while (authors.step()) {
+        Sales s{authors.text(1), 0};
+        Statement books(db, "SELECT sold FROM books WHERE author = ?");
+        books.bind(authors.integer(0));
+        while (books.step()) s.sold += books.integer(0);
+        all.push_back(s);
+    }
+    std::ranges::sort(all, [](const Sales& a, const Sales& b) { return a.sold != b.sold ? a.sold > b.sold : a.name < b.name; });
+    if (all.size() > static_cast<std::size_t>(n)) all.resize(static_cast<std::size_t>(n));
+    return all;
+}
+
+// Adds books with 0 copies sold, and returns how many there are now. `titles` has at most 1000 entries.
+inline std::int64_t add_books(Database& db, std::int64_t author, const std::vector<std::string>& titles) {
+    std::int64_t count = 0;
+    for (const auto& t : titles) {
+        Statement(db, "INSERT INTO books (author, title, sold) VALUES (?, ?, 0)").bind(author, t).run();
+    }
+    Statement s(db, "SELECT id FROM books");
+    while (s.step()) ++count;
+    return count;
+}
+-- exercises/24_databases/09_sqlite_n_plus_one/sqlite_n_plus_one_test.cpp --
+#include "sqlite_n_plus_one.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+struct Fixture {
+    Database db{":memory:"};
+    int queries = 0;
+    Fixture() {
+        db.exec(R"(CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                   CREATE TABLE books (id INTEGER PRIMARY KEY, author INTEGER NOT NULL REFERENCES authors(id),
+                                       title TEXT NOT NULL, sold INTEGER NOT NULL))");
+        // SQLite calls this at the start of each statement.
+        sqlite3_trace_v2(db.get(), SQLITE_TRACE_STMT, [](unsigned, void* self, void*, void* text) {
+            std::string_view sql(static_cast<const char*>(text));
+            if (!sql.starts_with("--") && !sql.starts_with("BEGIN") && !sql.starts_with("COMMIT")) ++static_cast<Fixture*>(self)->queries;
+            return 0;
+        }, this);
+    }
+    void small() {
+        db.exec(R"(INSERT INTO authors VALUES (1, 'Mann'), (2, 'Austen'), (3, 'Nobody'), (4, 'Mann');
+                   INSERT INTO books (author, title, sold) VALUES (2, 'Persuasion', 10), (1, 'Buddenbrooks', 30), (2, 'Emma', 15),
+                                                                  (4, 'Zauberberg', 25), (4, 'Untertan', 0))");
+        queries = 0;
+    }
+    void large() {
+        db.exec(R"(WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                   INSERT INTO authors SELECT i, 'author ' || i FROM n;
+                   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
+                   INSERT INTO books (author, title, sold) SELECT i % 200 + 1, 'book ' || i, i FROM n)");
+        queries = 0;
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(Fixture, "catalogue: the result") {
+    CHECK(catalogue(db).empty());
+    small();
+    CHECK((catalogue(db) == std::vector<Author>{{"Austen", {"Emma", "Persuasion"}}, {"Mann", {"Buddenbrooks"}}, {"Mann", {"Untertan", "Zauberberg"}}, {"Nobody", {}}}));
+}
+
+TEST_CASE_FIXTURE(Fixture, "catalogue: one query") {
+    large();
+    CHECK(catalogue(db).size() == 200);
+    CHECK_MESSAGE(queries <= 1, "for 200 authors, the database was asked " << queries << " times");
+}
+
+TEST_CASE_FIXTURE(Fixture, "top_authors: the result") {
+    CHECK(top_authors(db, 3).empty());
+    small();
+    CHECK((top_authors(db, 3) == std::vector<Sales>{{"Mann", 30}, {"Austen", 25}, {"Mann", 25}}));
+    auto all = top_authors(db, 10);
+    REQUIRE(all.size() == 4);
+    CHECK_MESSAGE((all[3] == Sales{"Nobody", 0}), "no books means 0 copies");
+}
+
+TEST_CASE_FIXTURE(Fixture, "top_authors: one query") {
+    large();
+    CHECK(top_authors(db, 5).size() == 5);
+    CHECK_MESSAGE(queries <= 1, "for 200 authors, the database was asked " << queries << " times");
+}
+
+TEST_CASE_FIXTURE(Fixture, "add_books") {
+    small();
+    CHECK(add_books(db, 3, {"First", "It's the second"}) == 7);
+    CHECK((catalogue(db).back() == Author{"Nobody", {"First", "It's the second"}}));
+    CHECK_MESSAGE(add_books(db, 3, {}) == 7, "an empty list adds nothing");
+    std::vector<std::string> many(1000, "Copy");
+    queries = 0;
+    CHECK(add_books(db, 1, many) == 1007);
+    CHECK_MESSAGE(queries <= 2, "for 1000 books, the database was asked " << queries << " times");
+    Statement s(db, "SELECT count(*) FROM books WHERE author = 1 AND sold = 0 AND title = 'Copy'");
+    s.step();
+    CHECK(s.integer(0) == 1000);
+}
+-- exercises/24_databases/10_sqlite_pool/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/10_sqlite_pool/sqlite_pool.hpp --
+// sqlite_pool: Connections to borrow
+//
+// Opening a connection is slow: with a database server it takes several journeys through the network. But
+// one connection for all threads is no good either, because a transaction belongs to the connection. The
+// COMMIT of one thread would also commit the half-finished work of another!
+//
+// So servers keep a *pool*: a few open connections. A thread borrows one, uses it alone, gives it back.
+//
+//     thread 1  ---- acquire() ---->  [ A* | B  | C  ]      * = lent out
+//     thread 2  ---- acquire() ---->  [ A* | B* | C  ]
+//     all lent out?  wait until somebody gives one back, but not forever
+//
+// Giving back must not be forgotten, also not when an exception flies by. You know who takes care of that:
+// a destructor. `acquire` returns a *lease*, which gives its connection back when it dies.
+//
+// Waiting is the job of a std::condition_variable:
+//
+//     std::unique_lock lock(mutex_);
+//     if (!cv_.wait_for(lock, limit, [&] { return !items_.empty(); })) ...   // too late
+//
+// YOUR TASK: write the pool.
+//
+// * It calls `open` only when a connection is needed and none is free, `size` times at most, and never while
+//   it holds the mutex: opening is slow. If `open` throws, the exception goes to the caller of `acquire`, and the
+//   place is free again.
+// * If all are lent out, `acquire` waits up to `limit`, then throws a PoolTimeout.
+// * A connection that comes back with an open transaction must be rolled back first: the next one shall not
+//   inherit it. (sqlite3_get_autocommit(db.get()) is 0 inside of a transaction.)
+// * A lease can be moved. It gives back exactly once. All leases die before the pool.
+//
+// Check it:  ./cppling check sqlite_pool
+// Stuck?     ./cppling hint sqlite_pool
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include "db.hpp"
+
+struct PoolTimeout : std::runtime_error {
+    PoolTimeout() : std::runtime_error("no database connection was free in time") {}
+};
+
+class Pool {
+public:
+    class Lease {
+    public:
+        Lease(Pool* pool, std::unique_ptr<Database> db) : pool_(pool), db_(std::move(db)) {}
+        // TODO: moving, giving back
+
+        Database& operator*() const { return *db_; }
+        Database* operator->() const { return db_.get(); }
+
+    private:
+        Pool* pool_;
+        std::unique_ptr<Database> db_;
+    };
+
+    Pool(std::size_t size, std::function<Database()> open) : size_(size), open_(std::move(open)) {}
+
+    Lease acquire(std::chrono::milliseconds limit) {
+        // TODO
+        (void)limit;
+        return Lease(this, std::make_unique<Database>(open_()));
+    }
+
+private:
+    std::size_t size_;
+    std::function<Database()> open_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::vector<std::unique_ptr<Database>> free_;
+};
+-- exercises/24_databases/10_sqlite_pool/sqlite_pool_test.cpp --
+#include "sqlite_pool.hpp"
+
+#include <doctest/doctest.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <future>
+#include <latch>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+
+struct Counting {
+    std::atomic<int> opened = 0;
+    std::function<Database()> open() {
+        return [this] {
+            ++opened;
+            return Database(":memory:");
+        };
+    }
+};
+}  // namespace
+
+TEST_CASE("connections are opened when needed, and used again") {
+    Counting c;
+    Pool pool(3, c.open());
+    CHECK_MESSAGE(c.opened.load() == 0, "nobody needed a connection yet");
+    for (int i = 0; i < 5; ++i) {
+        auto db = pool.acquire(1s);
+        db->exec("SELECT 1");
+    }
+    CHECK_MESSAGE(c.opened.load() == 1, "one after the other: one connection is enough, but " << c.opened.load() << " were opened");
+    auto a = pool.acquire(1s);
+    auto b = pool.acquire(1s);
+    CHECK(&*a != &*b);
+    CHECK(c.opened.load() == 2);
+}
+
+TEST_CASE("when all are lent out, acquire gives up after the limit") {
+    Counting c;
+    Pool pool(2, c.open());
+    auto a = pool.acquire(1s);
+    std::optional b = pool.acquire(1s);
+    auto start = std::chrono::steady_clock::now();
+    CHECK_THROWS_AS(pool.acquire(50ms), PoolTimeout);
+    CHECK(std::chrono::steady_clock::now() - start >= 45ms);
+    b.reset();
+    CHECK_NOTHROW(pool.acquire(50ms));
+    CHECK(c.opened.load() == 2);
+}
+
+TEST_CASE("a waiting thread gets the connection that comes back") {
+    Counting c;
+    Pool pool(1, c.open());
+    std::optional first = pool.acquire(1s);
+    auto other = std::async(std::launch::async, [&] {
+        try {
+            auto db = pool.acquire(10s);
+            return true;
+        } catch (const PoolTimeout&) {
+            return false;
+        }
+    });
+    CHECK(other.wait_for(50ms) == std::future_status::timeout);
+    first.reset();
+    CHECK_MESSAGE(other.wait_for(5s) == std::future_status::ready, "nobody woke up the waiting thread");
+    CHECK(other.get());
+}
+
+TEST_CASE("an exception gives the connection back as well") {
+    Counting c;
+    Pool pool(1, c.open());
+    CHECK_THROWS_AS(([&] {
+                        auto db = pool.acquire(1s);
+                        throw std::runtime_error("oops");
+                    }()),
+                    std::runtime_error);
+    CHECK_NOTHROW(pool.acquire(50ms));
+}
+
+TEST_CASE("a lease can be moved and gives back once") {
+    CHECK(!std::is_copy_constructible_v<Pool::Lease>);
+    Counting c;
+    Pool pool(2, c.open());
+    {
+        auto a = pool.acquire(1s);
+        auto b = pool.acquire(1s);
+        Database* second = &*b;
+        Pool::Lease moved(std::move(a));
+        moved = std::move(b);
+        CHECK(&*moved == second);
+    }
+    auto x = pool.acquire(50ms);
+    auto y = pool.acquire(50ms);
+    CHECK_MESSAGE(&*x != &*y, "two leases for the same connection");
+    CHECK_THROWS_AS(pool.acquire(20ms), PoolTimeout);
+    CHECK(c.opened.load() == 2);
+}
+
+TEST_CASE("nobody inherits a transaction") {
+    Counting c;
+    Pool pool(1, c.open());
+    {
+        auto db = pool.acquire(1s);
+        db->exec("CREATE TABLE t (n); BEGIN; INSERT INTO t VALUES (1)");
+    }
+    auto db = pool.acquire(1s);
+    CHECK_MESSAGE(sqlite3_get_autocommit(db->get()) != 0, "the transaction of the last borrower is still open");
+    Statement s(*db, "SELECT count(*) FROM t");
+    s.step();
+    CHECK(s.integer(0) == 0);
+}
+
+TEST_CASE("opening fails, and later it works again") {
+    int calls = 0;
+    Pool pool(1, [&]() -> Database {
+        if (++calls <= 2) throw std::runtime_error("server not reachable");
+        return Database(":memory:");
+    });
+    for (int i = 0; i < 2; ++i) {
+        std::string what;
+        try {
+            auto db = pool.acquire(50ms);
+        } catch (const std::exception& e) {
+            what = e.what();
+        }
+        CHECK_MESSAGE(what == "server not reachable", "a failed attempt must not use up a place. Got: " << what);
+    }
+    CHECK_NOTHROW(pool.acquire(50ms));
+}
+
+TEST_CASE("opening one doesn't block giving back another") {
+    std::latch opening(1), go_on(1);
+    std::atomic<int> calls = 0;
+    Pool pool(2, [&] {
+        if (++calls == 2) {
+            opening.count_down();
+            go_on.wait();
+        }
+        return Database(":memory:");
+    });
+    std::optional first = pool.acquire(1s);
+    auto second = std::async(std::launch::async, [&] { auto db = pool.acquire(5s); });
+    auto returned = std::async(std::launch::async, [&] {
+        opening.wait();
+        first.reset();
+    });
+    bool free = returned.wait_for(3s) == std::future_status::ready;
+    go_on.count_down();
+    returned.wait();
+    second.wait();
+    CHECK_MESSAGE(free, "the pool held its mutex while a connection was being opened");
+}
+
+TEST_CASE("many threads, few connections, one file") {
+    auto file = fs::temp_directory_path() / ("cppling_pool_" + std::to_string(::getpid()) + ".db");
+    fs::remove(file);
+    Database(file.string()).exec("CREATE TABLE counter (n INTEGER); INSERT INTO counter VALUES (0)");
+    std::atomic<int> opened = 0, in_use = 0, most = 0;
+    {
+        Pool pool(3, [&] {
+            ++opened;
+            Database db(file.string());
+            db.exec("PRAGMA synchronous = OFF");
+            return db;
+        });
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 8; ++t)
+            threads.emplace_back([&] {
+                for (int i = 0; i < 10; ++i) {
+                    auto db = pool.acquire(20s);
+                    int now = ++in_use;
+                    for (int m = most; now > m && !most.compare_exchange_weak(m, now);) {
+                    }
+                    db->exec("BEGIN IMMEDIATE; UPDATE counter SET n = n + 1; COMMIT");
+                    --in_use;
+                }
+            });
+    }
+    {
+        Database db(file.string());
+        Statement s(db, "SELECT n FROM counter");
+        s.step();
+        CHECK(s.integer(0) == 80);
+    }
+    CHECK(opened.load() <= 3);
+    CHECK(most.load() <= 3);
+    fs::remove(file);
+}
+-- exercises/24_databases/11_sqlite_job_queue/db.hpp --
+// The small SQLite wrapper from the first two exercises. You don't edit this file.
+#pragma once
+
+#include <sqlite3.h>
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+class SqlError : public std::runtime_error {
+public:
+    SqlError(int code, const std::string& message) : std::runtime_error(message), code_(code) {}
+    int code() const { return code_; }  // SQLITE_CONSTRAINT, SQLITE_BUSY, ...
+
+private:
+    int code_;
+};
+
+class Database {
+public:
+    explicit Database(const std::string& path) {
+        int code = sqlite3_open(path.c_str(), &db_);
+        if (code != SQLITE_OK) {
+            std::string message = sqlite3_errmsg(db_);
+            sqlite3_close(db_);
+            throw SqlError(code, message);
+        }
+        sqlite3_busy_timeout(db_, 3000);
+    }
+    Database(Database&& other) noexcept : db_(std::exchange(other.db_, nullptr)) {}
+    Database& operator=(Database&& other) noexcept {
+        std::swap(db_, other.db_);
+        return *this;
+    }
+    ~Database() { sqlite3_close(db_); }
+
+    // Runs one or more statements without results.
+    void exec(const std::string& sql) {
+        if (int code = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, nullptr); code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(db_));
+    }
+    std::int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+    int changes() const { return sqlite3_changes(db_); }  // rows changed by the last statement
+    sqlite3* get() const { return db_; }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+// Statement s(db, "SELECT name FROM users WHERE age > ?");
+// s.bind(18);
+// while (s.step()) use(s.text(0));
+class Statement {
+public:
+    Statement(Database& db, std::string_view sql) {
+        if (int code = sqlite3_prepare_v2(db.get(), sql.data(), static_cast<int>(sql.size()), &statement_, nullptr); code != SQLITE_OK)
+            throw SqlError(code, sqlite3_errmsg(db.get()));
+    }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    ~Statement() { sqlite3_finalize(statement_); }
+
+    // Sets all the ? in order.
+    template <class... Values>
+    Statement& bind(const Values&... values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        (set(++index, values), ...);
+        return *this;
+    }
+
+    // Moves on to the next row. False: there are no more.
+    bool step() {
+        int code = sqlite3_step(statement_);
+        if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_DONE) return false;
+        std::string message = sqlite3_errmsg(sqlite3_db_handle(statement_));
+        sqlite3_reset(statement_);
+        throw SqlError(code, message);
+    }
+    // For INSERT, UPDATE and DELETE.
+    void run() {
+        while (step()) {
+        }
+        sqlite3_reset(statement_);
+    }
+
+    // The columns of the current row, counted from 0.
+    std::int64_t integer(int column) const { return sqlite3_column_int64(statement_, column); }
+    double real(int column) const { return sqlite3_column_double(statement_, column); }
+    std::string text(int column) const {
+        auto p = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+        return p ? std::string(p, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : std::string();
+    }
+    bool is_null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
+
+private:
+    void set(int i, std::int64_t v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, int v) { check(sqlite3_bind_int64(statement_, i, v)); }
+    void set(int i, double v) { check(sqlite3_bind_double(statement_, i, v)); }
+    void set(int i, std::nullptr_t) { check(sqlite3_bind_null(statement_, i)); }
+    void set(int i, std::string_view v) { check(sqlite3_bind_text(statement_, i, v.empty() ? "" : v.data(), static_cast<int>(v.size()), SQLITE_TRANSIENT)); }
+    void set(int i, const std::string& v) { set(i, std::string_view(v)); }
+    void set(int i, const char* v) { set(i, std::string_view(v)); }
+    void check(int code) {
+        if (code != SQLITE_OK) throw SqlError(code, sqlite3_errmsg(sqlite3_db_handle(statement_)));
+    }
+    sqlite3_stmt* statement_ = nullptr;
+};
+-- exercises/24_databases/11_sqlite_job_queue/sqlite_job_queue.hpp --
+// sqlite_job_queue: Checkpoint: a job queue that survives crashes
+//
+// Sending mails, making thumbnails, calling a payment service: a web server doesn't do that while the user
+// waits. It puts a *job* into a queue, and workers do the work. If the queue lives in memory, all jobs are gone
+// after a crash. In a database they are safe. Many companies run exactly this, before they need Kafka.
+//
+//              add                claim                       finish
+//     (new) ---------> ready -------------> running ---------------------> done
+//                        ^                    |  |
+//                        |   fail, or the     |  |  that was the last attempt
+//                        '--- lease is over --'  '-------------------------> dead
+//
+// What if a worker crashes in the middle of a job? It cannot tell anybody. So a claim is only a *lease* for some
+// seconds. When they are over, the job may be claimed again. The slow worker may still be alive, and finish later:
+// each claim therefore gets a new token, and only the newest token counts.
+//
+// The time comes from outside, in seconds, so tests need not wait.
+//
+// YOUR TASK: write the class. The rules:
+//
+//  1. The constructor creates the tables it needs, if they don't exist. It may be called by several processes with
+//     the same file. All state lives in the database, nothing in the object.
+//  2. add(kind, payload, key, now): stores a job, ready at once, and returns its id. If a job with the same key
+//     exists already, in whatever state, nothing new is stored and the old id is returned. An empty key means "no
+//     key": always a new job.
+//  3. claim(now): the job that has been ready the longest (smallest "ready since", then smallest id) becomes running,
+//     with a lease until now + lease. Jobs whose lease is over (lease end <= now) count as ready again: ready since
+//     the end of their lease. No job may be given to two workers. std::nullopt if there is none.
+//  4. Each claim is an attempt (the first is 1). A job whose lease ends after the last attempt isn't given out
+//     again: it is dead. Claim has to see to that.
+//  5. finish(id, token): the job is done. fail(id, token, error, now): it is ready again after a pause: 10 s after the first
+//     attempt, 20 s after the second, 40 s, ... or dead, if that was the last attempt. Both return false and change
+//     nothing if the job isn't running with this token.
+//  6. count(state) counts the jobs in "ready", "running", "done" or "dead", as they are stored. last_error(id) is the
+//     text of the last fail, or "lease expired" if the job died because of its lease. Otherwise it is empty.
+//  7. retry_dead(now): all dead jobs become ready, with all attempts anew. Returns how many.
+//
+// Check it:  ./cppling check sqlite_job_queue
+// Stuck?     ./cppling hint sqlite_job_queue
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "db.hpp"
+
+struct Job {
+    std::int64_t id = 0;
+    std::int64_t token = 0;  // proves that this claim is the newest
+    int attempt = 0;
+    std::string kind;
+    std::string payload;
+};
+
+struct QueueOptions {
+    int max_attempts = 3;
+    std::int64_t lease = 60;
+};
+
+class JobQueue {
+public:
+    // The database lives longer than the queue.
+    explicit JobQueue(Database& db, QueueOptions options = {}) : db_(db), options_(options) {
+        // TODO
+    }
+
+    std::int64_t add(const std::string& kind, const std::string& payload, const std::string& key, std::int64_t now) {
+        // TODO
+        (void)kind, (void)payload, (void)key, (void)now;
+        return 0;
+    }
+
+    std::optional<Job> claim(std::int64_t now) {
+        // TODO
+        (void)now;
+        return std::nullopt;
+    }
+
+    bool finish(std::int64_t id, std::int64_t token) {
+        // TODO
+        (void)id, (void)token;
+        return false;
+    }
+
+    bool fail(std::int64_t id, std::int64_t token, const std::string& error, std::int64_t now) {
+        // TODO
+        (void)id, (void)token, (void)error, (void)now;
+        return false;
+    }
+
+    int count(const std::string& state) {
+        // TODO
+        (void)state;
+        return 0;
+    }
+
+    std::string last_error(std::int64_t id) {
+        // TODO
+        (void)id;
+        return "";
+    }
+
+    int retry_dead(std::int64_t now) {
+        // TODO
+        (void)now;
+        return 0;
+    }
+
+private:
+    Database& db_;
+    QueueOptions options_;
+};
+-- exercises/24_databases/11_sqlite_job_queue/sqlite_job_queue_test.cpp --
+#include "sqlite_job_queue.hpp"
+
+#include <doctest/doctest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+struct TempFile {
+    fs::path path = fs::temp_directory_path() / ("cppling_jobs_" + std::to_string(::getpid()) + ".db");
+    TempFile() { remove(); }
+    ~TempFile() { remove(); }
+    void remove() {
+        for (auto end : {"", "-journal", "-wal", "-shm"}) fs::remove(path.string() + end);
+    }
+};
+struct Fixture {
+    Database db{":memory:"};
+    JobQueue queue{db};
+    // "ready running done dead"
+    std::string counts() {
+        std::string s;
+        for (auto state : {"ready", "running", "done", "dead"}) s += std::to_string(queue.count(state)) + (std::string(state) == "dead" ? "" : " ");
+        return s;
+    }
+    Job claimed(std::int64_t now) {
+        auto j = queue.claim(now);
+        REQUIRE_MESSAGE(j.has_value(), "expected a job at second " << now);
+        return *j;
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(Fixture, "a job on the good path") {
+    CHECK(!queue.claim(0));
+    auto id = queue.add("mail", "it's for ada", "", 100);
+    CHECK(id > 0);
+    CHECK(counts() == "1 0 0 0");
+    auto job = claimed(100);
+    CHECK(job.id == id);
+    CHECK(job.kind == "mail");
+    CHECK(job.payload == "it's for ada");
+    CHECK(job.attempt == 1);
+    CHECK(counts() == "0 1 0 0");
+    CHECK_MESSAGE(!queue.claim(101), "the job is taken");
+    CHECK(queue.finish(job.id, job.token));
+    CHECK(counts() == "0 0 1 0");
+    CHECK_MESSAGE(!queue.claim(10'000), "a finished job never comes back");
+    CHECK_MESSAGE(!queue.finish(job.id, job.token), "it isn't running any more");
+    CHECK(queue.last_error(id) == "");
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 2: the same key is stored once") {
+    auto a = queue.add("pay", "1", "order-7", 0);
+    CHECK(queue.add("pay", "2", "order-7", 1) == a);
+    CHECK(queue.add("pay", "1", "order-8", 1) != a);
+    CHECK_MESSAGE(queue.add("pay", "1", "", 1) != queue.add("pay", "1", "", 1), "without a key, each call makes a new job");
+    CHECK(counts() == "4 0 0 0");
+    auto job = claimed(0);
+    CHECK_MESSAGE(job.payload == "1", "the first one counts");
+    queue.finish(job.id, job.token);
+    CHECK_MESSAGE(queue.add("pay", "1", "order-7", 5) == a, "a finished job still protects its key");
+    CHECK(counts() == "3 0 1 0");
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 3: who has waited longest comes first") {
+    auto late = queue.add("a", "", "", 50);
+    auto early = queue.add("b", "", "", 40);
+    auto also_early = queue.add("c", "", "", 40);
+    CHECK_MESSAGE(!queue.claim(39), "nothing is ready yet");
+    CHECK(claimed(60).id == early);
+    CHECK(claimed(60).id == also_early);
+    CHECK(claimed(60).id == late);
+    CHECK(!queue.claim(60));
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 3: the job of a crashed worker is given out again") {
+    auto id = queue.add("a", "", "", 0);
+    auto first = claimed(0);
+    CHECK(!queue.claim(59));
+    queue.add("b", "", "", 61);
+    auto second = claimed(65);
+    CHECK_MESSAGE(second.id == id, "ready since 60, the end of its lease: before the job from 61");
+    CHECK(second.attempt == 2);
+    CHECK(second.token != first.token);
+    CHECK_MESSAGE(!queue.finish(id, first.token), "the slow worker comes back with an old token");
+    CHECK(!queue.fail(id, first.token, "late", 66));
+    CHECK(queue.count("running") == 1);
+    CHECK_MESSAGE(!queue.claim(60), "the new lease lasts until 125");
+    CHECK(queue.finish(id, second.token));
+}
+
+TEST_CASE_FIXTURE(Fixture, "a slow worker may finish if nobody has taken over") {
+    auto id = queue.add("a", "", "", 0);
+    auto job = claimed(0);
+    CHECK(queue.finish(id, job.token));
+    CHECK(counts() == "0 0 1 0");
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 5: failing, with longer and longer pauses") {
+    auto id = queue.add("a", "", "", 0);
+    auto job = claimed(0);
+    CHECK(queue.fail(id, job.token, "no connection", 5));
+    CHECK(counts() == "1 0 0 0");
+    CHECK(queue.last_error(id) == "no connection");
+    CHECK_MESSAGE(!queue.claim(14), "a pause of 10 seconds from second 5");
+    job = claimed(15);
+    CHECK(job.attempt == 2);
+    CHECK(queue.fail(id, job.token, "still none", 20));
+    CHECK(!queue.claim(39));
+    job = claimed(40);
+    CHECK(job.attempt == 3);
+    CHECK(queue.fail(id, job.token, "enough", 41));
+    CHECK(counts() == "0 0 0 1");
+    CHECK(queue.last_error(id) == "enough");
+    CHECK(!queue.claim(100'000));
+    CHECK_MESSAGE(!queue.fail(id, job.token, "again", 42), "it isn't running any more");
+}
+
+TEST_CASE("rule 5: the pauses double") {
+    Database db(":memory:");
+    JobQueue queue(db, {.max_attempts = 6, .lease = 60});
+    auto id = queue.add("a", "", "", 0);
+    std::int64_t now = 0;
+    for (int pause : {10, 20, 40, 80, 160}) {
+        CAPTURE(pause);
+        auto job = queue.claim(now);
+        REQUIRE(job.has_value());
+        queue.fail(id, job->token, "x", now);
+        CHECK(!queue.claim(now + pause - 1));
+        now += pause;
+    }
+    CHECK(queue.claim(now).has_value());
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 4: a job that kills its workers dies in the end") {
+    auto id = queue.add("poison", "", "", 0);
+    for (int i = 0; i < 3; ++i) CHECK(claimed(i * 60).attempt == i + 1);
+    CHECK_MESSAGE(!queue.claim(179), "the last lease is still running");
+    CHECK(counts() == "0 1 0 0");
+    CHECK(!queue.claim(180));
+    CHECK(counts() == "0 0 0 1");
+    CHECK(queue.last_error(id) == "lease expired");
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 4: a dead job doesn't hide the one behind it") {
+    queue.add("poison", "", "", 0);
+    for (int i = 0; i < 3; ++i) claimed(i * 60);
+    auto next = queue.add("fine", "", "", 190);
+    CHECK(claimed(200).id == next);
+    CHECK(counts() == "0 1 0 1");
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 7: retry_dead") {
+    auto id = queue.add("a", "", "", 0);
+    for (int i = 0; i < 3; ++i) claimed(i * 60);
+    queue.claim(180);
+    REQUIRE(queue.count("dead") == 1);
+    CHECK(queue.retry_dead(500) == 1);
+    CHECK(queue.retry_dead(500) == 0);
+    CHECK(!queue.claim(499));
+    auto job = claimed(500);
+    CHECK(job.id == id);
+    CHECK(job.attempt == 1);
+}
+
+TEST_CASE_FIXTURE(Fixture, "rule 7: an old token stays worthless after retry_dead") {
+    auto id = queue.add("a", "", "", 0);
+    std::vector<Job> old;
+    for (int i = 0; i < 3; ++i) old.push_back(claimed(i * 60));
+    queue.claim(180);
+    queue.retry_dead(500);
+    auto job = claimed(500);
+    for (auto& o : old) CHECK_MESSAGE(!queue.finish(id, o.token), "a token must never be used a second time");
+    CHECK(queue.finish(id, job.token));
+}
+
+TEST_CASE("rule 1: after a crash, everything is still there") {
+    TempFile file;
+    std::int64_t id, token;
+    {
+        Database db(file.path.string());
+        JobQueue queue(db);
+        id = queue.add("a", "important", "k", 0);
+        token = queue.claim(0)->token;
+        queue.add("b", "", "", 1);
+    }
+    Database db(file.path.string());
+    JobQueue queue(db);
+    CHECK(queue.count("running") == 1);
+    CHECK(queue.count("ready") == 1);
+    CHECK(queue.add("a", "", "k", 5) == id);
+    CHECK(queue.finish(id, token));
+}
+
+TEST_CASE("rule 3: several workers with their own connections share the work") {
+    TempFile file;
+    constexpr int jobs = 60;
+    {
+        Database db(file.path.string());
+        JobQueue queue(db);
+        for (int i = 0; i < jobs; ++i) queue.add("a", std::to_string(i), "", 0);
+    }
+    std::mutex m;
+    std::multiset<std::string> done;
+    std::vector<std::string> errors;
+    {
+        std::vector<std::jthread> workers;
+        for (int w = 0; w < 4; ++w)
+            workers.emplace_back([&] {
+                try {
+                    Database db(file.path.string());
+                    db.exec("PRAGMA synchronous = OFF; PRAGMA busy_timeout = 8000");
+                    JobQueue queue(db);
+                    while (auto job = queue.claim(0)) {
+                        bool ok = queue.finish(job->id, job->token);
+                        std::scoped_lock lock(m);
+                        done.insert(job->payload);
+                        if (!ok) errors.push_back("finish refused a job that had just been claimed");
+                    }
+                } catch (const std::exception& e) {
+                    std::scoped_lock lock(m);
+                    errors.push_back(e.what());
+                }
+            });
+    }
+    CHECK_MESSAGE(errors.empty(), "the first problem: " << (errors.empty() ? "" : errors[0]));
+    CHECK(done.size() == jobs);
+    CHECK_MESSAGE(std::set(done.begin(), done.end()).size() == jobs, "some jobs were done twice, others never");
+}
