@@ -57,6 +57,13 @@ Task<int> doubled(Gate& gate) {
     co_return 2 * n;
 }
 
+// The tests with a gate only make sense for lazy tasks.
+bool tasks_are_lazy() {
+    int started = 0;
+    auto t = number(1, started);
+    return started == 0;
+}
+
 Task<std::unique_ptr<int>> box() { co_return std::make_unique<int>(5); }
 
 }  // namespace
@@ -94,6 +101,7 @@ TEST_CASE("exceptions pass through co_await") {
 }
 
 TEST_CASE("a task that has to wait") {
+    REQUIRE_MESSAGE(tasks_are_lazy(), "make tasks lazy first: nothing should run before start()");
     Gate gate;
     auto t = doubled(gate);
     t.start();
@@ -105,6 +113,7 @@ TEST_CASE("a task that has to wait") {
 }
 
 TEST_CASE("a task that is never started, and one that never ends, are cleaned up") {
+    REQUIRE_MESSAGE(tasks_are_lazy(), "make tasks lazy first: nothing should run before start()");
     int started = 0;
     { auto t = sum(started); }
     CHECK(started == 0);

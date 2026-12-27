@@ -88,7 +88,7 @@ TEST_CASE("a pointer to Derived becomes a pointer to Base") {
         CHECK(Base::alive == 1);
     }
     CHECK(Base::alive == 0);
-    CHECK_FALSE_MESSAGE(std::is_convertible_v<UniquePtr<Base>, UniquePtr<Derived>>, "not every Base is a Derived");
+    CHECK_FALSE_MESSAGE((std::is_convertible_v<UniquePtr<Base>, UniquePtr<Derived>>), "not every Base is a Derived");
 }
 
 TEST_CASE("release gives the object up, reset replaces it") {

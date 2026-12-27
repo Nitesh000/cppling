@@ -220,12 +220,13 @@ private:
         const auto& l = lines_[i];
         const bool follows_block = i > 0 && i == block_end_ && !lines_[i - 1].empty();
         if ((indent_of(l) >= 4 && !follows_block) || lined_up(l)) return false;
+        const auto spaces = std::ranges::count(l.substr(indent_of(l)), ' ');
         bool in_code = false;
         for (char ch : l) {
             if (ch == '`') in_code = !in_code;
-            else if (!in_code && std::string_view(";{}=|").contains(ch)) return false;
+            else if (!in_code && std::string_view(";{}=|").contains(ch) && (ch != '=' || spaces < 9)) return false;
         }
-        return std::ranges::count(l.substr(indent_of(l)), ' ') >= (l.ends_with('.') || l.ends_with(':') ? 3 : 6);
+        return spaces >= (l.ends_with('.') || l.ends_with(':') ? 3 : 6);
     }
 
     // "push   waits while the queue is full, and gives up\n
@@ -310,6 +311,8 @@ private:
             if (l.empty() ? flat : !flat && indent_of(l) == 0) break;
             // Prose or a list that follows without being as far to the right.
             if (!l.empty() && !flat && !code.empty() && indent_of(l) < std::min<std::size_t>(least, 4) && is_list()) break;
+            // "enabled(flag, user), the first rule that fits decides:" and then the rules.
+            if (!code.empty() && indent_of(l) == least && l.ends_with(':') && std::ranges::count(l.substr(least), ' ') >= 3 && is_label()) break;
             if (!l.empty() && !code.empty() && (code.back().empty() ? is_terms(at_, false) : indent_of(l) == least && lined_up(code.back()) && !lined_up(l) && std::ranges::count(l, ' ') >= 12)) break;
             if (!l.empty()) least = std::min(least, indent_of(l));
             code.push_back(l);

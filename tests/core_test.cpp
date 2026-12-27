@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <csignal>
 #include <cstdlib>
 
 #include "core/process.hpp"

@@ -226,5 +226,5 @@ hints = [
   'Growing: get the new block, create the new element in it first, then move the old ones over in order, so that first_ is 0 again. For emplace_front, the new element goes to slot 0 and the old ones start at 1.',
   'Copy and move as in own_vector: a swap function, a copy constructor that delegates to Deque(), and assignments that swap.',
   'Iterator: write operator+= with a signed number, and build all other arithmetic on it. `n + it`, `it + n` and `a - b` are friend functions. <=> gives you all four order comparisons.',
-  'The conversion to a const iterator is a constructor from Iterator<false> with `requires Const`. Iterator<true> must be a friend, to read the private members.',
+  'The conversion to a const iterator is a constructor template: `template <bool Other> requires(Const && !Other) Iterator(const Iterator<Other>& other)`. Iterator<true> must be a friend, to read the private members.',
 ]

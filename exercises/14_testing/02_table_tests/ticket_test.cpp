@@ -3,7 +3,7 @@
 // Ten test cases that differ only in their numbers are tiring to read. Put the
 // numbers into a table and loop over it:
 //
-//     struct Case { const char* what; int input; int want; };
+//     struct Case { std::string what; int input; int want; };
 //     const Case cases[] = {
 //         {"a leap year", 2024, 366},
 //         {"a normal year", 2025, 365},
@@ -27,9 +27,11 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+
 TEST_CASE("ticket prices") {
     struct Case {
-        const char* what;
+        std::string what;
         int age;
         Day day;
         bool member;

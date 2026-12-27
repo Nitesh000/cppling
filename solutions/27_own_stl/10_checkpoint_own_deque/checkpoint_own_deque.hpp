@@ -26,9 +26,11 @@ public:
         using iterator_category = std::random_access_iterator_tag;
 
         Iterator() = default;
-        // From iterator to const_iterator, but not back.
-        Iterator(const Iterator<false>& other)
-            requires Const
+        // From iterator to const_iterator, but not back. It is a template, because a plain Iterator(const Iterator<false>&)
+        // would replace the ordinary copy constructor of Iterator<false>.
+        template <bool Other>
+            requires(Const && !Other)
+        Iterator(const Iterator<Other>& other)
             : deque_(other.deque_), index_(other.index_) {}
 
         reference operator*() const { return (*deque_)[index_]; }

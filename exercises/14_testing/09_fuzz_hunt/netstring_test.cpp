@@ -69,24 +69,24 @@ TEST_CASE("nice messages are read") {
 }
 
 TEST_CASE("messages with obvious mistakes are refused") {
-    for (const char* bad : {":", ":abc", "x", "3x:abc", "-1:a", "+1:a", " 1:a", "1 :a", "05:hello", "00:"}) {
+    for (const std::string bad : {":", ":abc", "x", "3x:abc", "-1:a", "+1:a", " 1:a", "1 :a", "05:hello", "00:"}) {
         CAPTURE(bad);
-        CHECK(decode_exact(bad) == std::nullopt);
+        CHECK_FALSE(decode_exact(bad).has_value());
     }
 }
 
 TEST_CASE("messages that are cut off are refused") {
-    for (const char* bad : {"5", "5:", "5:hell", "3:abc4", "3:abc4:de"}) {
+    for (const std::string bad : {"5", "5:", "5:hell", "3:abc4", "3:abc4:de"}) {
         CAPTURE(bad);
-        CHECK(decode_exact(bad) == std::nullopt);
+        CHECK_FALSE(decode_exact(bad).has_value());
     }
 }
 
 TEST_CASE("gigantic lengths are refused") {
     // The last two are 2^32 + 1 and 2^64 + 1: in a small number they look like 1.
-    for (const char* bad : {"2147483647:a", "99999999999:a", "4294967297:a", "18446744073709551617:a"}) {
+    for (const std::string bad : {"2147483647:a", "99999999999:a", "4294967297:a", "18446744073709551617:a"}) {
         CAPTURE(bad);
-        CHECK(decode_exact(bad) == std::nullopt);
+        CHECK_FALSE(decode_exact(bad).has_value());
     }
 }
 

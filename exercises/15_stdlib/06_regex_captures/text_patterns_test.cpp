@@ -6,14 +6,14 @@
 #include <vector>
 
 TEST_CASE("order numbers") {
-    for (const char* good : {"AB-1234", "XY-12345", "ZZ-000000"}) {
+    for (const std::string good : {"AB-1234", "XY-12345", "ZZ-000000"}) {
         CAPTURE(good);
         CHECK(is_order_number(good));
     }
 }
 
 TEST_CASE("other texts aren't order numbers") {
-    for (const char* bad : {"", "AB-123", "AB-1234567", "ab-1234", "A-1234", "ABC-1234", "AB1234", "AB-12x4", " AB-1234",
+    for (const std::string bad : {"", "AB-123", "AB-1234567", "ab-1234", "A-1234", "ABC-1234", "AB1234", "AB-12x4", " AB-1234",
                             "AB-1234 ", "order AB-1234 please"}) {
         CAPTURE(bad);
         CHECK_FALSE(is_order_number(bad));
@@ -34,7 +34,7 @@ TEST_CASE("a log line is taken apart") {
 }
 
 TEST_CASE("lines of another shape give nothing") {
-    for (const char* bad : {"", "WARN disk: full", "[warn] disk: full", "[] disk: full", "[WARN] disk full", "[WARN]disk: full",
+    for (const std::string bad : {"", "WARN disk: full", "[warn] disk: full", "[] disk: full", "[WARN] disk full", "[WARN]disk: full",
                             "[WARN] my disk: full", "[WARN] : full", "[WARN] disk: ", "> [WARN] disk: full"}) {
         CAPTURE(bad);
         CHECK_FALSE(parse_log_line(bad).has_value());

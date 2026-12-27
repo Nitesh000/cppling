@@ -154,7 +154,7 @@ a.kind:hover{text-decoration:underline}
 .intro li>*+*,.intro li>:first-child:is(p,pre){margin-top:.4rem}.intro li>pre{margin-block:.5rem}
 .intro dl{display:grid;gap:.15rem 1.25rem;margin-top:.85rem}.intro dt{font:700 .92rem/1.75 var(--mono)}.intro dd{margin:0 0 .45rem}
 @media(min-width:48rem){.intro dl{grid-template-columns:minmax(0,max-content) minmax(0,1fr)}.intro dt{max-width:15rem}}
-.intro ul{list-style:disc;padding-left:1.3rem}.intro ol{list-style:decimal;padding-left:1.5rem}
+.intro ul{list-style:disc;padding-left:1.3rem}.intro ol{list-style:decimal;padding-left:1.5rem}.intro ol[type=a]{list-style:lower-alpha}
 .task strong{color:var(--mark)}
 .do{display:flex;flex-wrap:wrap;gap:.6rem 1.5rem;align-items:center;margin-top:1.4rem;font-size:.97rem}
 .do code{background:var(--deep);color:#eaf3fc;padding:.45em .8em;border-radius:6px}

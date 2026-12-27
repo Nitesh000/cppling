@@ -54,7 +54,7 @@ TEST_CASE("a customer without a name is greeted too") {
 TEST_CASE("nothing is sent to impossible addresses") {
     FakeSender sender;
     WelcomeService service(sender);
-    for (const char* address : {"", "ada", "@example.com", "ada@"}) {
+    for (const std::string address : {"", "ada", "@example.com", "ada@"}) {
         CAPTURE(address);
         CHECK_FALSE(service.welcome("Ada", address));
     }

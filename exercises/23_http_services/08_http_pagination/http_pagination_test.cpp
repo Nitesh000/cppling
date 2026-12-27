@@ -71,7 +71,7 @@ TEST_CASE("nothing comes twice when events are deleted or added while reading") 
     auto page = get(c, "/events?limit=2");
     store.add(5, "a late one at the start");
     CHECK(ids(get(c, "/events?limit=2&after=" + page["next"].get<std::string>())) == Longs{30, 40});
-    CHECK_MESSAGE(ids(get(c, "/events?after=25")) == Longs{30, 40}, "the event of the cursor may have been deleted");
+    CHECK_MESSAGE((ids(get(c, "/events?after=25")) == Longs{30, 40}), "the event of the cursor may have been deleted");
 }
 
 TEST_CASE("the size of a page") {

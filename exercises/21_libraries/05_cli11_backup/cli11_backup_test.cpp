@@ -30,7 +30,7 @@ TEST_CASE("only what is required") {
 TEST_CASE("everything at once, with short names") {
     auto r = run({"-nvv", "-l9", "-x", "*.tmp", "docs", "music", "-t", "/mnt/usb", "-x", "cache"});
     REQUIRE_MESSAGE(r.options.has_value(), "refused: " << r.output);
-    CHECK_MESSAGE(r.options->excludes == Words{"*.tmp", "cache"}, "each -x takes exactly one pattern");
+    CHECK_MESSAGE((r.options->excludes == Words{"*.tmp", "cache"}), "each -x takes exactly one pattern");
     CHECK(r.options->sources == Words{"docs", "music"});
     CHECK(r.options->level == 9);
     CHECK(r.options->dry_run);

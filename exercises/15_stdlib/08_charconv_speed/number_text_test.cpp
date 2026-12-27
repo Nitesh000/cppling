@@ -33,22 +33,22 @@ TEST_CASE("numbers are added up") {
 }
 
 TEST_CASE("parts that aren't exactly a number are refused") {
-    for (const char* bad : {"x", "1,x,2", "12abc", "1,2 ", " 1", "1, 2", "+5", "1.5", "0x10", "-", "--1"}) {
+    for (const std::string bad : {"x", "1,x,2", "12abc", "1,2 ", " 1", "1, 2", "+5", "1.5", "0x10", "-", "--1"}) {
         CAPTURE(bad);
-        CHECK(sum_csv(bad) == std::nullopt);
+        CHECK_FALSE(sum_csv(bad).has_value());
     }
 }
 
 TEST_CASE("empty parts are refused") {
-    for (const char* bad : {",", "1,", ",1", "1,,2"}) {
+    for (const std::string bad : {",", "1,", ",1", "1,,2"}) {
         CAPTURE(bad);
-        CHECK(sum_csv(bad) == std::nullopt);
+        CHECK_FALSE(sum_csv(bad).has_value());
     }
 }
 
 TEST_CASE("numbers that don't fit into an int are refused") {
-    CHECK(sum_csv("2147483648") == std::nullopt);
-    CHECK(sum_csv("1,99999999999999999999999") == std::nullopt);
+    CHECK_FALSE(sum_csv("2147483648").has_value());
+    CHECK_FALSE(sum_csv("1,99999999999999999999999").has_value());
 }
 
 TEST_CASE("only the given characters are read") {

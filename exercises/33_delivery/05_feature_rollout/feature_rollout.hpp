@@ -61,8 +61,8 @@ struct User {
 struct Flag {
     int percent = 0;
     bool killed = false;
-    std::set<std::string> allow, deny;  // ids of users
-    std::set<std::string> countries;
+    std::set<std::string> allow = {}, deny = {};  // ids of users
+    std::set<std::string> countries = {};
 };
 
 using FlagMap = std::map<std::string, Flag>;

@@ -4,9 +4,10 @@
 
 #include <bit>
 #include <cstdint>
+#include <string>
 
 namespace {
-void compare(int question, long long answer, long long real, const char* think) {
+void compare(int question, long long answer, long long real, const std::string& think) {
     const bool right = answer == real;
     CAPTURE(question);
     CHECK_MESSAGE(right, think);

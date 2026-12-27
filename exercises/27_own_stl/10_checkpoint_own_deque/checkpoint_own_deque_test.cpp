@@ -250,7 +250,7 @@ TEST_CASE("3: iterators can walk and jump") {
         CHECK(*fixed == 40);
         CHECK(fixed == it);
         CHECK(std::is_same_v<decltype(*fixed), const int&>);
-        CHECK_FALSE_MESSAGE(std::is_convertible_v<typename D::const_iterator, typename D::iterator>, "that would allow changing a const deque");
+        CHECK_FALSE_MESSAGE((std::is_convertible_v<typename D::const_iterator, typename D::iterator>), "that would allow changing a const deque");
     });
 }
 

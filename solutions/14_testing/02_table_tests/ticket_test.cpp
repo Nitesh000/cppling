@@ -4,9 +4,11 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+
 TEST_CASE("ticket prices") {
     struct Case {
-        const char* what;
+        std::string what;
         int age;
         Day day;
         bool member;

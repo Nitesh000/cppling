@@ -47,7 +47,7 @@ TEST_CASE("a valid line is taken apart") {
 }
 
 TEST_CASE("lines that aren't valid give nothing") {
-    for (const char* line : {"", "GET", "GET /cart 200", "GET /cart 200 35 extra", "GET /cart 200 35 ", "GET /cart OK 35",
+    for (const std::string line : {"", "GET", "GET /cart 200", "GET /cart 200 35 extra", "GET /cart 200 35 ", "GET /cart OK 35",
                              "GET /cart 200 35ms", "GET /cart 200 -5", "GET /cart +200 5", "GET  /cart 200", " GET /cart 200",
                              "GET /cart 200 ", "GET /cart  35", "GET /cart 200 99999999999", "GET /cart 0000200 35"}) {
         CAPTURE(line);

@@ -39,7 +39,7 @@ std::string join(const std::vector<std::string>& v) {
 
 TEST_CASE("files are listed from A to Z, folders aren't files") {
     TempDir dir;
-    for (const char* name : {"z.txt", "b/two.txt", "a.txt", "b/c/deep.txt", "b/one.txt"}) dir.file(name);
+    for (const std::string name : {"z.txt", "b/two.txt", "a.txt", "b/c/deep.txt", "b/one.txt"}) dir.file(name);
     fs::create_directories(dir.path / "empty.txt");
     CHECK(join(list_files(dir.path)) == "a.txt b/c/deep.txt b/one.txt b/two.txt z.txt");
 }

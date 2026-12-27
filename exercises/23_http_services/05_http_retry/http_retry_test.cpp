@@ -21,7 +21,7 @@ using namespace std::chrono_literals;
 struct Stage {
     std::vector<std::optional<Answer>> script;  // the last one is repeated
     int calls = 0;
-    std::vector<long> slept;
+    std::vector<long> slept = {};
 
     std::optional<Answer> run(const Call& call, const Policy& policy = {}) {
         return send_with_retry(
@@ -63,7 +63,7 @@ TEST_CASE("it gives up and returns the last answer") {
     REQUIRE(a.has_value());
     CHECK(a->status == 503);
     CHECK(stage.calls == 3);
-    CHECK_MESSAGE(stage.slept == Longs{10, 20}, "there is nothing to wait for after the last attempt");
+    CHECK_MESSAGE((stage.slept == Longs{10, 20}), "there is nothing to wait for after the last attempt");
     Stage silent{{std::nullopt}};
     CHECK(!silent.run({"GET"}).has_value());
     CHECK(silent.calls == 4);
@@ -110,7 +110,7 @@ TEST_CASE("the server may say how long to wait") {
     Policy policy{.attempts = 5, .first_delay = 100ms, .max_delay = 5000ms};
     Stage stage{{Answer{429, "", {{"Retry-After", "3"}}}, Answer{503, "", {{"Retry-After", "60"}}}, Answer{503, "", {{"Retry-After", "soon"}}}, status(200)}};
     stage.run({"GET"}, policy);
-    CHECK_MESSAGE(stage.slept == Longs{3000, 5000, 400}, "3 s as asked, 60 s limited to 5 s, and the usual 400 ms for a text that is no number");
+    CHECK_MESSAGE((stage.slept == Longs{3000, 5000, 400}), "3 s as asked, 60 s limited to 5 s, and the usual 400 ms for a text that is no number");
     Stage huge{{Answer{503, "", {{"Retry-After", "99999999999999999"}}}, status(200)}};
     huge.run({"GET"}, policy);
     REQUIRE(huge.slept.size() == 1);

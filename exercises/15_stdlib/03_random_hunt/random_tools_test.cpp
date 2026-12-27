@@ -63,7 +63,7 @@ TEST_CASE("every order of the cards is equally likely") {
         for (int c : cards) order += std::to_string(c);
         ++orders[order];
     }
-    for (const auto* order : {"123", "132", "213", "231", "312", "321"}) {
+    for (const std::string order : {"123", "132", "213", "231", "312", "321"}) {
         CAPTURE(order);
         const int times = orders[order];
         CHECK_MESSAGE(times > 9'400, "three cards have 6 orders, so each should appear about 10 000 times");

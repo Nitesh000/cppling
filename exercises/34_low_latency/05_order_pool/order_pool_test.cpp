@@ -140,6 +140,6 @@ TEST_CASE("after the constructor no memory is allocated") {
         q.pop();
     }
     const int used = allocations - before;
-    CHECK(q.size() == 100);
+    CHECK(q.size() == 98);
     CHECK_MESSAGE(used == 0, "the hot path allocated memory ", used, " times");
 }

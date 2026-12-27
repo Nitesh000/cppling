@@ -59,7 +59,7 @@ TEST_CASE("the day is read from the name") {
 }
 
 TEST_CASE("names of another form are left alone") {
-    for (const char* bad : {"", "photos", "photos-2030-01-31", "photos-2030-01-31.zip", "photos-2030-1-31.bak",
+    for (const std::string bad : {"", "photos", "photos-2030-01-31", "photos-2030-01-31.zip", "photos-2030-1-31.bak",
                             "photos-2030-02-30.bak", "photos-2030-13-01.bak", "photos-2030-01-31.bak.old", "mail-2030-01-31.bak",
                             "photos-2030-01-3x.bak", "photos-2030_01_31.bak", "photos--203-01-31.bak", "xphotos-2030-01-31.bak",
                             "photos-old-2030-01-31.bak", "photos-2030-01- 1.bak", "photos-2030-01-+1.bak"}) {
@@ -115,7 +115,7 @@ TEST_CASE("cleaning up deletes expired backups and nothing else") {
     CHECK_MESSAGE((report == plan), "the dry run and the real run should report the same");
     CHECK_FALSE(dir.has("photos-2030-01-06.bak"));
     CHECK_FALSE(dir.has("photos-2030-01-07.bak"));
-    for (const char* name : {"photos-2030-01-05.bak", "photos-2030-02-20.bak", "mail-2030-01-01.bak", "mail-2030-01-02.bak",
+    for (const std::string name : {"photos-2030-01-05.bak", "photos-2030-02-20.bak", "mail-2030-01-01.bak", "mail-2030-01-02.bak",
                              "photos-2030-01-08.bak.txt", "notes.txt", "old/photos-2030-01-09.bak", "photos-2030-01-10.bak"}) {
         CAPTURE(name);
         CHECK(dir.has(name));

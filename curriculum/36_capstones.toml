@@ -41,3 +41,23 @@ hints = [
   'Event loop: each client has an input buffer and an output buffer. Readable: read_some, then handle requests in a loop until parse_request returns nothing. Writable: write_some. Watch for POLLOUT only while the output is not empty.',
   'Do not erase a client from the vector while you walk through the poll results. Mark it, and erase afterwards. Accept new clients after that, so that the indexes still match.',
 ]
+
+[[exercise]]
+id = "lsm_store"
+dir = "03_lsm_store"
+title = "Capstone: a database engine that survives power cuts"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 30
+edit = ["lsm_store.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["LSM tree", "write-ahead log", "fsync and rename", "compaction", "crash recovery"]
+docs = ["https://en.wikipedia.org/wiki/Log-structured_merge-tree", "https://en.wikipedia.org/wiki/Write-ahead_logging", "https://man7.org/linux/man-pages/man2/fsync.2.html"]
+hints = [
+  'The memtable is a std::map from key to std::optional<std::string>, where an empty optional is a tombstone. Both put and erase build a Record and hand it to one private function: append to "wal", sync, remember, maybe flush.',
+  'decode: check that 12 bytes are there, read the sizes, check that key and value are there (in 64 bits, damaged sizes are huge), and compare the checksum last. Move `pos` only on success.',
+  'A table can be: all records in order, then the index, then 4 bytes with the position of the index. To open it, read the last 4 bytes, then the index. To find a key, use std::ranges::upper_bound in the index, go one back, and read only that block.',
+  'compact: read the tables from old to new into one map, so newer records replace older ones. Then drop the tombstones, write the result as the newest table, and only then remove the old files.',
+  'Table 1 says k = v, table 2 says k is deleted. The merged table knows nothing of k. What does get find if the power fails when only one of the two old files is removed? Try both orders.',
+]

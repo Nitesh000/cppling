@@ -113,7 +113,8 @@ TEST_CASE("after many changes the totals are still right") {
     std::vector<Simple> all;
     for (OrderId id = 1; id <= 5'000; ++id) {
         if (rng() % 3 != 0 || all.empty()) {
-            const Simple o{id, rng() % 2 ? Side::buy : Side::sell, static_cast<Price>(rng() % 20), 1 + rng() % 100};
+            const Simple o{id, rng() % 2 ? Side::buy : Side::sell, static_cast<Price>(rng() % 20),
+                           static_cast<Quantity>(1 + rng() % 100)};
             all.push_back(o);
             REQUIRE(book.add(o.id, o.side, o.price, o.quantity));
         } else {
