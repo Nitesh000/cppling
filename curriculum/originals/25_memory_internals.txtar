@@ -1,0 +1,1948 @@
+-- exercises/25_memory_internals/01_struct_padding/struct_padding.hpp --
+// struct_padding: Gaps between the members
+//
+// Every type has an ALIGNMENT: the address of an object must be divisible by it. A double (8 bytes, alignment 8) may
+// live at address 16 or 24, but not at 20. Members of a struct stay in the order you wrote them, so the compiler
+// leaves unused bytes between them where needed. These gaps are called padding:
+//
+//     struct Sensor { char id; double value; };
+//
+//     byte   0    1..7      8..15
+//           [id] [padding] [value]        sizeof(Sensor) == 16, not 9
+//
+// The struct itself gets the largest alignment of its members, and its size is rounded up to a multiple of that.
+// Otherwise the second element of an array of structs would be misaligned. `sizeof(T)` and `alignof(T)` tell you both
+// numbers. With 100 million records in memory, padding is real money.
+//
+// YOUR TASK: play compiler.
+//   1. align_up(n, alignment): the smallest multiple of `alignment` that is not below n. Alignments are powers of two.
+//   2. lay_out(members): the offset of every member, plus the size and the alignment of the struct. A struct without
+//      members has size 1 and alignment 1.
+//   3. smallest_size(members): the size of the struct if you may choose the order of the members.
+//   4. Reorder the members of Trade, so that it becomes as small as possible. Keep their names and types.
+//
+// Check it:  ./cppling check struct_padding
+// Stuck?     ./cppling hint struct_padding
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+struct Member {
+    std::size_t size;
+    std::size_t alignment;
+};
+
+struct Layout {
+    std::vector<std::size_t> offsets;
+    std::size_t size = 0;
+    std::size_t alignment = 0;
+};
+
+constexpr std::size_t align_up(std::size_t n, std::size_t alignment) {
+    return n;  // TODO
+}
+
+inline Layout lay_out(const std::vector<Member>& members) {
+    return {};  // TODO
+}
+
+inline std::size_t smallest_size(std::vector<Member> members) {
+    return 0;  // TODO
+}
+
+struct Trade {
+    bool is_buy;
+    double price;
+    char venue;
+    std::int64_t id;
+    bool cancelled;
+    std::int32_t quantity;
+};
+-- exercises/25_memory_internals/01_struct_padding/struct_padding_test.cpp --
+#include "struct_padding.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <vector>
+
+TEST_CASE("align_up finds the next multiple") {
+    struct {
+        std::size_t n, alignment, want;
+    } cases[] = {{0, 8, 0}, {1, 8, 8}, {7, 8, 8}, {8, 8, 8}, {9, 8, 16}, {13, 4, 16}, {13, 1, 13}, {65, 64, 128}};
+    for (auto c : cases) {
+        CAPTURE(c.n);
+        CAPTURE(c.alignment);
+        CHECK(align_up(c.n, c.alignment) == c.want);
+    }
+}
+
+TEST_CASE("a member moves to the next address that fits its alignment") {
+    auto l = lay_out({{1, 1}, {8, 8}});
+    CHECK(l.offsets == std::vector<std::size_t>{0, 8});
+    CHECK(l.size == 16);
+    CHECK(l.alignment == 8);
+}
+
+TEST_CASE("the end of a struct is padded too, for arrays") {
+    auto l = lay_out({{8, 8}, {1, 1}});
+    CHECK(l.offsets == std::vector<std::size_t>{0, 8});
+    CHECK_MESSAGE(l.size == 16, "in an array, the next element must start at a multiple of 8");
+}
+
+TEST_CASE("size and alignment of a member can differ") {
+    // 12 bytes with alignment 4, like std::array<int, 3>
+    auto l = lay_out({{2, 2}, {12, 4}, {1, 1}});
+    CHECK(l.offsets == std::vector<std::size_t>{0, 4, 16});
+    CHECK(l.size == 20);
+    CHECK(l.alignment == 4);
+}
+
+TEST_CASE("a struct without members still takes one byte") {
+    auto l = lay_out({});
+    CHECK(l.offsets.empty());
+    CHECK(l.size == 1);
+    CHECK(l.alignment == 1);
+}
+
+TEST_CASE("your layout agrees with the real compiler") {
+    struct Mixed {
+        char a;
+        std::int16_t b;
+        char c[5];
+        std::int64_t d;
+        std::int32_t e;
+        alignas(32) char f;
+        bool g;
+    };
+    auto l = lay_out({{1, 1}, {2, 2}, {5, 1}, {8, alignof(std::int64_t)}, {4, 4}, {1, 32}, {1, 1}});
+    CHECK(l.offsets == std::vector<std::size_t>{offsetof(Mixed, a), offsetof(Mixed, b), offsetof(Mixed, c), offsetof(Mixed, d),
+                                                offsetof(Mixed, e), offsetof(Mixed, f), offsetof(Mixed, g)});
+    CHECK(l.size == sizeof(Mixed));
+    CHECK(l.alignment == alignof(Mixed));
+}
+
+TEST_CASE("a good order wastes little") {
+    CHECK(smallest_size({}) == 1);
+    CHECK(smallest_size({{1, 1}, {8, 8}, {1, 1}}) == 16);
+    CHECK(smallest_size({{1, 1}, {2, 2}, {4, 4}, {8, 8}, {1, 1}}) == 16);
+    CHECK_MESSAGE(smallest_size({{12, 4}, {8, 8}, {4, 4}}) == 24, "is the biggest member always the one with the strictest alignment?");
+}
+
+TEST_CASE("Trade is as small as it can be") {
+    static_assert(std::is_same_v<decltype(Trade::is_buy), bool> && std::is_same_v<decltype(Trade::price), double> &&
+                      std::is_same_v<decltype(Trade::venue), char> && std::is_same_v<decltype(Trade::id), std::int64_t> &&
+                      std::is_same_v<decltype(Trade::cancelled), bool> && std::is_same_v<decltype(Trade::quantity), std::int32_t>,
+                  "keep the names and types of the members");
+    static_assert(alignof(Trade) == alignof(double), "no tricks with packed structs, please: misaligned members are slow or illegal");
+    CAPTURE(sizeof(Trade));
+    CHECK_MESSAGE(sizeof(Trade) == 24, "the members need 23 bytes, so 24 is possible");
+}
+-- exercises/25_memory_internals/02_object_layout_quiz/object_layout_quiz.hpp --
+// object_layout_quiz: Quiz: what's inside an object?
+//
+// A member function takes no space in the object: it is ordinary code that gets the address of the object as a hidden
+// argument. Virtual functions are different. Each class with virtual functions has one table with the addresses of its
+// functions, the VTABLE. Each object starts with a hidden pointer to the table of its class:
+//
+//     Dog rex          vtable of Dog
+//     [vptr] --------> [ &Dog::~Dog, &Dog::speak ]
+//     [age ]                              ^
+//                      animal->speak() reads the vptr, then calls through this entry
+//
+// So a virtual call costs two extra memory reads, and an object of a class with virtual functions is never trivially
+// small. A derived object contains its base class object, followed by its own members. With several bases, it contains
+// several base objects, one after the other.
+//
+// An empty class has size 1, but as a BASE class it may take no space at all. [[no_unique_address]] gives a member the
+// same right. The standard library uses this a lot: std::unique_ptr with an ordinary deleter is as small as a pointer.
+//
+// YOUR TASK: predict the numbers for a 64-bit Linux or macOS machine, and fill in the constants at the end. An int
+// takes 4 bytes, a pointer and a double take 8. Drawing the objects on paper helps.
+//
+// Check it:  ./cppling check object_layout_quiz
+// Stuck?     ./cppling hint object_layout_quiz
+
+#pragma once
+
+#include <memory>
+
+struct Point {
+    int x = 0;
+    int y = 0;
+    int sum() const { return x + y; }
+    void move(int dx) { x += dx; }
+};
+
+struct Shape {
+    virtual ~Shape() = default;
+    virtual double area() const { return 0; }
+    virtual void draw() const {}
+    double scale = 1;
+};
+
+struct Circle : Shape {
+    double area() const override { return 3 * radius * radius; }
+    int radius = 1;
+};
+
+struct Readable {
+    virtual ~Readable() = default;
+    double read_position = 0;
+};
+struct Writable {
+    virtual ~Writable() = default;
+    double write_position = 0;
+};
+struct File : Readable, Writable {};
+
+struct Log {  // no members
+    void write(const char*) const {}
+};
+struct ServerWithMember {
+    Log log;
+    int port = 0;
+};
+struct ServerWithBase : Log {
+    int port = 0;
+};
+struct ServerWithAttribute {
+    [[no_unique_address]] Log log;
+    int port = 0;
+};
+
+struct FreeWithFunctionPointer {
+    void (*function)(int*);
+    void operator()(int* p) const { function(p); }
+};
+
+constexpr int question_1 = 0;  // sizeof(Point)
+constexpr int question_2 = 0;  // sizeof(Shape)
+constexpr int question_3 = 0;  // sizeof(Circle)
+constexpr int question_4 = 0;  // how many different vtables do 1000 Circle objects point to?
+constexpr int question_5 = 0;  // sizeof(File)
+constexpr int question_6 = 0;  // File f;  how many bytes lie between &f and static_cast<Writable*>(&f)?
+constexpr int question_7 = 0;  // sizeof(Log)
+constexpr int question_8 = 0;  // sizeof(ServerWithMember)
+constexpr int question_9 = 0;  // sizeof(ServerWithBase)
+constexpr int question_10 = 0;  // sizeof(ServerWithAttribute)
+constexpr int question_11 = 0;  // sizeof(std::unique_ptr<int>)
+constexpr int question_12 = 0;  // sizeof(std::unique_ptr<int, FreeWithFunctionPointer>)
+-- exercises/25_memory_internals/02_object_layout_quiz/object_layout_quiz_test.cpp --
+#include "object_layout_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstring>
+#include <memory>
+#include <set>
+#include <vector>
+
+static_assert(sizeof(void*) == 8 && sizeof(int) == 4, "this quiz is about 64-bit machines");
+
+namespace {
+bool right(int your_answer, int measured) { return your_answer == measured; }
+
+int different_vtables(const std::vector<Circle>& circles) {
+    std::set<const void*> tables;
+    for (const auto& c : circles) {
+        const void* first_word = nullptr;
+        std::memcpy(&first_word, static_cast<const void*>(&c), sizeof first_word);  // where Linux and macOS keep the vptr
+        tables.insert(first_word);
+    }
+    return static_cast<int>(tables.size());
+}
+}  // namespace
+
+TEST_CASE("functions and vtables") {
+    CHECK_MESSAGE(right(question_1, int(sizeof(Point))), "question 1: wrong. Does an object carry its functions with it?");
+    CHECK_MESSAGE(right(question_2, int(sizeof(Shape))), "question 2: wrong. Shape has three virtual functions. How many hidden pointers does that make?");
+    CHECK_MESSAGE(right(question_3, int(sizeof(Circle))), "question 3: wrong. A Circle is a Shape plus an int. Remember the padding at the end");
+    CHECK_MESSAGE(right(question_4, different_vtables(std::vector<Circle>(1000))), "question 4: wrong. Does a vtable belong to an object, or to a class?");
+}
+
+TEST_CASE("several base classes") {
+    CHECK_MESSAGE(right(question_5, int(sizeof(File))), "question 5: wrong. Draw both base objects, each with everything it contains");
+    File f;
+    auto* start = reinterpret_cast<std::byte*>(&f);
+    auto* writable = reinterpret_cast<std::byte*>(static_cast<Writable*>(&f));
+    CHECK_MESSAGE(right(question_6, int(writable - start)), "question 6: wrong. The Writable part can't start before the Readable part ends");
+}
+
+TEST_CASE("empty classes") {
+    CHECK_MESSAGE(right(question_7, int(sizeof(Log))), "question 7: wrong. Two objects in an array need two different addresses");
+    CHECK_MESSAGE(right(question_8, int(sizeof(ServerWithMember))), "question 8: wrong. An ordinary member needs an address of its own, and the int must be aligned");
+    CHECK_MESSAGE(right(question_9, int(sizeof(ServerWithBase))), "question 9: wrong. Read the paragraph about empty base classes again");
+    CHECK_MESSAGE(right(question_10, int(sizeof(ServerWithAttribute))), "question 10: wrong. What does the attribute allow?");
+}
+
+TEST_CASE("deleters inside a unique_ptr") {
+    CHECK_MESSAGE(right(question_11, int(sizeof(std::unique_ptr<int>))), "question 11: wrong. The standard deleter has no members");
+    CHECK_MESSAGE(right(question_12, int(sizeof(std::unique_ptr<int, FreeWithFunctionPointer>))), "question 12: wrong. What must this object remember besides the pointer?");
+}
+-- exercises/25_memory_internals/03_placement_new/placement_new.hpp --
+// placement_new: Objects in raw memory
+//
+// `new Dog("Rex")` does two things: it gets memory, then it runs the constructor in it. `delete` undoes both, in the
+// opposite order. Containers must separate the two steps: a std::vector has room for elements that don't exist yet.
+//
+//     alignas(Dog) std::byte memory[sizeof(Dog)];                     // room for a Dog, but no Dog
+//     Dog* rex = std::construct_at(reinterpret_cast<Dog*>(memory), "Rex");   // now there is one
+//     std::destroy_at(rex);                                           // the Dog is gone, the memory stays
+//
+// std::construct_at is the modern spelling of "placement new": `new (memory) Dog("Rex")`.
+//
+// A StaticVector<T, 4> keeps up to four elements inside itself. It never touches the heap, so it is popular in games,
+// trading systems and embedded devices. (C++26 has it as std::inplace_vector.)
+//
+//     memory: [ T ][ T ][ raw ][ raw ]      size() == 2
+//
+// YOUR TASK: complete StaticVector.
+//   - An empty StaticVector has created no T at all. T may even lack a default constructor.
+//   - emplace_back(args...) creates an element directly in the memory and returns it. If the vector is full, it throws
+//     std::length_error. If the constructor of T throws, the vector stays as it was.
+//   - pop_back, clear and the destructor destroy elements, the last one first.
+//   - The memory must be aligned for T.
+//
+// Check it:  ./cppling check placement_new
+// Stuck?     ./cppling hint placement_new
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+template <class T, std::size_t N>
+class StaticVector {
+public:
+    StaticVector() = default;
+    ~StaticVector() {
+        // TODO
+    }
+
+    // Copying is a nice extra exercise, but not needed here.
+    StaticVector(const StaticVector&) = delete;
+    StaticVector& operator=(const StaticVector&) = delete;
+
+    template <class... Args>
+    T& emplace_back(Args&&... args) {
+        throw std::logic_error("emplace_back isn't written yet");  // TODO
+    }
+
+    void pop_back() {
+        // TODO
+    }
+
+    void clear() {
+        // TODO
+    }
+
+    std::size_t size() const { return size_; }
+    static constexpr std::size_t capacity() { return N; }
+
+    T& operator[](std::size_t i) { return *slot(i); }
+    T* begin() { return slot(0); }
+    T* end() { return slot(size_); }
+
+private:
+    T* slot(std::size_t i) { return reinterpret_cast<T*>(memory_) + i; }
+
+    std::byte memory_[sizeof(T)];  // TODO: room for N elements
+    std::size_t size_ = 0;
+};
+-- exercises/25_memory_internals/03_placement_new/placement_new_test.cpp --
+#include "placement_new.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+std::vector<std::string> events;
+
+struct Noisy {
+    std::string name;
+    explicit Noisy(std::string n) : name(std::move(n)) {
+        if (name == "bad") throw std::runtime_error("no such name");
+        events.push_back("+" + name);
+    }
+    Noisy(const Noisy&) = delete;
+    ~Noisy() { events.push_back("-" + name); }
+};
+using Events = std::vector<std::string>;
+}  // namespace
+
+TEST_CASE("elements are created in place and can be used") {
+    StaticVector<std::string, 3> v;
+    CHECK(v.size() == 0);
+    auto& first = v.emplace_back("a text that is too long for the small string buffer");
+    CHECK(&first == &v[0]);
+    v.emplace_back(3, 'x');
+    CHECK(v.size() == 2);
+    CHECK(v[1] == "xxx");
+    std::string all;
+    for (auto& s : v) all += s.substr(0, 3) + ";";
+    CHECK(all == "a t;xxx;");
+}
+
+TEST_CASE("an empty vector creates no elements") {
+    events.clear();
+    {
+        StaticVector<Noisy, 8> v;  // doesn't compile if your memory is an array of T: Noisy has no default constructor
+        CHECK(events.empty());
+        v.emplace_back("one");
+        CHECK(events == Events{"+one"});
+    }
+    CHECK(events == Events{"+one", "-one"});
+}
+
+TEST_CASE("elements are destroyed from last to first") {
+    events.clear();
+    {
+        StaticVector<Noisy, 4> v;
+        v.emplace_back("a");
+        v.emplace_back("b");
+        v.emplace_back("c");
+        events.clear();
+        v.pop_back();
+        CHECK(events == Events{"-c"});
+        CHECK(v.size() == 2);
+        v.clear();
+        CHECK(events == Events{"-c", "-b", "-a"});
+        CHECK(v.size() == 0);
+        v.emplace_back("d");
+        CHECK(v[0].name == "d");
+        v.emplace_back("e");
+        events.clear();
+    }
+    CHECK_MESSAGE((events == Events{"-e", "-d"}), "the destructor of the vector has to destroy what is left");
+}
+
+TEST_CASE("a full vector refuses more") {
+    StaticVector<std::unique_ptr<int>, 2> v;
+    v.emplace_back(std::make_unique<int>(1));
+    v.emplace_back(new int(2));
+    CHECK_THROWS_AS(v.emplace_back(nullptr), std::length_error);
+    CHECK(v.size() == 2);
+    CHECK(*v[1] == 2);
+}
+
+TEST_CASE("a constructor that throws leaves the vector as it was") {
+    events.clear();
+    {
+        StaticVector<Noisy, 4> v;
+        v.emplace_back("good");
+        CHECK_THROWS_AS(v.emplace_back("bad"), std::runtime_error);
+        CHECK(v.size() == 1);
+    }
+    CHECK(events == Events{"+good", "-good"});
+}
+
+TEST_CASE("arguments are forwarded, not copied") {
+    StaticVector<std::string, 1> v;
+    std::string text(100, 'y');
+    const char* characters = text.data();
+    v.emplace_back(std::move(text));
+    CHECK_MESSAGE(v[0].data() == characters, "a moved string keeps its heap memory. Was it copied instead?");
+}
+
+TEST_CASE("the memory is inside the object, big enough and aligned") {
+    struct alignas(64) Wide {
+        char c = 0;
+    };
+    CHECK(alignof(StaticVector<Wide, 2>) == 64);
+    CHECK(alignof(StaticVector<double, 2>) == alignof(double));
+    CHECK(sizeof(StaticVector<double, 10>) >= 10 * sizeof(double));
+    CHECK(sizeof(StaticVector<double, 10>) <= 12 * sizeof(double));
+    struct {
+        char shift = 0;
+        StaticVector<Wide, 2> v;
+    } s;
+    s.v.emplace_back();
+    CHECK(reinterpret_cast<std::uintptr_t>(&s.v[0]) % 64 == 0);
+}
+-- exercises/25_memory_internals/04_crooked_arena/crooked_arena.hpp --
+// crooked_arena: Bug hunt: the crooked arena
+//
+// An ARENA (or bump allocator) is the fastest allocator there is. It owns one big block of memory and a position in it.
+// Each request moves the position forward. Nothing is freed on its own; the whole arena is emptied at once:
+//
+//     [ Request ][ header ][pad][ body  ][ ...free... ]
+//                                        ^ used_
+//
+// This fits work that ends all together: one web request, one frame of a game, one parsed file. Compilers use arenas
+// for their syntax trees.
+//
+// Two details need care. The next object may need a gap in front of it, to be aligned. And emptying the arena must
+// still run the destructors, because a std::string in the arena can own memory outside of it. This arena keeps a list
+// of them.
+//
+// YOUR TASK: the arena below has four bugs, all in allocate and reset. Find and fix them. The rules it should follow:
+//   - allocate(size, alignment) returns aligned memory inside the block, or throws std::bad_alloc and changes nothing.
+//     It wastes no more bytes than the alignment needs.
+//   - reset() destroys the objects, the newest first, each exactly once. Then all of the block can be used again.
+//
+// Check it:  ./cppling check crooked_arena
+// Stuck?     ./cppling hint crooked_arena
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+class Arena {
+public:
+    explicit Arena(std::size_t capacity) : block_(new std::byte[capacity]), capacity_(capacity) {}
+    ~Arena() { reset(); }
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+
+    void* allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) {
+        const auto address = reinterpret_cast<std::uintptr_t>(block_.get()) + used_;
+        const std::size_t gap = address % alignment;
+        if (used_ + size > capacity_) throw std::bad_alloc();
+        void* result = block_.get() + used_ + gap;
+        used_ += gap + size;
+        return result;
+    }
+
+    // Creates a T in the arena. It lives until reset().
+    template <class T, class... Args>
+    T& make(Args&&... args) {
+        T* object = std::construct_at(static_cast<T*>(allocate(sizeof(T), alignof(T))), std::forward<Args>(args)...);
+        if constexpr (!std::is_trivially_destructible_v<T>)
+            destructors_.push_back({object, [](void* p) { std::destroy_at(static_cast<T*>(p)); }});
+        return *object;
+    }
+
+    void reset() {
+        for (auto& d : destructors_) d.destroy(d.object);
+        used_ = 0;
+    }
+
+    std::size_t used() const { return used_; }
+    std::size_t capacity() const { return capacity_; }
+
+private:
+    struct Destructor {
+        void* object;
+        void (*destroy)(void*);
+    };
+
+    std::unique_ptr<std::byte[]> block_;
+    std::size_t capacity_;
+    std::size_t used_ = 0;
+    std::vector<Destructor> destructors_;
+};
+-- exercises/25_memory_internals/04_crooked_arena/crooked_arena_test.cpp --
+#include "crooked_arena.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <new>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+bool aligned(const void* p, std::size_t alignment) { return reinterpret_cast<std::uintptr_t>(p) % alignment == 0; }
+
+std::vector<std::string> destroyed;
+struct Noisy {
+    std::string name;
+    explicit Noisy(std::string n) : name(std::move(n)) {}
+    ~Noisy() { destroyed.push_back(name); }
+};
+}  // namespace
+
+TEST_CASE("every address fits the alignment that was asked for") {
+    Arena arena(4096);
+    for (std::size_t alignment : {1, 8, 2, 16, 4, 64, 1, 32, 8}) {
+        void* p = arena.allocate(3, alignment);
+        CAPTURE(alignment);
+        CHECK(aligned(p, alignment));
+    }
+}
+
+TEST_CASE("the gap is no bigger than necessary") {
+    Arena arena(256);
+    arena.allocate(1, 1);
+    arena.allocate(8, 8);
+    CHECK_MESSAGE(arena.used() == 16, "1 byte, a gap of 7, then 8 bytes");
+    arena.allocate(8, 8);
+    CHECK_MESSAGE(arena.used() == 24, "the position was aligned already, so no gap was needed");
+}
+
+TEST_CASE("the block can be filled to the last byte, but not further") {
+    Arena arena(64);
+    arena.allocate(60, 1);
+    CHECK_THROWS_AS(arena.allocate(5, 1), std::bad_alloc);
+    CHECK_THROWS_AS_MESSAGE(arena.allocate(4, 8), std::bad_alloc, "4 bytes are left, but the next address divisible by 8 is behind the end");
+    CHECK_MESSAGE(arena.used() == 60, "a failed request must not change the arena");
+    CHECK_NOTHROW(arena.allocate(4, 1));
+    CHECK(arena.used() == 64);
+}
+
+TEST_CASE("a ridiculous size is refused") {
+    Arena arena(128);
+    arena.allocate(16, 1);
+    const auto huge = std::numeric_limits<std::size_t>::max();
+    CHECK_THROWS_AS_MESSAGE(arena.allocate(huge, 1), std::bad_alloc, "what is used + size for a really big size?");
+    CHECK_THROWS_AS(arena.allocate(huge - 15, 1), std::bad_alloc);
+    CHECK_THROWS_AS(arena.allocate(huge - 7, 8), std::bad_alloc);
+    CHECK(arena.used() == 16);
+}
+
+TEST_CASE("reset destroys the newest object first") {
+    destroyed.clear();
+    Arena arena(1024);
+    arena.make<Noisy>("connection");
+    arena.make<int>(42);
+    arena.make<Noisy>("request, which uses the connection");
+    arena.make<Noisy>("answer");
+    arena.reset();
+    CHECK(destroyed == std::vector<std::string>{"answer", "request, which uses the connection", "connection"});
+    CHECK(arena.used() == 0);
+}
+
+TEST_CASE("every object is destroyed exactly once") {
+    destroyed.clear();
+    {
+        Arena arena(1024);
+        arena.make<Noisy>("first");
+        arena.reset();
+        CHECK(destroyed.size() == 1);
+        arena.reset();
+        CHECK_MESSAGE(destroyed.size() == 1, "the second reset destroyed an object that was already gone");
+        arena.make<Noisy>("second");
+    }
+    CHECK(destroyed == std::vector<std::string>{"first", "second"});
+}
+
+TEST_CASE("objects of many types live next to each other") {
+    Arena arena(4096);
+    auto& c = arena.make<char>('c');
+    auto& d = arena.make<double>(2.5);
+    auto& s = arena.make<std::string>(200, 's');
+    auto& b = arena.make<bool>(true);
+    auto& n = arena.make<long>(7L);
+    CHECK(c == 'c');
+    CHECK(d == 2.5);
+    CHECK(s.size() == 200);
+    CHECK(b);
+    CHECK(n == 7);
+}
+-- exercises/25_memory_internals/05_budget_allocator/budget_allocator.hpp --
+// budget_allocator: Containers with your own allocator
+//
+// Every standard container has one more template parameter, the ALLOCATOR. It is asked whenever the container needs
+// memory: std::vector<int> is really std::vector<int, std::allocator<int>>. Companies write their own allocators to
+// measure memory, to limit it, or to take it from an arena or from shared memory.
+//
+// Very little is required. std::allocator_traits fills in everything else:
+//
+//     template <class T>
+//     struct MyAllocator {
+//         using value_type = T;
+//         T* allocate(std::size_t n);                 // room for n objects, not n bytes
+//         void deallocate(T* p, std::size_t n);       // the same n again
+//         template <class U> MyAllocator(const MyAllocator<U>&);   // see below
+//     };                                              // and operator==
+//
+// The converting constructor is needed because a std::list<int> never allocates an int. It allocates nodes with an int
+// inside, so it converts your allocator for int into one for its nodes. This is called rebinding.
+//
+// Two allocators are equal if memory from one can be given back to the other. Containers rely on this: when you move
+// one vector into another, it may take over the memory only if the allocators are equal.
+//
+// YOUR TASK: complete BudgetAllocator. All copies of an allocator, also the converted ones, share one Budget.
+//   - allocate(n) adds the bytes to budget->used. If that would exceed budget->limit, it throws std::bad_alloc and
+//     changes nothing. If n is so large that the number of bytes doesn't fit in std::size_t, it throws
+//     std::bad_array_new_length. Get the memory from std::allocator<T>.
+//   - deallocate(p, n) gives the memory back and corrects budget->used.
+//   - operator== follows the rule above, also for different types T and U.
+//
+// Check it:  ./cppling check budget_allocator
+// Stuck?     ./cppling hint budget_allocator
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <new>
+
+struct Budget {
+    std::size_t limit = 0;
+    std::size_t used = 0;
+};
+
+template <class T>
+class BudgetAllocator {
+public:
+    using value_type = T;
+
+    explicit BudgetAllocator(Budget& budget) : budget_(&budget) {}
+
+    template <class U>
+    BudgetAllocator(const BudgetAllocator<U>& other) : budget_(other.budget()) {}
+
+    T* allocate(std::size_t n) {
+        return std::allocator<T>{}.allocate(n);  // TODO: respect the budget
+    }
+
+    void deallocate(T* p, std::size_t n) {
+        std::allocator<T>{}.deallocate(p, n);  // TODO: correct the budget
+    }
+
+    Budget* budget() const { return budget_; }
+
+private:
+    Budget* budget_;
+};
+
+template <class T, class U>
+bool operator==(const BudgetAllocator<T>& a, const BudgetAllocator<U>& b) {
+    return true;  // TODO
+}
+-- exercises/25_memory_internals/05_budget_allocator/budget_allocator_test.cpp --
+#include "budget_allocator.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <functional>
+#include <limits>
+#include <list>
+#include <map>
+#include <new>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+using Numbers = std::vector<int, BudgetAllocator<int>>;
+}
+
+TEST_CASE("the budget counts bytes, not elements") {
+    Budget budget{.limit = 1000};
+    BudgetAllocator<double> a(budget);
+    double* p = a.allocate(10);
+    CHECK(budget.used == 10 * sizeof(double));
+    double* q = a.allocate(1);
+    CHECK(budget.used == 11 * sizeof(double));
+    a.deallocate(p, 10);
+    CHECK(budget.used == sizeof(double));
+    a.deallocate(q, 1);
+    CHECK(budget.used == 0);
+}
+
+TEST_CASE("the whole budget can be used, and not one byte more") {
+    Budget budget{.limit = 100};
+    BudgetAllocator<char> a(budget);
+    char* p = a.allocate(60);
+    char* unexpected = nullptr;
+    CHECK_THROWS_AS(unexpected = a.allocate(41), std::bad_alloc);
+    if (unexpected) a.deallocate(unexpected, 41);
+    CHECK(budget.used == 60);
+    char* q = nullptr;
+    CHECK_NOTHROW(q = a.allocate(40));
+    CHECK(budget.used == 100);
+    if (q) a.deallocate(q, 40);
+    a.deallocate(p, 60);
+}
+
+TEST_CASE("a size that overflows is refused") {
+    Budget budget{.limit = std::numeric_limits<std::size_t>::max(), .used = 0};
+    BudgetAllocator<int> a(budget);
+    const std::size_t n = std::numeric_limits<std::size_t>::max() / sizeof(int) + 2;  // n * sizeof(int) == 4 after the overflow
+    CHECK_THROWS_AS(static_cast<void>(a.allocate(n)), std::bad_array_new_length);
+    CHECK(budget.used == 0);
+}
+
+TEST_CASE("a vector works within its budget and survives when it is empty") {
+    Budget budget{.limit = 4096};
+    {
+        Numbers v{BudgetAllocator<int>(budget)};
+        v.reserve(100);
+        CHECK(budget.used == 400);
+        for (int i = 0; i < 100; ++i) v.push_back(i);
+        bool refused = false;
+        try {
+            v.reserve(2000);
+        } catch (const std::bad_alloc&) {
+            refused = true;
+        }
+        CHECK_MESSAGE(refused, "8000 bytes don't fit in a budget of 4096");
+        CHECK(v.size() == 100);
+        CHECK(v[99] == 99);
+    }
+    CHECK_MESSAGE(budget.used == 0, "the vector is gone, so everything should have been given back");
+}
+
+TEST_CASE("containers with nodes convert the allocator, and still share the budget") {
+    Budget budget{.limit = 100000};
+    {
+        std::list<int, BudgetAllocator<int>> l{BudgetAllocator<int>(budget)};
+        l.push_back(1);
+        l.push_back(2);
+        const auto for_list = budget.used;
+        CHECK_MESSAGE(for_list > 2 * sizeof(int), "a list node holds an int and two pointers");
+        using Pair = std::pair<const int, double>;
+        std::map<int, double, std::less<>, BudgetAllocator<Pair>> m{BudgetAllocator<Pair>(budget)};
+        for (int i = 0; i < 10; ++i) m[i] = i;
+        CHECK(budget.used >= for_list + 10 * sizeof(Pair));
+        using Text = std::basic_string<char, std::char_traits<char>, BudgetAllocator<char>>;
+        const auto before = budget.used;
+        Text t(500, 'x', BudgetAllocator<char>(budget));
+        CHECK(budget.used >= before + 500);
+    }
+    CHECK(budget.used == 0);
+}
+
+TEST_CASE("allocators are equal exactly if they share a budget") {
+    Budget red, blue;
+    BudgetAllocator<int> a(red), b(red), c(blue);
+    CHECK(a == b);
+    CHECK(a != c);
+    CHECK(a == BudgetAllocator<char>(b));
+    CHECK(BudgetAllocator<char>(c) != a);
+}
+
+TEST_CASE("moving between budgets keeps both correct") {
+    Budget red{.limit = 1000}, blue{.limit = 1000};
+    {
+        Numbers target{BudgetAllocator<int>(blue)};
+        {
+            Numbers source({1, 2, 3, 4}, BudgetAllocator<int>(red));
+            target = std::move(source);
+        }
+        CHECK(target == Numbers({1, 2, 3, 4}, BudgetAllocator<int>(blue)));
+        CHECK_MESSAGE(red.used == 0, "the memory of the red vector was handed to the blue one");
+        CHECK(blue.used == 16);
+    }
+    CHECK(red.used == 0);
+    CHECK(blue.used == 0);
+}
+-- exercises/25_memory_internals/06_pmr_scratch/counting_new.cpp --
+// Every program may replace the global operator new and delete. These versions count, then use malloc.
+#include "counting_new.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace {
+std::atomic<std::size_t> allocations{0};
+std::atomic<std::size_t> bytes{0};
+
+void* counted(std::size_t size, std::size_t alignment) {
+    ++allocations;
+    bytes += size;
+    void* p = nullptr;
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    if (posix_memalign(&p, alignment, size ? size : 1) != 0) throw std::bad_alloc();
+    return p;
+}
+}  // namespace
+
+HeapUse heap_use() { return {allocations, bytes}; }
+
+void* operator new(std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new[](std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new(std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void* operator new[](std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+-- exercises/25_memory_internals/06_pmr_scratch/counting_new.hpp --
+// Counts every use of the heap in the whole program. You don't need to change this file.
+#pragma once
+
+#include <cstddef>
+
+struct HeapUse {
+    std::size_t allocations = 0;
+    std::size_t bytes = 0;
+};
+
+HeapUse heap_use();  // since the start of the program
+
+// How much heap a piece of code uses.
+template <class F>
+HeapUse heap_use_of(F&& code) {
+    const HeapUse before = heap_use();
+    code();
+    const HeapUse after = heap_use();
+    return {after.allocations - before.allocations, after.bytes - before.bytes};
+}
+-- exercises/25_memory_internals/06_pmr_scratch/pmr_scratch.hpp --
+// pmr_scratch: Scratch memory for one request
+//
+// A custom allocator changes the TYPE of a container, so it spreads through all your function signatures. The namespace
+// std::pmr ("polymorphic memory resources") solves this. A std::pmr::vector<int> always has the same type. It keeps a
+// pointer to a memory resource, an object with virtual functions allocate and deallocate, chosen while the program runs:
+//
+//     std::byte buffer[1024];                                              // on the stack
+//     std::pmr::monotonic_buffer_resource arena(buffer, sizeof buffer);    // an arena on top of it
+//     std::pmr::vector<int> numbers(&arena);                               // takes its memory from the buffer
+//
+// The monotonic_buffer_resource is the arena from the last exercise. When the buffer is full, it continues on the heap,
+// so nothing breaks for big inputs. Its memory is released when the resource is destroyed.
+//
+// The memory resource is passed on to elements that know about pmr: the strings in a std::pmr::vector<std::pmr::string>
+// use the arena too. An ordinary std::string doesn't know it, and goes to the heap.
+//
+// YOUR TASK: both functions run for every request of a busy server, and each one hammers the heap. Let them work in a
+// buffer on the stack instead (16 KB are fine).
+//   - distinct_words: no use of the heap at all for a text of about 1 KB.
+//   - top_word: at most one allocation, for the result.
+//   - The copies in the containers must stay copies: normalise() has to change the letters.
+//   - Results stay the same, also for texts that need more than your buffer.
+//
+// Check it:  ./cppling check pmr_scratch
+// Stuck?     ./cppling hint pmr_scratch
+
+#pragma once
+
+#include <cctype>
+#include <cstddef>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+
+// Cuts the next word off the front of `text`. Empty when there is none left.
+inline std::string_view next_word(std::string_view& text) {
+    const auto start = text.find_first_not_of(" \n");
+    if (start == std::string_view::npos) return {};
+    text.remove_prefix(start);
+    const auto word = text.substr(0, text.find_first_of(" \n"));
+    text.remove_prefix(word.size());
+    return word;
+}
+
+// Works for std::string and std::pmr::string.
+template <class String>
+void normalise(String& word) {
+    for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+}
+
+// How many different words are there? "Sea" and "sea" are the same word.
+inline std::size_t distinct_words(std::string_view text) {
+    std::set<std::string> seen;
+    for (auto w = next_word(text); !w.empty(); w = next_word(text)) {
+        std::string word(w);
+        normalise(word);
+        seen.insert(word);
+    }
+    return seen.size();
+}
+
+// The most frequent word in small letters. If there are several, the first one in the alphabet.
+inline std::string top_word(std::string_view text) {
+    std::map<std::string, int> counts;
+    for (auto w = next_word(text); !w.empty(); w = next_word(text)) {
+        std::string word(w);
+        normalise(word);
+        ++counts[word];
+    }
+    std::string best;
+    int best_count = 0;
+    for (const auto& [word, count] : counts)
+        if (count > best_count) {
+            best = word;
+            best_count = count;
+        }
+    return best;
+}
+-- exercises/25_memory_internals/06_pmr_scratch/pmr_scratch_test.cpp --
+#include "pmr_scratch.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+
+#include "counting_new.hpp"
+
+namespace {
+// Words that are too long for the small buffer inside a std::string.
+std::string request(int words, int different) {
+    std::string text;
+    for (int i = 0; i < words; ++i) text += "A-Rather-Long-Word-Number-" + std::to_string(100 + i % different) + "\n";
+    return text;
+}
+}  // namespace
+
+TEST_CASE("distinct_words counts without looking at the case") {
+    CHECK(distinct_words("") == 0);
+    CHECK(distinct_words("  \n ") == 0);
+    CHECK(distinct_words("Sea sea SEA") == 1);
+    CHECK(distinct_words("she sells sea shells\nshe sells") == 4);
+    CHECK(distinct_words(request(30, 7)) == 7);
+}
+
+TEST_CASE("top_word finds the most frequent word") {
+    CHECK(top_word("") == "");
+    CHECK(top_word("one") == "one");
+    CHECK(top_word("b a B c") == "b");
+    CHECK_MESSAGE(top_word("pear fig Pear FIG plum") == "fig", "both occur twice, fig comes first in the alphabet");
+    CHECK(top_word(request(8, 7)) == "a-rather-long-word-number-100");
+}
+
+TEST_CASE("texts that don't fit in the buffer still work") {
+    CHECK(distinct_words(request(5000, 900)) == 900);
+    CHECK(top_word(request(5000, 4999)) == "a-rather-long-word-number-100");
+}
+
+TEST_CASE("distinct_words stays away from the heap") {
+    const std::string text = request(35, 35);
+    std::size_t n = 0;
+    const auto use = heap_use_of([&] { n = distinct_words(text); });
+    CHECK(n == 35);
+    CHECK_MESSAGE(use.allocations == 0, "distinct_words used the heap " << use.allocations << " times (" << use.bytes << " bytes) for 35 words");
+}
+
+TEST_CASE("top_word allocates nothing but its result") {
+    const std::string text = request(35, 20);
+    std::string top;
+    const auto use = heap_use_of([&] { top = top_word(text); });
+    CHECK(top == "a-rather-long-word-number-100");
+    CHECK_MESSAGE(use.allocations <= 1, "top_word used the heap " << use.allocations << " times (" << use.bytes << " bytes) for 35 words");
+}
+-- exercises/25_memory_internals/07_small_buffer/small_buffer.hpp --
+// small_buffer: Small lists stay at home
+//
+// Most lists in real programs are short. For three numbers, a trip to the heap costs far more than the work itself. The
+// SMALL BUFFER OPTIMISATION keeps a few elements inside the object and uses the heap only when there are more. LLVM
+// has it as SmallVector, Boost as small_vector, and std::string does the same with short texts.
+//
+//     small:  data_ --+             big:  data_ ------> heap: [1][2][3][4][5][6][..][..]
+//             size_ 3 |                   size_ 6
+//             [1][2][3][ ] <- buffer_     [ ][ ][ ][ ]  (not used)
+//
+// Here data_ always points to the elements, wherever they are, so reading an element needs no `if`. The price: the
+// object may point into ITSELF. If you copy or move it member by member, the new object points into the old one.
+//
+// YOUR TASK: complete SmallVector. T is always a simple type (trivially copyable), so std::copy_n and std::memcpy are
+// enough and nothing needs a destructor call.
+//   - push_back: the first N elements go into the buffer. After that, at least double the capacity each time.
+//   - Copy constructor: an independent copy. It uses the buffer if the elements fit, even if the original is on the heap.
+//   - Move constructor: takes over heap memory without copying it. Buffered elements have to be copied. The moved-from
+//     vector is empty and usable afterwards.
+//   - One operator= for both cases, and the destructor.
+//
+// Check it:  ./cppling check small_buffer
+// Stuck?     ./cppling hint small_buffer
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <type_traits>
+#include <utility>
+
+template <class T, std::size_t N>
+class SmallVector {
+    static_assert(std::is_trivially_copyable_v<T> && N > 0);
+
+public:
+    SmallVector() = default;
+
+    SmallVector(const SmallVector& other) {
+        // TODO
+    }
+
+    SmallVector(SmallVector&& other) noexcept {
+        // TODO
+    }
+
+    SmallVector& operator=(SmallVector other) noexcept {
+        // TODO: `other` is already a copy, or was moved from. Take its contents.
+        return *this;
+    }
+
+    ~SmallVector() {
+        // TODO
+    }
+
+    void push_back(T value) {
+        // TODO
+    }
+
+    bool is_small() const { return data_ == buffer_; }
+    std::size_t size() const { return size_; }
+    std::size_t capacity() const { return capacity_; }
+
+    T* data() { return data_; }
+    const T* data() const { return data_; }
+    T& operator[](std::size_t i) { return data_[i]; }
+    const T& operator[](std::size_t i) const { return data_[i]; }
+    const T* begin() const { return data_; }
+    const T* end() const { return data_ + size_; }
+
+private:
+    T* data_ = buffer_;
+    std::size_t size_ = 0;
+    std::size_t capacity_ = N;
+    T buffer_[N];
+};
+-- exercises/25_memory_internals/07_small_buffer/small_buffer_test.cpp --
+#include "small_buffer.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+using Small = SmallVector<int, 4>;
+
+Small numbers(int n) {
+    Small v;
+    for (int i = 1; i <= n; ++i) v.push_back(i);
+    return v;
+}
+
+// Do the elements live inside the object?
+bool at_home(const Small& v) {
+    auto* object = reinterpret_cast<const std::byte*>(&v);
+    auto* data = reinterpret_cast<const std::byte*>(v.data());
+    return !std::less<>{}(data, object) && std::less<>{}(data, object + sizeof v);
+}
+
+void expect(const Small& v, int n) {
+    REQUIRE(v.size() == std::size_t(n));
+    CHECK(v.capacity() >= v.size());
+    CHECK(v.is_small() == at_home(v));
+    for (int i = 0; i < n; ++i) {
+        CAPTURE(i);
+        CHECK(v[std::size_t(i)] == i + 1);
+    }
+}
+}  // namespace
+
+TEST_CASE("up to N elements stay inside the object") {
+    Small v;
+    for (int i = 1; i <= 4; ++i) {
+        v.push_back(i);
+        REQUIRE(v.size() == std::size_t(i));
+        CHECK(at_home(v));
+    }
+    expect(v, 4);
+}
+
+TEST_CASE("one more element moves everything to the heap") {
+    Small v = numbers(5);
+    expect(v, 5);
+    CHECK_FALSE(at_home(v));
+    expect(numbers(1000), 1000);
+}
+
+TEST_CASE("the capacity at least doubles") {
+    Small v;
+    int moves = 0;
+    const int* last = v.data();
+    for (int i = 0; i < 4096; ++i) {
+        v.push_back(i);
+        REQUIRE(v.size() == std::size_t(i + 1));
+        moves += v.data() != last;
+        last = v.data();
+    }
+    CHECK_MESSAGE(moves <= 10, "the elements moved " << moves << " times for 4096 elements");
+}
+
+TEST_CASE("an element of the vector itself can be pushed") {
+    Small v = numbers(4);
+    REQUIRE(v.size() == 4);
+    v.push_back(v[0]);
+    REQUIRE(v.size() == 5);
+    CHECK(v[4] == 1);
+}
+
+TEST_CASE("copies are independent") {
+    for (int n : {0, 3, 4, 5, 50}) {
+        CAPTURE(n);
+        Small original = numbers(n);
+        Small copy = original;
+        expect(copy, n);
+        original.push_back(99);
+        if (n > 0) original[0] = 77;
+        expect(copy, n);
+    }
+}
+
+TEST_CASE("moving takes heap memory over") {
+    Small original = numbers(50);
+    const int* data = original.data();
+    Small moved = std::move(original);
+    expect(moved, 50);
+    CHECK_MESSAGE(moved.data() == data, "the elements were copied instead of taken over");
+    expect(original, 0);
+    CHECK_MESSAGE(at_home(original), "the moved-from vector must forget the memory it gave away");
+    original.push_back(1);
+    expect(original, 1);
+}
+
+TEST_CASE("moving a small vector copies the buffer") {
+    Small moved;
+    {
+        Small original = numbers(3);
+        Small second = std::move(original);
+        expect(second, 3);
+        CHECK_MESSAGE(at_home(second), "does the new vector point into the old one?");
+        expect(original, 0);
+        moved = std::move(second);
+    }
+    expect(moved, 3);
+    CHECK(at_home(moved));
+}
+
+TEST_CASE("assignment works in all combinations") {
+    for (int from : {0, 2, 4, 5, 20})
+        for (int to : {0, 3, 6, 30}) {
+            CAPTURE(from);
+            CAPTURE(to);
+            const Small source = numbers(from);
+            Small target = numbers(to);
+            target = source;
+            expect(target, from);
+            expect(source, from);
+            Small again = numbers(to);
+            again = std::move(target);
+            expect(again, from);
+        }
+}
+
+TEST_CASE("assigning a vector to itself changes nothing") {
+    for (int n : {3, 9}) {
+        Small v = numbers(n);
+        const Small& same = v;
+        v = same;
+        expect(v, n);
+    }
+}
+
+TEST_CASE("a std::vector can move SmallVectors around while it grows") {
+    static_assert(std::is_nothrow_move_constructible_v<Small>);
+    std::vector<Small> all;
+    for (int i = 0; i < 40; ++i) all.push_back(numbers(i % 8));
+    for (int i = 0; i < 40; ++i) expect(all[std::size_t(i)], i % 8);
+}
+-- exercises/25_memory_internals/08_object_pool/object_pool.hpp --
+// object_pool: Recycle, don't reallocate
+//
+// A game creates and destroys thousands of bullets per second, a server thousands of connections. All have the same
+// type, so the same size. An OBJECT POOL gets memory for many of them at once, in chunks, and recycles the places.
+//
+// The trick is the FREE LIST: a free place holds no object, so its bytes can store a pointer to the next free place.
+// The list needs no extra memory at all:
+//
+//     free_ ---> [ next ]---> [ next ]---> nullptr
+//     chunk:  [Bullet][ next ][Bullet][Bullet][ next ]
+//
+// Creating means taking the first place off the list, destroying means putting it back in front. Both take a few
+// instructions. The most recently freed place is used first, because it is probably still in the CPU's cache.
+//
+// A `union` describes such a place. It holds one of its members at a time, and constructs none of them by itself.
+//
+// YOUR TASK: complete ObjectPool.
+//   - create(args...) constructs a T in a free place. If there is none, it adds a chunk with PerChunk places. Objects
+//     never move, so pointers to them stay valid. If the constructor throws, the place becomes free again.
+//   - destroy(object) destroys it and frees its place. nullptr is allowed and does nothing.
+//   - make(args...) returns a std::unique_ptr that calls destroy on its own.
+//   - in_use() is the number of living objects, capacity() the number of places.
+//   - Whoever destroys the pool promises that no objects are left. You don't need to check that.
+//
+// Check it:  ./cppling check object_pool
+// Stuck?     ./cppling hint object_pool
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+template <class T, std::size_t PerChunk = 64>
+class ObjectPool {
+public:
+    struct Returner {
+        ObjectPool* pool = nullptr;
+        void operator()(T* object) const {
+            // TODO
+        }
+    };
+    using Pointer = std::unique_ptr<T, Returner>;
+
+    ObjectPool() = default;
+    ObjectPool(const ObjectPool&) = delete;
+    ObjectPool& operator=(const ObjectPool&) = delete;
+
+    template <class... Args>
+    T* create(Args&&... args) {
+        throw std::logic_error("create isn't written yet");  // TODO
+    }
+
+    void destroy(T* object) {
+        // TODO
+    }
+
+    template <class... Args>
+    Pointer make(Args&&... args) {
+        return Pointer(create(std::forward<Args>(args)...), Returner{this});
+    }
+
+    std::size_t in_use() const { return in_use_; }
+    std::size_t capacity() const { return chunks_.size() * PerChunk; }
+
+private:
+    union Place {
+        Place* next;
+        T object;
+
+        Place() : next(nullptr) {}
+        ~Place() {}  // the pool knows whether there is an object, the union doesn't
+    };
+
+    std::vector<std::unique_ptr<Place[]>> chunks_;
+    Place* free_ = nullptr;
+    std::size_t in_use_ = 0;
+};
+-- exercises/25_memory_internals/08_object_pool/object_pool_test.cpp --
+#include "object_pool.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+struct Bullet {
+    static inline int alive = 0;
+    std::string owner;
+    double speed;
+    Bullet(std::string o, double s) : owner(std::move(o)), speed(s) {
+        if (speed < 0) throw std::invalid_argument("bullets fly forward");
+        ++alive;
+    }
+    Bullet(const Bullet&) = delete;
+    ~Bullet() { --alive; }
+};
+}  // namespace
+
+TEST_CASE("objects are constructed and destroyed") {
+    ObjectPool<Bullet, 4> pool;
+    CHECK(pool.capacity() == 0);
+    Bullet* b = pool.create("the player with a very long nickname", 3.5);
+    REQUIRE(b != nullptr);
+    CHECK(b->owner == "the player with a very long nickname");
+    CHECK(b->speed == 3.5);
+    CHECK(Bullet::alive == 1);
+    CHECK(pool.in_use() == 1);
+    CHECK(pool.capacity() == 4);
+    pool.destroy(b);
+    CHECK(Bullet::alive == 0);
+    CHECK(pool.in_use() == 0);
+    pool.destroy(nullptr);
+    CHECK_MESSAGE(pool.in_use() == 0, "destroying nullptr should do nothing");
+}
+
+TEST_CASE("the pool grows by chunks, and objects never move") {
+    ObjectPool<Bullet, 4> pool;
+    std::vector<Bullet*> all;
+    for (int i = 0; i < 10; ++i) all.push_back(pool.create("p" + std::to_string(i), i));
+    CHECK(pool.in_use() == 10);
+    CHECK(pool.capacity() == 12);
+    CHECK_MESSAGE(std::set<Bullet*>(all.begin(), all.end()).size() == 10, "two living objects share an address");
+    for (int i = 0; i < 10; ++i) CHECK(all[std::size_t(i)]->owner == "p" + std::to_string(i));
+    for (auto* b : all) pool.destroy(b);
+    CHECK(Bullet::alive == 0);
+}
+
+TEST_CASE("freed places are used again, the latest first") {
+    ObjectPool<Bullet, 8> pool;
+    Bullet* a = pool.create("a", 1);
+    Bullet* b = pool.create("b", 1);
+    Bullet* c = pool.create("c", 1);
+    pool.destroy(a);
+    pool.destroy(c);
+    CHECK(pool.create("d", 1) == c);
+    CHECK(pool.create("e", 1) == a);
+    CHECK(b->owner == "b");
+    CHECK(pool.capacity() == 8);
+    for (auto* p : {a, b, c}) pool.destroy(p);
+}
+
+TEST_CASE("a busy pool stops asking for memory") {
+    ObjectPool<Bullet, 16> pool;
+    std::vector<Bullet*> flying;
+    for (int round = 0; round < 1000; ++round) {
+        for (int i = 0; i < 16; ++i) flying.push_back(pool.create("x", i));
+        for (auto* b : flying) pool.destroy(b);
+        flying.clear();
+    }
+    CHECK_MESSAGE(pool.capacity() == 16, "never more than 16 objects lived at the same time");
+    CHECK(Bullet::alive == 0);
+}
+
+TEST_CASE("a constructor that throws doesn't lose the place") {
+    ObjectPool<Bullet, 2> pool;
+    Bullet* a = pool.create("a", 1);
+    for (int i = 0; i < 5; ++i) CHECK_THROWS_AS(pool.create("wrong", -1), std::invalid_argument);
+    CHECK(pool.in_use() == 1);
+    Bullet* b = pool.create("b", 1);
+    CHECK_MESSAGE(pool.capacity() == 2, "there was still a free place in the first chunk");
+    CHECK(a->owner == "a");
+    pool.destroy(a);
+    pool.destroy(b);
+}
+
+TEST_CASE("make returns a pointer that cleans up") {
+    ObjectPool<Bullet> pool;
+    {
+        auto a = pool.make("a", 1);
+        auto b = std::move(a);
+        CHECK(b->owner == "a");
+        CHECK(pool.in_use() == 1);
+        CHECK_THROWS_AS(pool.make("wrong", -1), std::invalid_argument);
+        CHECK(pool.in_use() == 1);
+    }
+    CHECK_MESSAGE(pool.in_use() == 0, "the unique_ptr is gone, but the object is still there");
+    CHECK(Bullet::alive == 0);
+}
+
+TEST_CASE("types smaller than a pointer, and strictly aligned ones, work too") {
+    ObjectPool<char, 3> letters;
+    char* a = letters.create('a');
+    char* b = letters.create('b');
+    CHECK(*a == 'a');
+    CHECK(*b == 'b');
+    letters.destroy(a);
+    letters.destroy(b);
+
+    struct alignas(64) Wide {
+        int x = 5;
+    };
+    ObjectPool<Wide, 3> wide;
+    Wide* w = wide.create();
+    CHECK(reinterpret_cast<std::uintptr_t>(w) % 64 == 0);
+    CHECK(w->x == 5);
+    wide.destroy(w);
+}
+-- exercises/25_memory_internals/09_cache_line_quiz/cache_line_quiz.hpp --
+// cache_line_quiz: Quiz: counting cache misses
+//
+// Adding two numbers takes a CPU less than a nanosecond. Fetching one from main memory takes about 100. That's why each
+// CPU core has small, fast caches (about 32 KB in the first level). Memory travels only in whole CACHE LINES of 64
+// bytes: when you read one int, its 15 neighbours come along for free.
+//
+//     memory:  |  line 0  |  line 1  |  line 2  | ...      reading a[0] is a MISS: line 0 is fetched
+//     ints:     0 ..... 15 16 .... 31 32 .... 47           reading a[1] to a[15] are HITS
+//
+// So the speed of a loop depends less on how much it computes than on how many lines it touches. (On Apple's chips a
+// line has 128 bytes, the idea is the same.)
+//
+// YOUR TASK: predict the number of cache misses. The cache holds 32 KB in lines of 64 bytes and is empty before each
+// question. When it is full, the line that wasn't used for the longest time leaves. Every array starts at the
+// beginning of a line. The tests run your loops through the small simulator in cache_sim.hpp.
+//
+// Check it:  ./cppling check cache_line_quiz
+// Stuck?     ./cppling hint cache_line_quiz
+
+#pragma once
+
+// int a[1024];
+// for (int i = 0; i < 1024; i++) sum += a[i];
+constexpr int question_1 = 0;
+
+// The same array, but only every 16th element. That's 64 reads instead of 1024.
+// for (int i = 0; i < 1024; i += 16) sum += a[i];
+constexpr int question_2 = 0;
+
+// struct Player { int score; char everything_else[60]; };      sizeof(Player) == 64
+// Player players[1000];
+// for (auto& p : players) sum += p.score;
+constexpr int question_3 = 0;
+
+// The scores get an array of their own:   int scores[1000];
+// for (int s : scores) sum += s;
+constexpr int question_4 = 0;
+
+// int m[256][256];       256 KB. One row, m[0], takes 1024 bytes, and the rows follow each other.
+// for (int row = 0; row < 256; row++)
+//     for (int col = 0; col < 256; col++) sum += m[row][col];
+constexpr int question_5 = 0;
+
+// The same matrix, the loops swapped: down each column.
+// for (int col = 0; col < 256; col++)
+//     for (int row = 0; row < 256; row++) sum += m[row][col];
+constexpr int question_6 = 0;
+
+// int b[4096];           16 KB, read completely two times. How many misses are there in the SECOND pass?
+constexpr int question_7 = -1;
+
+// int c[16384];          64 KB, read completely two times. How many misses are there in the SECOND pass?
+constexpr int question_8 = -1;
+-- exercises/25_memory_internals/09_cache_line_quiz/cache_line_quiz_test.cpp --
+#include "cache_line_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include "cache_sim.hpp"
+
+namespace {
+bool right(int your_answer, int measured) { return your_answer == measured; }
+
+int misses(int count, int step_bytes, int passes = 1) {  // the misses of the last pass
+    CacheSim cache;
+    int last = 0;
+    for (int p = 0; p < passes; ++p) {
+        for (int i = 0; i < count; ++i) cache.read(std::uint64_t(i) * std::uint64_t(step_bytes));
+        last = cache.take_misses();
+    }
+    return last;
+}
+
+int matrix(bool by_rows) {
+    CacheSim cache;
+    for (int outer = 0; outer < 256; ++outer)
+        for (int inner = 0; inner < 256; ++inner) {
+            const int row = by_rows ? outer : inner;
+            const int col = by_rows ? inner : outer;
+            cache.read(std::uint64_t(row * 256 + col) * 4);
+        }
+    return cache.take_misses();
+}
+}  // namespace
+
+TEST_CASE("walking through an array") {
+    CHECK_MESSAGE(right(question_1, misses(1024, 4)), "question 1: wrong. How many ints fit in one line? Only the first of them misses");
+    CHECK_MESSAGE(right(question_2, misses(64, 64)), "question 2: wrong. How far apart in bytes are two reads? Do any two share a line?");
+}
+
+TEST_CASE("one field of many structs") {
+    CHECK_MESSAGE(right(question_3, misses(1000, 64)), "question 3: wrong. What else arrives with each score, and is it ever used?");
+    CHECK_MESSAGE(right(question_4, misses(1000, 4)), "question 4: wrong. 4000 bytes; a line that is only partly used counts as well");
+}
+
+TEST_CASE("the order of the loops") {
+    CHECK_MESSAGE(right(question_5, matrix(true)), "question 5: wrong. Row by row, the reads are neighbours. Count the lines in 256 KB");
+    CHECK_MESSAGE(right(question_6, matrix(false)), "question 6: wrong. When the loop returns to the line of m[0][0] for m[0][1], is it still in the cache?");
+}
+
+TEST_CASE("does it fit?") {
+    CHECK_MESSAGE(right(question_7, misses(4096, 4, 2)), "question 7: wrong. Compare 16 KB with the size of the cache");
+    CHECK_MESSAGE(right(question_8, misses(16384, 4, 2)), "question 8: wrong. The oldest line leaves first. Which line does the second pass need first?");
+}
+-- exercises/25_memory_internals/09_cache_line_quiz/cache_sim.hpp --
+// A tiny model of the first-level data cache of a CPU. You don't need to change this file, but it is worth reading.
+//
+// Memory is divided into lines of 64 bytes. An address belongs to one set, and each set has room for 8 lines. When a
+// ninth line is needed, the one that wasn't used for the longest time has to go ("least recently used").
+// Real CPUs also guess which line comes next and load it early. This model doesn't.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+class CacheSim {
+public:
+    static constexpr std::size_t line_size = 64;
+    static constexpr std::size_t ways = 8;
+    static constexpr std::size_t sets = 64;  // 64 sets * 8 lines * 64 bytes = 32 KB
+
+    // Reads one value of up to 8 bytes that doesn't cross a line.
+    void read(std::uint64_t address) {
+        const std::uint64_t line = address / line_size;
+        auto& set = cache_[line % sets];
+        auto it = std::ranges::find(set, line);
+        if (it != set.end()) {
+            set.erase(it);
+        } else {
+            ++misses_;
+            if (set.size() == ways) set.erase(set.begin());
+        }
+        set.push_back(line);  // the most recently used line is at the end
+    }
+
+    // How many lines had to be fetched from the slow memory since the last call?
+    int take_misses() {
+        const int m = misses_;
+        misses_ = 0;
+        return m;
+    }
+
+private:
+    std::vector<std::vector<std::uint64_t>> cache_{sets};
+    int misses_ = 0;
+};
+-- exercises/25_memory_internals/10_checkpoint_heap/checkpoint_heap.hpp --
+// checkpoint_heap: Checkpoint: write your own malloc
+//
+// Time to combine the chapter. A general heap must serve requests of any size, given back in any order. Yours manages
+// one fixed piece of memory, like malloc on a microcontroller. The memory is always completely divided into BLOCKS.
+// Each has a small header in front of the bytes that the user gets:
+//
+//     [H|used 64][H|free 32][H|used 16][H|free 800                    ]
+//        ^ allocate returned this address; the header is right in front of it
+//
+// Taking memory: walk over the blocks and use the first free one that is large enough ("first fit"). If much of it would
+// be left over, SPLIT it: the rest becomes a new free block.
+//
+// Giving back: find the header, mark the block as free. Then MERGE it with free neighbours on both sides. Without that,
+// the heap crumbles into tiny pieces: plenty of free bytes, but no room for anything large ("fragmentation").
+//
+// The next block is easy to find: its header starts behind the bytes of this one. For the block before, store a pointer
+// in the header.
+//
+// YOUR TASK: write class Heap.
+//   1. The constructor turns the memory into one free block. `memory` may start at any address and have any size. Skip a
+//      few bytes to reach an aligned address. If there is no room for even a header, the heap simply has no blocks.
+//   2. allocate(size) returns an address divisible by 16 with room for at least `size` bytes, or nullptr if no block
+//      fits. Round sizes up to a multiple of 16. A size of 0 counts as 1.
+//      Split if the rest has room for a header and at least 16 bytes.
+//   3. deallocate(p) frees and merges. nullptr is allowed.
+//   4. stats() walks over the blocks and reports what it sees.
+//   5. HeapResource lets every std::pmr container use your heap. do_allocate throws std::bad_alloc if there is no room,
+//      or if the alignment is above 16.
+//
+// Each operation may take time proportional to the number of blocks. Don't use new, malloc or containers inside Heap:
+// everything it knows must be in the memory it manages.
+//
+// Check it:  ./cppling check checkpoint_heap
+// Stuck?     ./cppling hint checkpoint_heap
+
+#pragma once
+
+#include <cstddef>
+#include <memory_resource>
+#include <span>
+
+class Heap {
+public:
+    static constexpr std::size_t alignment = 16;
+
+    struct Stats {
+        std::size_t used_blocks = 0;
+        std::size_t free_blocks = 0;
+        std::size_t used_bytes = 0;     // without headers
+        std::size_t free_bytes = 0;     // without headers
+        std::size_t largest_free = 0;   // the biggest request that would succeed now
+    };
+
+    explicit Heap(std::span<std::byte> memory) {
+        // TODO
+    }
+    Heap(const Heap&) = delete;
+    Heap& operator=(const Heap&) = delete;
+
+    void* allocate(std::size_t size) {
+        return nullptr;  // TODO
+    }
+
+    void deallocate(void* p) {
+        // TODO
+    }
+
+    Stats stats() const {
+        return {};  // TODO
+    }
+
+private:
+    struct alignas(alignment) Block {
+        std::size_t size = 0;       // of the bytes behind the header
+        Block* previous = nullptr;  // the block in front of this one in memory
+        bool free = true;
+    };
+
+    // TODO: your members and helpers
+};
+
+class HeapResource : public std::pmr::memory_resource {
+public:
+    explicit HeapResource(Heap& heap) : heap_(&heap) {}
+
+private:
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        return std::pmr::new_delete_resource()->allocate(bytes, alignment);  // TODO: use heap_
+    }
+    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override {
+        std::pmr::new_delete_resource()->deallocate(p, bytes, alignment);  // TODO: use heap_
+    }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
+
+    [[maybe_unused]] Heap* heap_;
+};
+-- exercises/25_memory_internals/10_checkpoint_heap/checkpoint_heap_test.cpp --
+#include "checkpoint_heap.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <memory_resource>
+#include <new>
+#include <random>
+#include <set>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+struct Memory {
+    explicit Memory(std::size_t n) : bytes(n) {}
+    std::vector<std::byte> bytes;
+    operator std::span<std::byte>() { return bytes; }
+    bool contains(const void* p, std::size_t size) const {
+        auto* b = static_cast<const std::byte*>(p);
+        return b >= bytes.data() && b + size <= bytes.data() + bytes.size();
+    }
+};
+bool aligned(const void* p) { return reinterpret_cast<std::uintptr_t>(p) % 16 == 0; }
+void fill(void* p, std::size_t size, int value) { std::fill_n(static_cast<std::byte*>(p), size, std::byte(value)); }
+bool holds(const void* p, std::size_t size, int value) {
+    return std::all_of(static_cast<const std::byte*>(p), static_cast<const std::byte*>(p) + size, [=](std::byte b) { return b == std::byte(value); });
+}
+}  // namespace
+
+TEST_CASE("1: a new heap is one large free block") {
+    Memory memory(4096);
+    Heap heap(memory);
+    auto s = heap.stats();
+    CHECK(s.used_blocks == 0);
+    CHECK(s.free_blocks == 1);
+    CHECK_MESSAGE(s.free_bytes > 4096 - 100, "only a header should be missing");
+    CHECK(s.free_bytes < 4096);
+    CHECK(s.largest_free == s.free_bytes);
+}
+
+TEST_CASE("1: awkward pieces of memory") {
+    Memory memory(1024);
+    for (std::size_t shift = 0; shift < 17; ++shift) {
+        CAPTURE(shift);
+        Heap heap(std::span(memory.bytes).subspan(shift, 500 + shift));
+        void* p = heap.allocate(100);
+        REQUIRE(p != nullptr);
+        CHECK(aligned(p));
+        fill(p, 100, 1);
+        heap.deallocate(p);
+    }
+    for (std::size_t size : {0, 1, 15, 16, 31, 32}) {
+        CAPTURE(size);
+        Heap tiny(std::span(memory.bytes).subspan(1, size));
+        CHECK(tiny.allocate(1) == nullptr);
+        CHECK(tiny.stats().used_blocks == 0);
+        CHECK(tiny.stats().largest_free == 0);
+    }
+}
+
+TEST_CASE("2: allocations are aligned, inside the memory and separate") {
+    Memory memory(4096);
+    Heap heap(memory);
+    std::vector<void*> all;
+    for (int i = 0; i < 10; ++i) {
+        void* p = heap.allocate(std::size_t(i) * 7);
+        REQUIRE(p != nullptr);
+        CHECK(aligned(p));
+        CHECK(memory.contains(p, std::size_t(i) * 7));
+        fill(p, std::size_t(i) * 7, i);
+        all.push_back(p);
+    }
+    CHECK_MESSAGE(std::set<void*>(all.begin(), all.end()).size() == 10, "each allocation needs an address of its own, even with size 0");
+    for (int i = 0; i < 10; ++i) CHECK_MESSAGE(holds(all[std::size_t(i)], std::size_t(i) * 7, i), "allocation " << i << " was overwritten by another one");
+    CHECK(heap.stats().used_blocks == 10);
+}
+
+TEST_CASE("2: only what was asked for is taken from a large block") {
+    Memory memory(4096);
+    Heap heap(memory);
+    const auto before = heap.stats().free_bytes;
+    REQUIRE(heap.allocate(20) != nullptr);
+    auto s = heap.stats();
+    CHECK_MESSAGE(s.used_bytes == 32, "20 is rounded up to the next multiple of 16");
+    CHECK(s.free_blocks == 1);
+    CHECK(s.free_bytes < before - 32);
+    CHECK(s.free_bytes >= before - 32 - 48);
+}
+
+TEST_CASE("2: a request that doesn't fit returns nullptr and changes nothing") {
+    Memory memory(1024);
+    Heap heap(memory);
+    const auto largest = heap.stats().largest_free;
+    CHECK(heap.allocate(largest + 1) == nullptr);
+    CHECK(heap.allocate(std::numeric_limits<std::size_t>::max()) == nullptr);
+    CHECK(heap.allocate(std::numeric_limits<std::size_t>::max() - 40) == nullptr);
+    CHECK(heap.stats().free_blocks == 1);
+    void* p = heap.allocate(largest);
+    REQUIRE_MESSAGE(p != nullptr, "the whole block fits exactly");
+    CHECK(heap.stats().free_blocks == 0);
+    CHECK(heap.allocate(1) == nullptr);
+    heap.deallocate(p);
+    CHECK(heap.stats().largest_free == largest);
+}
+
+TEST_CASE("3: a freed block is used again") {
+    Memory memory(4096);
+    Heap heap(memory);
+    void* a = heap.allocate(64);
+    void* b = heap.allocate(64);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    heap.deallocate(a);
+    CHECK_MESSAGE(heap.allocate(64) == a, "first fit: the first block is free and large enough");
+    heap.deallocate(nullptr);
+    CHECK(heap.stats().used_blocks == 2);
+}
+
+TEST_CASE("3: free neighbours are merged, in every order") {
+    std::vector<int> order{0, 1, 2};
+    do {
+        CAPTURE(order[0]);
+        CAPTURE(order[1]);
+        CAPTURE(order[2]);
+        Memory memory(1024);
+        Heap heap(memory);
+        const auto fresh = heap.stats();
+        void* p[3] = {heap.allocate(100), heap.allocate(200), heap.allocate(50)};
+        for (int i : order) {
+            REQUIRE(p[i] != nullptr);
+            heap.deallocate(p[i]);
+        }
+        const auto s = heap.stats();
+        CHECK(s.used_blocks == 0);
+        CHECK(s.free_blocks == 1);
+        CHECK(s.free_bytes == fresh.free_bytes);
+    } while (std::next_permutation(order.begin(), order.end()));
+}
+
+TEST_CASE("3: blocks that are still in use are never merged") {
+    Memory memory(1024);
+    Heap heap(memory);
+    void* a = heap.allocate(48);
+    void* b = heap.allocate(48);
+    void* c = heap.allocate(48);
+    void* wall = heap.allocate(48);
+    REQUIRE(wall != nullptr);
+    fill(b, 48, 7);
+    heap.deallocate(a);
+    heap.deallocate(c);
+    CHECK(heap.stats().free_blocks == 3);
+    CHECK(holds(b, 48, 7));
+    heap.deallocate(b);
+    CHECK_MESSAGE(heap.stats().free_blocks == 2, "b was the last wall between a and c");
+    CHECK_MESSAGE(heap.allocate(150) == a, "a, b and c together have room for 150 bytes");
+}
+
+TEST_CASE("4: a long random life") {
+    Memory memory(32 * 1024);
+    Heap heap(memory);
+    const auto fresh = heap.stats();
+    struct Item {
+        void* p;
+        std::size_t size;
+        int value;
+    };
+    std::vector<Item> items;
+    std::mt19937 random(2024);
+    int refused = 0;
+    for (int step = 0; step < 6000; ++step) {
+        if (items.empty() || random() % 100 < 55) {
+            const std::size_t size = random() % 700;
+            void* p = heap.allocate(size);
+            if (!p) {
+                ++refused;
+                REQUIRE_MESSAGE(heap.stats().largest_free < size, "a free block was large enough, but allocate returned nullptr");
+                continue;
+            }
+            REQUIRE(aligned(p));
+            REQUIRE(memory.contains(p, size));
+            fill(p, size, step % 251);
+            items.push_back({p, size, step % 251});
+        } else {
+            std::swap(items[random() % items.size()], items.back());
+            const Item i = items.back();
+            items.pop_back();
+            REQUIRE_MESSAGE(holds(i.p, i.size, i.value), "somebody else wrote into a used block");
+            heap.deallocate(i.p);
+        }
+        if (step % 50 == 0) {
+            const auto s = heap.stats();
+            REQUIRE(s.used_blocks == items.size());
+            REQUIRE_MESSAGE(s.free_blocks <= s.used_blocks + 1, "there are free blocks next to each other");
+        }
+    }
+    CHECK_MESSAGE(refused > 0, "this much doesn't fit into 32 KB");
+    for (auto& i : items) heap.deallocate(i.p);
+    CHECK(heap.stats().free_blocks == 1);
+    CHECK(heap.stats().free_bytes == fresh.free_bytes);
+}
+
+TEST_CASE("5: standard containers live in your heap") {
+    Memory memory(64 * 1024);
+    Heap heap(memory);
+    HeapResource resource(heap);
+    {
+        std::pmr::map<std::pmr::string, int> ages(&resource);
+        for (int i = 0; i < 100; ++i) ages.emplace("a person with a rather long name " + std::to_string(i), i);
+        CHECK(ages.size() == 100);
+        CHECK(ages.at("a person with a rather long name 42") == 42);
+        CHECK_MESSAGE(heap.stats().used_blocks >= 200, "one block per node and one per name");
+        CHECK(memory.contains(&*ages.begin(), 1));
+    }
+    CHECK(heap.stats().used_blocks == 0);
+}
+
+TEST_CASE("5: a full heap and exotic alignments throw") {
+    Memory memory(1024);
+    Heap heap(memory);
+    HeapResource resource(heap);
+    std::pmr::vector<int> v(&resource);
+    CHECK_THROWS_AS(v.resize(1000), std::bad_alloc);
+    void* p = nullptr;
+    CHECK_THROWS_AS(p = resource.allocate(8, 64), std::bad_alloc);
+    if (p) resource.deallocate(p, 8, 64);
+    CHECK(heap.stats().used_blocks == 0);
+}

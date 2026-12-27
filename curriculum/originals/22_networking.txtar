@@ -1,0 +1,3157 @@
+-- exercises/22_networking/01_byte_order/byte_order.hpp --
+// byte_order: Which end first?
+//
+// A number such as 0x0A0B0C0D takes four bytes. In which order? Your computer
+// probably stores the *smallest* part first (little endian): 0D 0C 0B 0A. Network
+// protocols agreed on the *biggest* part first (big endian): 0A 0B 0C 0D.
+//
+// Copying a struct straight into a socket therefore goes wrong: the byte order
+// differs, and so does the padding between members. Professionals write every
+// field byte by byte. Shifts work on the *value*, so the same code is correct on
+// every computer:
+//
+//     auto low    = static_cast<std::byte>(n & 0xFF);          // the last 8 bits
+//     auto second = static_cast<std::byte>((n >> 8) & 0xFF);   // the 8 bits before
+//
+// Our protocol starts each message with this header of 8 bytes:
+//
+//     +-------+-------+---------+------+-------------------------------+
+//     | magic (2)     | version | kind | length of the body (4)        |
+//     | 0xC0  | 0xDE  | (1)     | (1)  | biggest byte first            |
+//     +-------+-------+---------+------+-------------------------------+
+//
+// YOUR TASK: write the four functions. `decode` returns std::nullopt if there are
+// fewer than 8 bytes, if the magic number is wrong, or if the version isn't 1.
+// Extra bytes after the header are fine: they belong to the body.
+// Use no reinterpret_cast, memcpy, htons or std::byteswap here.
+//
+// Check it:  ./cppling check byte_order
+// Stuck?     ./cppling hint byte_order
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+struct Header {
+    std::uint8_t version = 1;
+    std::uint8_t kind = 0;
+    std::uint32_t length = 0;
+    bool operator==(const Header&) const = default;
+};
+
+inline constexpr std::uint16_t magic = 0xC0DE;
+
+// Writes n into the first four bytes of `out`, biggest byte first.
+constexpr void put_u32(std::span<std::byte, 4> out, std::uint32_t n) {
+    // TODO
+    (void)out;
+    (void)n;
+}
+
+// The number in the four bytes, biggest byte first.
+constexpr std::uint32_t get_u32(std::span<const std::byte, 4> in) {
+    // TODO
+    (void)in;
+    return 0;
+}
+
+constexpr std::array<std::byte, 8> encode(const Header& h) {
+    std::array<std::byte, 8> out{};
+    // TODO
+    (void)h;
+    return out;
+}
+
+constexpr std::optional<Header> decode(std::span<const std::byte> in) {
+    // TODO
+    (void)in;
+    return std::nullopt;
+}
+-- exercises/22_networking/01_byte_order/byte_order_test.cpp --
+#include "byte_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace {
+std::string hex(std::span<const std::byte> bytes) {
+    std::string s;
+    for (auto b : bytes) {
+        if (!s.empty()) s += ' ';
+        s += "0123456789ABCDEF"[std::to_integer<int>(b) >> 4];
+        s += "0123456789ABCDEF"[std::to_integer<int>(b) & 15];
+    }
+    return s;
+}
+std::vector<std::byte> bytes(std::initializer_list<int> list) {
+    std::vector<std::byte> v;
+    for (int i : list) v.push_back(static_cast<std::byte>(i));
+    return v;
+}
+}  // namespace
+
+TEST_CASE("the biggest byte goes first") {
+    std::array<std::byte, 4> b{};
+    put_u32(b, 0x0A0B0C0D);
+    CHECK(hex(b) == "0A 0B 0C 0D");
+    put_u32(b, 1);
+    CHECK(hex(b) == "00 00 00 01");
+}
+
+TEST_CASE("reading gives back what was written") {
+    for (std::uint32_t n : {0u, 1u, 200u, 256u, 0x0A0B0C0Du, 0x80000000u, 0xFFFFFFFFu}) {
+        CAPTURE(n);
+        std::array<std::byte, 4> b{};
+        put_u32(b, n);
+        CHECK(get_u32(b) == n);
+    }
+    std::array<std::byte, 4> known{std::byte{0xFE}, std::byte{0xDC}, std::byte{0xBA}, std::byte{0x98}};
+    CHECK(get_u32(known) == 0xFEDCBA98u);
+}
+
+TEST_CASE("a header is encoded exactly as in the drawing") {
+    CHECK(hex(encode({.version = 1, .kind = 7, .length = 0x01020304})) == "C0 DE 01 07 01 02 03 04");
+    CHECK(hex(encode({.version = 1, .kind = 255, .length = 3})) == "C0 DE 01 FF 00 00 00 03");
+}
+
+TEST_CASE("a header survives the journey") {
+    Header h{.version = 1, .kind = 42, .length = 4'000'000'000u};
+    auto back = decode(encode(h));
+    REQUIRE_MESSAGE(back.has_value(), "decode refused a correct header");
+    CHECK(*back == h);
+}
+
+TEST_CASE("bytes after the header belong to the body") {
+    auto h = decode(bytes({0xC0, 0xDE, 1, 2, 0, 0, 0, 2, 'h', 'i'}));
+    REQUIRE(h.has_value());
+    CHECK(h->length == 2);
+}
+
+TEST_CASE("decode refuses what isn't our protocol") {
+    CHECK_MESSAGE(!decode(bytes({})), "no bytes at all");
+    CHECK_MESSAGE(!decode(bytes({0xC0, 0xDE, 1, 2, 0, 0, 0})), "7 bytes are not enough");
+    CHECK_MESSAGE(!decode(bytes({0xDE, 0xC0, 1, 2, 0, 0, 0, 2})), "the magic number is the wrong way round");
+    CHECK_MESSAGE(!decode(bytes({0xC0, 0xDF, 1, 2, 0, 0, 0, 2})), "the second byte of the magic number is wrong");
+    CHECK_MESSAGE(!decode(bytes({0xC0, 0xDE, 2, 2, 0, 0, 0, 2})), "version 2 is unknown");
+}
+-- exercises/22_networking/02_sockets_quiz/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/02_sockets_quiz/sockets_quiz.hpp --
+// sockets_quiz: Quiz: what the network promises
+//
+// Two kinds of sockets carry nearly everything on the internet:
+//
+//     TCP (SOCK_STREAM): a stream of bytes, like a pipe. Everything arrives, in
+//                        order. It knows nothing about messages.
+//     UDP (SOCK_DGRAM):  separate packets, like postcards. Each is delivered whole
+//                        or not at all, perhaps twice, perhaps in another order.
+//
+// `recv(fd, buffer, size, 0)` returns how many bytes it put into the buffer. It
+// returns -1 for an error, and `errno` then says which one.
+//
+// YOUR TASK: predict, then replace each -100 with your answer. The tests do all of
+// this with real sockets on your computer and compare.
+//
+// Check it:  ./cppling check sockets_quiz
+// Stuck?     ./cppling hint sockets_quiz
+#pragma once
+
+// Question 1. A TCP client calls send with "ab", then send with "cd". After both
+// have arrived, the server calls recv once, with room for 100 bytes.
+// What does recv return?
+inline constexpr int question1 = -100;
+
+// Question 2. The same with UDP: the packets "ab" and "cd" have arrived. What does
+// one recv with room for 100 bytes return?
+inline constexpr int question2 = -100;
+
+// Question 3. A UDP packet of 10 bytes arrives, but recv has room for 4 only and
+// returns 4. How many of the other 6 bytes can the next recv still get?
+inline constexpr int question3 = -100;
+
+// Question 4. The TCP client has closed its socket and everything it sent has been
+// read. What does the server's next recv return?
+inline constexpr int question4 = -100;
+
+// Question 5. The TCP client calls shutdown(fd, SHUT_WR): "I have finished sending".
+// Can the client still receive an answer from the server? 1 for yes, 0 for no.
+inline constexpr int question5 = -100;
+
+// Question 6. The number 1 is stored with htonl(1), the order for the network.
+// What is the value of the *first* of its four bytes in memory?
+inline constexpr int question6 = -100;
+-- exercises/22_networking/02_sockets_quiz/sockets_quiz_test.cpp --
+#include "sockets_quiz.hpp"
+
+#include <doctest/doctest.h>
+#include <poll.h>
+
+#include <chrono>
+#include <cstring>
+#include <string>
+#include <utility>
+
+#include "net.hpp"
+
+namespace {
+struct Tcp {
+    net::Socket client, server;
+};
+Tcp tcp_pair() {
+    auto listener = net::listen_tcp();
+    auto client = net::connect_tcp(net::local_port(listener.fd()));
+    net::Socket server(::accept(listener.fd(), nullptr, nullptr));
+    net::set_timeout(server.fd(), 2000);
+    return {std::move(client), std::move(server)};
+}
+// Waits (with a limit) until n bytes have arrived, without taking them out.
+void wait_for_bytes(int fd, int n) {
+    char buffer[100];
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (::recv(fd, buffer, sizeof buffer, MSG_PEEK) < n && std::chrono::steady_clock::now() < end) {
+    }
+}
+struct Udp {
+    net::Socket from, to;
+    void send(const std::string& s) {
+        auto a = net::loopback(net::local_port(to.fd()));
+        ::sendto(from.fd(), s.data(), s.size(), 0, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    }
+};
+Udp udp_pair() {
+    Udp u{net::udp_socket(), net::udp_socket()};
+    net::set_timeout(u.to.fd(), 2000);
+    return u;
+}
+int receive(int fd, std::size_t room, int flags = 0) {
+    char buffer[100];
+    return static_cast<int>(::recv(fd, buffer, room, flags));
+}
+}  // namespace
+
+TEST_CASE("question 1: two sends, one recv, with TCP") {
+    auto p = tcp_pair();
+    net::send_all(p.client.fd(), "ab");
+    net::send_all(p.client.fd(), "cd");
+    wait_for_bytes(p.server.fd(), 4);
+    bool right = receive(p.server.fd(), 100) == question1;
+    CHECK_MESSAGE(right, "question 1: wrong. Does TCP know where one send ended and the next began?");
+}
+
+TEST_CASE("question 2: two packets, one recv, with UDP") {
+    auto u = udp_pair();
+    u.send("ab");
+    u.send("cd");
+    bool right = receive(u.to.fd(), 100) == question2;
+    CHECK_MESSAGE(right, "question 2: wrong. Think of the postcards");
+}
+
+TEST_CASE("question 3: a buffer that is too small for the packet") {
+    auto u = udp_pair();
+    u.send("0123456789");
+    REQUIRE(receive(u.to.fd(), 4) == 4);
+    int rest = receive(u.to.fd(), 100, MSG_DONTWAIT);
+    bool right = (rest < 0 ? 0 : rest) == question3;
+    CHECK_MESSAGE(right, "question 3: wrong. Does UDP keep half a packet for later?");
+}
+
+TEST_CASE("question 4: reading after the other side closed") {
+    auto p = tcp_pair();
+    net::send_all(p.client.fd(), "bye");
+    p.client.close();
+    REQUIRE(receive(p.server.fd(), 100) == 3);
+    bool right = receive(p.server.fd(), 100) == question4;
+    CHECK_MESSAGE(right, "question 4: wrong. The end of the stream is not an error. How is it reported?");
+}
+
+TEST_CASE("question 5: closing one direction only") {
+    auto p = tcp_pair();
+    ::shutdown(p.client.fd(), SHUT_WR);
+    net::send_all(p.server.fd(), "answer");
+    bool right = (receive(p.client.fd(), 100) == 6 ? 1 : 0) == question5;
+    CHECK_MESSAGE(right, "question 5: wrong. WR stands for writing. A TCP connection has two directions");
+}
+
+TEST_CASE("question 6: the order of bytes") {
+    std::uint32_t n = htonl(1);
+    unsigned char bytes[4];
+    std::memcpy(bytes, &n, 4);
+    bool right = bytes[0] == question6;
+    CHECK_MESSAGE(right, "question 6: wrong. Which end of the number does the network want first?");
+}
+-- exercises/22_networking/03_socket_raii/socket_raii.hpp --
+// socket_raii: A socket that cleans up
+//
+// The operating system represents a socket by a small number, the *file
+// descriptor* (fd). You must give it back with `::close(fd)`:
+//
+//     forget it         the server runs out of descriptors after a few thousand
+//                       clients: "Too many open files"
+//     do it twice       the number may already belong to somebody else, and you
+//                       close a stranger's connection. Very hard to find!
+//
+// You know the cure: RAII. One object owns the descriptor. Its destructor closes
+// it, copying is forbidden, and moving hands the ownership over. -1 means "I own
+// nothing". `std::exchange(x, new_value)` helps: it sets x and returns the old value.
+//
+// (`::close` with two colons in front is the function of the operating system, not
+// a member function of your class.)
+//
+// YOUR TASK: turn Socket into a proper owner, then write `socket_pair`.
+//
+// Check it:  ./cppling check socket_raii
+// Stuck?     ./cppling hint socket_raii
+#pragma once
+
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <system_error>
+#include <utility>
+
+class Socket {
+public:
+    Socket() = default;                      // owns nothing
+    explicit Socket(int fd) : fd_(fd) {}     // takes over fd
+
+    // TODO: destructor, moving, no copying.
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+
+    // Closes the descriptor now, if there is one.
+    void reset() {
+        // TODO
+    }
+
+    // Gives the descriptor away: the caller has to close it from now on.
+    int release() {
+        // TODO
+        return fd_;
+    }
+
+private:
+    int fd_ = -1;
+};
+
+// Two sockets that are connected with each other. AF_UNIX: inside this computer. The system call is
+//
+//     int fds[2];
+//     ::socketpair(domain, SOCK_STREAM, 0, fds)
+//
+// It returns 0 on success. Otherwise throw a std::system_error with the value of
+// errno and std::generic_category().
+inline std::pair<Socket, Socket> socket_pair(int domain = AF_UNIX) {
+    // TODO
+    (void)domain;
+    return {};
+}
+-- exercises/22_networking/03_socket_raii/socket_raii_test.cpp --
+#include "socket_raii.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+
+#include <algorithm>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+bool is_open(int fd) { return ::fcntl(fd, F_GETFD) != -1; }
+int new_fd() { return ::socket(AF_INET, SOCK_STREAM, 0); }
+}  // namespace
+
+TEST_CASE("the destructor closes the descriptor") {
+    int fd = new_fd();
+    REQUIRE(is_open(fd));
+    { Socket s(fd); }
+    CHECK_MESSAGE(!is_open(fd), "the descriptor is still open after the Socket is gone");
+}
+
+TEST_CASE("a Socket cannot be copied, only moved") {
+    CHECK_MESSAGE(!std::is_copy_constructible_v<Socket>, "with a copy, two objects would close the same descriptor");
+    CHECK_MESSAGE(!std::is_copy_assignable_v<Socket>, "assigning a copy must be forbidden too");
+    CHECK(std::is_nothrow_move_constructible_v<Socket>);
+    CHECK(std::is_nothrow_move_assignable_v<Socket>);
+}
+
+TEST_CASE("moving hands over the descriptor") {
+    int fd = new_fd();
+    Socket a(fd);
+    {
+        Socket b(std::move(a));
+        CHECK(b.fd() == fd);
+        CHECK_MESSAGE(!a, "the old owner still thinks that it owns the descriptor");
+        CHECK(is_open(fd));
+    }
+    CHECK(!is_open(fd));
+}
+
+TEST_CASE("move assignment doesn't leak the descriptor that was there before") {
+    int first = new_fd();
+    int second = new_fd();
+    {
+        Socket a(first);
+        Socket b(second);
+        a = std::move(b);
+        CHECK(a.fd() == second);
+        CHECK(is_open(second));
+    }
+    CHECK_MESSAGE(!is_open(first), "the first descriptor was never closed");
+    CHECK(!is_open(second));
+}
+
+TEST_CASE("assigning a Socket to itself is harmless") {
+    int fd = new_fd();
+    Socket a(fd);
+    Socket& same = a;
+    a = std::move(same);
+    CHECK(a.fd() == fd);
+    CHECK(is_open(fd));
+}
+
+TEST_CASE("reset closes once") {
+    int fd = new_fd();
+    Socket s(fd);
+    s.reset();
+    CHECK(!is_open(fd));
+    CHECK(!s);
+    int reused = new_fd();  // the system usually gives out the same number again
+    s.reset();
+    { Socket gone(std::move(s)); }
+    CHECK_MESSAGE(is_open(reused), "a second close hit somebody else's descriptor");
+    ::close(reused);
+}
+
+TEST_CASE("release gives the descriptor away") {
+    int fd = new_fd();
+    {
+        Socket s(fd);
+        CHECK(s.release() == fd);
+        CHECK(!s);
+    }
+    CHECK_MESSAGE(is_open(fd), "the Socket closed a descriptor it had given away");
+    ::close(fd);
+}
+
+TEST_CASE("sockets can live in a vector") {
+    std::vector<int> fds;
+    {
+        std::vector<Socket> all;
+        for (int i = 0; i < 20; ++i) {
+            fds.push_back(new_fd());
+            all.emplace_back(fds.back());
+        }
+        CHECK(std::ranges::all_of(fds, is_open));
+    }
+    CHECK(std::ranges::none_of(fds, is_open));
+}
+
+TEST_CASE("socket_pair gives two connected sockets") {
+    auto [a, b] = socket_pair();
+    REQUIRE(static_cast<bool>(a));
+    REQUIRE(static_cast<bool>(b));
+    REQUIRE(::send(a.fd(), "hi", 2, 0) == 2);
+    char buffer[10];
+    CHECK(::recv(b.fd(), buffer, sizeof buffer, 0) == 2);
+}
+
+TEST_CASE("socket_pair reports an error") {
+    // Pairs exist for sockets inside one computer only, not for the internet (AF_INET).
+    int code = 0;
+    try {
+        [[maybe_unused]] auto p = socket_pair(AF_INET);
+    } catch (const std::system_error& e) {
+        code = e.code().value();
+    }
+    CHECK_MESSAGE(code == EOPNOTSUPP, "expected a std::system_error with the code EOPNOTSUPP (not supported)");
+}
+-- exercises/22_networking/04_tcp_echo/socket.hpp --
+// The owner of a socket from the previous exercise. You don't edit this file.
+#pragma once
+
+#include <unistd.h>
+
+#include <utility>
+
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() {
+        if (fd_ >= 0) ::close(fd_);
+    }
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+
+private:
+    int fd_ = -1;
+};
+-- exercises/22_networking/04_tcp_echo/tcp_echo.hpp --
+// tcp_echo: Your first server
+//
+// Every TCP conversation starts with the same few system calls:
+//
+//     server                              client
+//     socket()   a new socket             socket()
+//     bind()     choose address + port       |
+//     listen()   ready for clients           |
+//     accept() <------------------------  connect()
+//        |       a NEW socket, only          |
+//        |       for this client             |
+//     recv()  <--------- bytes ---------  send()
+//     send()  ---------- bytes -------->  recv()
+//     recv() == 0  <----- the end ------  shutdown(SHUT_WR) or close()
+//
+// Addresses go in a `sockaddr_in`. The port must be in network byte order (htons),
+// and the C interface wants the address as a `sockaddr*`:
+//
+//     sockaddr_in a = loopback(8080);
+//     ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a)
+//
+// 127.0.0.1, the *loopback*, is your own computer. Port 0 means "any free port";
+// `getsockname` then tells which one you got. Nearly all calls return -1 for an
+// error. And remember: `send` may take only a part of your data. It returns how much.
+//
+// YOUR TASK: write the four functions. Throw a std::system_error (`fail` does that)
+// if a system call fails.
+//
+// Check it:  ./cppling check tcp_echo
+// Stuck?     ./cppling hint tcp_echo
+#pragma once
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <system_error>
+
+#include "socket.hpp"
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+struct Listener {
+    Socket socket;
+    std::uint16_t port = 0;
+};
+
+// Listens on 127.0.0.1, on a free port that the system chooses.
+inline Listener listen_on_loopback() {
+    // TODO: socket, bind, listen, getsockname
+    return {};
+}
+
+// Connects to 127.0.0.1:port.
+inline Socket connect_to(std::uint16_t port) {
+    // TODO
+    (void)port;
+    return {};
+}
+
+// Sends everything, however many calls it takes.
+inline void send_all(int fd, std::string_view data) {
+    // TODO
+    (void)fd;
+    (void)data;
+}
+
+// Accepts one client and sends every byte back to it, until the client has
+// finished sending. Returns the number of bytes echoed.
+inline std::size_t serve_one_client(const Listener& listener) {
+    // TODO
+    (void)listener;
+    return 0;
+}
+-- exercises/22_networking/04_tcp_echo/tcp_echo_test.cpp --
+#include "tcp_echo.hpp"
+
+#include <doctest/doctest.h>
+#include <signal.h>
+#include <sys/time.h>
+
+#include <future>
+#include <string>
+#include <system_error>
+#include <thread>
+
+namespace {
+// Writing to a closed connection must give an error, not end the whole program.
+[[maybe_unused]] const auto ignored = ::signal(SIGPIPE, SIG_IGN);
+
+void limit(int fd) {
+    timeval t{};
+    t.tv_sec = 2;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+std::string receive_all(int fd) {
+    std::string all;
+    char buffer[4096];
+    for (ssize_t n; (n = ::recv(fd, buffer, sizeof buffer, 0)) > 0;) all.append(buffer, static_cast<std::size_t>(n));
+    return all;
+}
+std::string conversation(const std::string& text, std::size_t& counted) {
+    auto listener = listen_on_loopback();
+    REQUIRE_MESSAGE(static_cast<bool>(listener.socket), "listen_on_loopback returned no socket");
+    limit(listener.socket.fd());  // accept gives up after a while
+    auto server = std::async(std::launch::async, [&] { return serve_one_client(listener); });
+    std::string answer;
+    {
+        auto client = connect_to(listener.port);
+        limit(client.fd());
+        std::jthread sender([&] {
+            try {
+                send_all(client.fd(), text);
+            } catch (const std::exception&) {
+            }
+            ::shutdown(client.fd(), SHUT_WR);
+        });
+        answer = receive_all(client.fd());
+    }
+    counted = server.get();
+    return answer;
+}
+}  // namespace
+
+TEST_CASE("the system chooses a free port") {
+    auto a = listen_on_loopback();
+    auto b = listen_on_loopback();
+    REQUIRE(static_cast<bool>(a.socket));
+    CHECK_MESSAGE(a.port != 0, "ask the system which port it chose");
+    CHECK(a.port != b.port);
+}
+
+TEST_CASE("a client can connect") {
+    auto l = listen_on_loopback();
+    REQUIRE(static_cast<bool>(l.socket));
+    auto client = connect_to(l.port);
+    REQUIRE_MESSAGE(static_cast<bool>(client), "connect_to returned no socket");
+    sockaddr_in peer{};
+    socklen_t n = sizeof peer;
+    REQUIRE_MESSAGE(::getpeername(client.fd(), reinterpret_cast<sockaddr*>(&peer), &n) == 0, "the socket is not connected");
+    CHECK(ntohs(peer.sin_port) == l.port);
+}
+
+TEST_CASE("connecting to a port where nobody listens is an error") {
+    std::uint16_t port;
+    {
+        auto l = listen_on_loopback();
+        port = l.port;
+    }
+    CHECK_THROWS_AS(connect_to(port), std::system_error);
+}
+
+TEST_CASE("the server sends back what it gets") {
+    std::size_t counted = 0;
+    CHECK(conversation("hello", counted) == "hello");
+    CHECK(counted == 5);
+}
+
+TEST_CASE("a client that says nothing gets nothing") {
+    std::size_t counted = 1;
+    CHECK(conversation("", counted) == "");
+    CHECK(counted == 0);
+}
+
+TEST_CASE("three million bytes arrive complete and in order") {
+    std::string big;
+    for (int i = 0; big.size() < 3'000'000; ++i) big += std::to_string(i) + ",";
+    std::size_t counted = 0;
+    auto answer = conversation(big, counted);
+    CHECK(answer.size() == big.size());
+    CHECK_MESSAGE(answer == big, "the bytes came back changed");
+    CHECK(counted == big.size());
+}
+
+TEST_CASE("sending into a closed connection is reported") {
+    int fds[2];
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    Socket a(fds[0]);
+    { Socket b(fds[1]); }
+    CHECK_THROWS_AS(send_all(a.fd(), "anybody there?"), std::system_error);
+}
+-- exercises/22_networking/05_short_reads/short_reads.hpp --
+// short_reads: Bug hunt: the message that came in halves
+//
+// "It works on my computer, but in production one message in a thousand is broken."
+// This is the most common bug in network code. TCP is a stream: one `write` can
+// arrive as three `read`s, or three writes as one. On your own computer it nearly
+// always arrives in one piece, so nobody notices.
+//
+// The fix is *framing*: each message says how long it is. We put 4 bytes with the
+// length in front, biggest byte first:
+//
+//     00 00 00 05 h e l l o 00 00 00 02 h i
+//     '----5----'           '----2----'
+//
+// YOUR TASK: the code below knows the format, but it trusts the network. Repair it:
+//
+// * Messages survive whatever way the stream cuts them up, in both directions.
+// * A call that fails with errno == EINTR (interrupted by a signal) is repeated. All
+//   other errors throw a std::system_error.
+// * The end of the stream *between* two messages is normal: std::nullopt. In the
+//   middle of one (also in the middle of the length) throw a std::runtime_error.
+// * A length above max_message throws a std::length_error, before any memory is
+//   reserved for it. This is also checked when writing.
+//
+// Check it:  ./cppling check short_reads
+// Stuck?     ./cppling hint short_reads
+#pragma once
+
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+#include "stream.hpp"
+
+inline constexpr std::size_t max_message = 1024 * 1024;
+
+inline void write_message(Stream& s, std::string_view message) {
+    auto n = static_cast<std::uint32_t>(message.size());
+    std::string frame;
+    for (int shift : {24, 16, 8, 0}) frame += static_cast<char>((n >> shift) & 0xFF);
+    frame += message;
+    s.write(frame.data(), frame.size());
+}
+
+// The next message, or std::nullopt if the other side has finished.
+inline std::optional<std::string> read_message(Stream& s) {
+    unsigned char size[4];
+    if (s.read(reinterpret_cast<char*>(size), 4) <= 0) return std::nullopt;
+    std::uint32_t n = 0;
+    for (unsigned char byte : size) n = (n << 8) | byte;
+    std::string message(n, '\0');
+    s.read(message.data(), n);
+    return message;
+}
+-- exercises/22_networking/05_short_reads/short_reads_test.cpp --
+#include "short_reads.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstring>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+
+namespace {
+// A pretended connection that is as unfriendly as we like.
+struct Fake : Stream {
+    std::string incoming;
+    std::string sent;
+    std::size_t at = 0;
+    std::size_t chunk = 1'000'000'000;  // at most this many bytes per call
+    int interrupt_every = 0;            // every n-th call fails with EINTR
+    int broken = 0;                     // errno of all calls
+    int calls = 0;
+    int calls_after_end = 0;
+
+    bool fails() {
+        ++calls;
+        if (calls > 5'000'000) throw std::logic_error("endless loop?");
+        if (broken) {
+            errno = broken;
+            return true;
+        }
+        if (interrupt_every && calls % interrupt_every == 1) {
+            errno = EINTR;
+            return true;
+        }
+        return false;
+    }
+    long read(char* buffer, std::size_t size) override {
+        if (size == 0) return 0;
+        if (fails()) return -1;
+        auto n = std::min({size, chunk, incoming.size() - at});
+        if (n == 0 && ++calls_after_end > 1000) throw std::logic_error("keeps on reading after the end of the stream");
+        std::memcpy(buffer, incoming.data() + at, n);
+        at += n;
+        return static_cast<long>(n);
+    }
+    long write(const char* data, std::size_t size) override {
+        if (size == 0) return 0;
+        if (fails()) return -1;
+        auto n = std::min(size, chunk);
+        sent.append(data, n);
+        return static_cast<long>(n);
+    }
+};
+std::string framed(const std::string& text) {
+    std::string s(3, '\0');
+    s += static_cast<char>(text.size());
+    return s + text;
+}
+}  // namespace
+
+TEST_CASE("messages in one piece work") {
+    Fake s;
+    write_message(s, "hello");
+    CHECK(s.sent == framed("hello"));
+    s.incoming = framed("hello") + framed("") + framed("hi");
+    CHECK(read_message(s) == "hello");
+    CHECK(read_message(s) == "");
+    CHECK(read_message(s) == "hi");
+    CHECK_MESSAGE(read_message(s) == std::nullopt, "a clean end is not an error");
+}
+
+TEST_CASE("the stream may be cut anywhere when reading") {
+    for (std::size_t chunk : {1, 2, 3, 5, 7}) {
+        CAPTURE(chunk);
+        Fake s;
+        s.chunk = chunk;
+        s.incoming = framed("hello") + framed("a longer message");
+        CHECK(read_message(s) == "hello");
+        CHECK(read_message(s) == "a longer message");
+        CHECK(read_message(s) == std::nullopt);
+    }
+}
+
+TEST_CASE("write may take only a part of the data") {
+    for (std::size_t chunk : {1, 3, 6}) {
+        CAPTURE(chunk);
+        Fake s;
+        s.chunk = chunk;
+        write_message(s, "hello world");
+        CHECK(s.sent == framed("hello world"));
+    }
+}
+
+TEST_CASE("an interrupted call is repeated") {
+    Fake s;
+    s.interrupt_every = 2;
+    s.chunk = 3;
+    s.incoming = framed("hello");
+    write_message(s, "good morning");
+    CHECK(s.sent == framed("good morning"));
+    s.calls = 0;
+    CHECK(read_message(s) == "hello");
+    CHECK(read_message(s) == std::nullopt);
+}
+
+TEST_CASE("other errors are reported") {
+    Fake s;
+    s.broken = ECONNRESET;
+    s.incoming = framed("hello");
+    CHECK_THROWS_AS(read_message(s), std::system_error);
+    CHECK_THROWS_AS(write_message(s, "hello"), std::system_error);
+    try {
+        write_message(s, "x");
+    } catch (const std::system_error& e) {
+        CHECK_MESSAGE(e.code().value() == ECONNRESET, "the exception should carry the value of errno");
+    }
+}
+
+TEST_CASE("an end in the middle of a message is an error") {
+    auto whole = framed("hello");
+    for (std::size_t length = 1; length < whole.size(); ++length) {
+        CAPTURE(length);
+        Fake s;
+        s.incoming = whole.substr(0, length);
+        CHECK_THROWS_AS(read_message(s), std::runtime_error);
+    }
+}
+
+TEST_CASE("a gigantic length is refused") {
+    Fake s;
+    s.incoming = std::string("\xFF\xFF\xFF\xFF", 4) + "tiny";
+    CHECK_THROWS_AS(read_message(s), std::length_error);
+    Fake just_above;
+    just_above.incoming = std::string("\x00\x10\x00\x01", 4) + std::string(max_message + 1, 'x');
+    CHECK_THROWS_AS(read_message(just_above), std::length_error);
+}
+
+TEST_CASE("the largest message allowed goes through, one byte more doesn't") {
+    Fake s;
+    s.chunk = 1000;
+    std::string largest(max_message, 'x');
+    write_message(s, largest);
+    s.incoming = s.sent;
+    auto back = read_message(s);
+    REQUIRE(back.has_value());
+    CHECK(back->size() == max_message);
+    CHECK_THROWS_AS(write_message(s, largest + 'x'), std::length_error);
+}
+-- exercises/22_networking/05_short_reads/stream.hpp --
+// What a connection looks like to our protocol. Sockets behave like this, and so
+// does the pretended connection in the tests. You don't edit this file.
+#pragma once
+
+#include <cstddef>
+
+struct Stream {
+    virtual ~Stream() = default;
+    // Like recv: 1 to `size` bytes, 0 at the end of the stream, -1 for an error (see errno).
+    virtual long read(char* buffer, std::size_t size) = 0;
+    // Like send: how many bytes were taken, 1 to `size`, or -1 for an error (see errno).
+    virtual long write(const char* data, std::size_t size) = 0;
+};
+-- exercises/22_networking/06_line_decoder_tests/line_decoder.hpp --
+// The code you test. It is correct: don't change it.
+#pragma once
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Cuts a stream of bytes into lines, like HTTP, SMTP or Redis need it.
+//
+// * Feed it the bytes as they come from the network, in pieces of any size. It
+//   returns the lines that are now complete, in order, and keeps the rest for later.
+// * A line ends with "\n" or "\r\n". The ending is not part of the result. A '\r'
+//   anywhere else is an ordinary character. Empty lines count as well.
+// * A line may have up to max_length characters, not counting the ending. A longer
+//   one throws std::length_error, even while its end hasn't arrived yet.
+class LineDecoder {
+public:
+    explicit LineDecoder(std::size_t max_length) : max_length_(max_length) {}
+
+    std::vector<std::string> feed(std::string_view bytes) {
+        std::vector<std::string> lines;
+        pending_ += bytes;
+        std::size_t start = 0;
+        for (std::size_t end; (end = pending_.find('\n', start)) != std::string::npos; start = end + 1) {
+            std::string line = pending_.substr(start, end - start);
+            if (line.ends_with('\r')) line.pop_back();
+            if (line.size() > max_length_) throw std::length_error("line too long");
+            lines.push_back(line);
+        }
+        pending_.erase(0, start);
+        // A '\r' at the very end may belong to the ending.
+        std::size_t length = pending_.size() - (pending_.ends_with('\r') ? 1 : 0);
+        if (length > max_length_) throw std::length_error("line too long");
+        return lines;
+    }
+
+private:
+    std::size_t max_length_;
+    std::string pending_;
+};
+-- exercises/22_networking/06_line_decoder_tests/line_decoder_tests_test.cpp --
+// line_decoder_tests: Test the line cutter
+//
+// Code that takes a stream apart is a favourite home of bugs: they show up only when
+// the network cuts the bytes at an unlucky place. The good news: such code needs no
+// socket. It gets bytes and returns lines, so you can try every unlucky cut in a
+// test, in microseconds. Professionals keep protocol code free of input and output
+// for exactly this reason ("sans I/O").
+//
+// This time you write the tests. `cppling` runs them on the correct code, where they
+// must pass, and then on several versions with a planted bug. Your tests must catch
+// every one of them.
+//
+//     Lines got = decoder.feed("one\ntwo\n");
+//     CHECK(got == Lines{"one", "two"});
+//     CHECK_THROWS_AS(decoder.feed("..."), std::length_error);
+//
+// YOUR TASK: read the comment in line_decoder.hpp, sentence by sentence, and write a
+// check for each promise.
+//
+// Check it:  ./cppling check line_decoder_tests
+// Stuck?     ./cppling hint line_decoder_tests
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "line_decoder.hpp"
+
+using Lines = std::vector<std::string>;
+
+TEST_CASE("one complete line") {
+    LineDecoder decoder(100);
+    CHECK(decoder.feed("hello\n") == Lines{"hello"});
+}
+
+// TODO: more tests
+-- exercises/22_networking/07_poll_loop/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/07_poll_loop/poll_loop.hpp --
+// poll_loop: One thread, many clients
+//
+// `recv` waits until something arrives. With one client that is fine. With a
+// thousand, you would need a thousand threads, each of them waiting. The other way:
+// ask the system to watch *all* sockets, and sleep until any of them is ready.
+//
+//     pollfd list[] = {{.fd = a, .events = POLLIN,            .revents = 0},
+//                      {.fd = b, .events = POLLIN | POLLOUT,  .revents = 0}};
+//     int ready = ::poll(list, 2, timeout_ms);     // 0: nothing happened in time
+//     if (list[0].revents & POLLIN) ...            // a has something to read
+//
+//     POLLIN    recv (or accept, for a listening socket) won't block
+//     POLLOUT   send won't block
+//     POLLHUP, POLLERR   the connection is gone. They are reported even if you didn't
+//                        ask for them. Just call recv: it tells you what happened.
+//
+// This is an *event loop*. nginx, Redis and Node.js are built around one (with
+// epoll or kqueue, which are faster than poll for very many sockets).
+//
+// One rule: never block! A client that doesn't read its answers would stop everybody
+// else. So the sockets are *non-blocking*: `send` takes what fits and otherwise fails
+// with EAGAIN. What is left goes into the client's outbox, and we ask for POLLOUT
+// only while the outbox isn't empty. (Why not always? A socket is nearly always
+// writable, so poll would return at once, forever.)
+//
+// YOUR TASK: write `run_once`. The members are ready, add others if you need them.
+//
+// Check it:  ./cppling check poll_loop
+// Stuck?     ./cppling hint poll_loop
+#pragma once
+
+#include <poll.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "net.hpp"  // net::Socket, net::set_nonblocking, ...
+
+// Sends every client's bytes back to it.
+class EchoServer {
+public:
+    EchoServer() : listener_(net::listen_tcp()) { net::set_nonblocking(listener_.fd()); }
+
+    std::uint16_t port() const { return net::local_port(listener_.fd()); }
+    std::size_t clients() const { return clients_.size(); }
+
+    // Waits up to timeout_ms for something to happen, handles all that is ready and
+    // returns the number of sockets that were ready.
+    //  * New clients are accepted and made non-blocking.
+    //  * Clients that have closed (recv returns 0) or failed are removed. If a client
+    //    has only finished sending, that is the end as well. Keep it simple.
+    int run_once(int timeout_ms) {
+        // TODO
+        (void)timeout_ms;
+        return 0;
+    }
+
+private:
+    struct Client {
+        net::Socket socket;
+        std::string outbox;  // bytes we still have to send
+    };
+    net::Socket listener_;
+    std::vector<Client> clients_;
+};
+-- exercises/22_networking/07_poll_loop/poll_loop_test.cpp --
+#include "poll_loop.hpp"
+
+#include <doctest/doctest.h>
+#include <signal.h>
+
+#include <chrono>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace {
+[[maybe_unused]] const auto ignored = ::signal(SIGPIPE, SIG_IGN);
+using Clock = std::chrono::steady_clock;
+
+// Turns the loop until the condition holds, for three seconds at most.
+bool run_until(EchoServer& server, const std::function<bool()>& done) {
+    static bool patient = true;  // after the first failure, don't make the learner wait
+    auto end = Clock::now() + std::chrono::milliseconds(patient ? 3000 : 100);
+    while (Clock::now() < end) {
+        if (done()) return true;
+        server.run_once(5);
+    }
+    return patient = done();
+}
+// Reads what is there, without waiting.
+std::string available(int fd) {
+    std::string s;
+    char buffer[65536];
+    for (ssize_t n; (n = ::recv(fd, buffer, sizeof buffer, MSG_DONTWAIT)) > 0;) s.append(buffer, static_cast<std::size_t>(n));
+    return s;
+}
+bool echoes(EchoServer& server, int fd, const std::string& text) {
+    net::send_all(fd, text);
+    std::string got;
+    return run_until(server, [&] {
+        got += available(fd);
+        return got.size() >= text.size();
+    }) && got == text;
+}
+}  // namespace
+
+TEST_CASE("nothing happens: run_once returns 0 after the timeout") {
+    EchoServer server;
+    auto start = Clock::now();
+    CHECK(server.run_once(50) == 0);
+    CHECK_MESSAGE(Clock::now() - start >= std::chrono::milliseconds(40), "it returned at once instead of waiting: a busy loop");
+}
+
+TEST_CASE("clients are accepted, and forgotten when they leave") {
+    EchoServer server;
+    std::vector<net::Socket> all;
+    for (int i = 0; i < 5; ++i) all.push_back(net::connect_tcp(server.port()));
+    CHECK(run_until(server, [&] { return server.clients() == 5; }));
+    all.erase(all.begin() + 1, all.begin() + 3);
+    CHECK_MESSAGE(run_until(server, [&] { return server.clients() == 3; }), "two of five clients left, the server knows " << server.clients());
+    all.clear();
+    CHECK(run_until(server, [&] { return server.clients() == 0; }));
+}
+
+TEST_CASE("everybody gets their own bytes back") {
+    EchoServer server;
+    std::vector<net::Socket> all;
+    for (int i = 0; i < 20; ++i) all.push_back(net::connect_tcp(server.port()));
+    for (int i = 0; i < 20; ++i) net::send_all(all[static_cast<std::size_t>(i)].fd(), "I am " + std::to_string(i));
+    for (int i = 0; i < 20; ++i) {
+        CAPTURE(i);
+        std::string got, expected = "I am " + std::to_string(i);
+        run_until(server, [&] { return (got += available(all[static_cast<std::size_t>(i)].fd())).size() >= expected.size(); });
+        CHECK(got == expected);
+    }
+}
+
+TEST_CASE("a silent client doesn't stop the others") {
+    EchoServer server;
+    auto silent = net::connect_tcp(server.port());
+    auto lively = net::connect_tcp(server.port());
+    CHECK(echoes(server, lively.fd(), "hello"));
+    CHECK(echoes(server, lively.fd(), "again"));
+}
+
+TEST_CASE("a client that never reads doesn't stop the others, and loses nothing") {
+    EchoServer server;
+    auto greedy = net::connect_tcp(server.port());
+    auto other = net::connect_tcp(server.port());
+    REQUIRE(run_until(server, [&] { return server.clients() == 2; }));
+
+    std::string big;
+    for (int i = 0; big.size() < 12'000'000; ++i) big += std::to_string(i) + " ";
+    net::set_nonblocking(greedy.fd());
+    std::size_t sent = 0;
+    auto send_some = [&] {
+        while (sent < big.size()) {
+            auto n = ::send(greedy.fd(), big.data() + sent, big.size() - sent, 0);
+            if (n <= 0) break;
+            sent += static_cast<std::size_t>(n);
+        }
+        return sent == big.size();
+    };
+    REQUIRE_MESSAGE(run_until(server, send_some), "the server stopped reading");
+    CHECK_MESSAGE(echoes(server, other.fd(), "still alive?"), "one client that doesn't read blocks everybody");
+
+    std::string got;
+    run_until(server, [&] { return (got += available(greedy.fd())).size() >= big.size(); });
+    CHECK(got.size() == big.size());
+    CHECK_MESSAGE(got == big, "the bytes came back changed");
+
+    int busy = 0;
+    for (int i = 0; i < 20; ++i) busy += server.run_once(1);
+    CHECK_MESSAGE(busy < 5, "nothing is left to do, but poll keeps waking up. Which events do you ask for?");
+}
+-- exercises/22_networking/08_udp_ask/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/08_udp_ask/udp_ask.hpp --
+// udp_ask: Questions on postcards
+//
+// UDP sends single packets, *datagrams*. It is fast, because there is no connection
+// to set up. DNS, video calls and online games use it. The price: a packet may get
+// lost, arrive twice, or arrive very late, and nobody tells you. Your program has to
+// deal with that:
+//
+//     ask                         server
+//      |--- "17 time?" ----X        |      lost: wait a moment, then send it again
+//      |--- "17 time?" ------------>|
+//      |<-- "16 12:00" -------------|      a late answer to an older question: ignore it
+//      |<-- "17 12:01" -------------|      this one is ours
+//
+// The number at the front is how we recognise our answer.
+//
+// `poll` with one socket is the simplest way to wait with a limit. For UDP, `connect`
+// sends nothing. It only remembers the address, so that `send` works, and packets
+// from anybody else are ignored.
+//
+// YOUR TASK: write `ask`. Rules:
+//
+// * Send "<id> <question>" to 127.0.0.1:port, then wait up to `timeout` for a packet
+//   that starts with "<id> ". Return the text after it.
+// * Wrong packets are ignored. They must not make the waiting longer.
+// * No answer in time: send again. Send `attempts` packets at most, then return
+//   std::nullopt.
+// * If nobody listens on the port, recv or send may fail with ECONNREFUSED. The server
+//   may just be restarting, so treat that like a lost packet: wait, then try again.
+//
+// Check it:  ./cppling check udp_ask
+// Stuck?     ./cppling hint udp_ask
+#pragma once
+
+#include <poll.h>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "net.hpp"  // net::udp_socket, net::loopback
+
+inline std::optional<std::string> ask(std::uint16_t port, std::uint32_t id, std::string_view question, int attempts,
+                                      std::chrono::milliseconds timeout) {
+    // TODO
+    (void)port;
+    (void)id;
+    (void)question;
+    (void)attempts;
+    (void)timeout;
+    return std::nullopt;
+}
+-- exercises/22_networking/08_udp_ask/udp_ask_test.cpp --
+#include "udp_ask.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+// A server that calls `react(number of the packet, packet, reply)` for each packet.
+class UdpServer {
+public:
+    using Reply = std::function<void(const std::string&)>;
+    using React = std::function<void(int, const std::string&, const Reply&)>;
+
+    explicit UdpServer(React react) : react_(std::move(react)), thread_([this](std::stop_token stop) { run(stop); }) {}
+
+    std::uint16_t port() const { return net::local_port(socket_.fd()); }
+    std::vector<std::string> packets() {
+        std::scoped_lock lock(m_);
+        return packets_;
+    }
+
+private:
+    void run(std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            pollfd p{socket_.fd(), POLLIN, 0};
+            if (::poll(&p, 1, 10) <= 0) continue;
+            char buffer[2000];
+            sockaddr_in from{};
+            socklen_t size = sizeof from;
+            auto n = ::recvfrom(socket_.fd(), buffer, sizeof buffer, 0, reinterpret_cast<sockaddr*>(&from), &size);
+            if (n < 0) continue;
+            int number = 0;
+            {
+                std::scoped_lock lock(m_);
+                packets_.emplace_back(buffer, static_cast<std::size_t>(n));
+                number = static_cast<int>(packets_.size());
+            }
+            react_(number, std::string(buffer, static_cast<std::size_t>(n)), [&](const std::string& s) {
+                ::sendto(socket_.fd(), s.data(), s.size(), 0, reinterpret_cast<sockaddr*>(&from), size);
+            });
+        }
+    }
+    React react_;
+    net::Socket socket_ = net::udp_socket();
+    std::mutex m_;
+    std::vector<std::string> packets_;
+    std::jthread thread_;
+};
+}  // namespace
+
+TEST_CASE("a question gets its answer") {
+    UdpServer server([](int, const std::string&, const auto& reply) { reply("17 it is noon"); });
+    CHECK(ask(server.port(), 17, "what time is it?", 3, 2000ms) == "it is noon");
+    REQUIRE(server.packets().size() == 1);
+    CHECK(server.packets()[0] == "17 what time is it?");
+}
+
+TEST_CASE("lost packets are sent again") {
+    UdpServer server([](int number, const std::string&, const auto& reply) {
+        if (number == 3) reply("5 finally");
+    });
+    CHECK(ask(server.port(), 5, "hello?", 4, 150ms) == "finally");
+    CHECK_MESSAGE(server.packets().size() == 3, "the third packet was answered, so three had to be sent");
+}
+
+TEST_CASE("after the last attempt it gives up") {
+    UdpServer server([](int, const std::string&, const auto&) {});
+    auto start = Clock::now();
+    CHECK(ask(server.port(), 5, "hello?", 3, 60ms) == std::nullopt);
+    auto took = Clock::now() - start;
+    CHECK_MESSAGE(took >= 150ms, "it has to wait for an answer after each packet, also after the last one");
+    for (int i = 0; i < 200 && server.packets().size() < 3; ++i) std::this_thread::sleep_for(5ms);
+    CHECK_MESSAGE(server.packets().size() == 3, "3 attempts are 3 packets");
+}
+
+TEST_CASE("answers to other questions are ignored") {
+    UdpServer server([](int, const std::string&, const auto& reply) {
+        reply("16 too late");
+        reply("nonsense");
+        reply("");
+        reply("170 the id only starts like ours");
+        reply("17 right");
+    });
+    CHECK(ask(server.port(), 17, "?", 1, 2000ms) == "right");
+    CHECK_MESSAGE(server.packets().size() == 1, "a wrong answer is no reason to ask again");
+}
+
+TEST_CASE("wrong packets don't make the waiting longer") {
+    std::atomic<bool> enough = false;
+    UdpServer server([&](int, const std::string&, const auto& reply) {
+        for (int i = 0; i < 200 && !enough; ++i) {
+            reply("1 noise");
+            std::this_thread::sleep_for(10ms);
+        }
+    });
+    auto start = Clock::now();
+    CHECK(ask(server.port(), 2, "?", 1, 100ms) == std::nullopt);
+    CHECK_MESSAGE(Clock::now() - start < 1000ms, "the timeout of 100 ms counts from the sending, not from the last packet");
+    enough = true;
+}
+
+TEST_CASE("an empty answer is an answer") {
+    UdpServer server([](int, const std::string&, const auto& reply) { reply("9 "); });
+    CHECK(ask(server.port(), 9, "?", 1, 2000ms) == "");
+}
+
+TEST_CASE("nobody listens on the port") {
+    std::uint16_t port;
+    {
+        auto s = net::udp_socket();
+        port = net::local_port(s.fd());
+    }
+    auto start = Clock::now();
+    CHECK(ask(port, 1, "anybody?", 3, 50ms) == std::nullopt);
+    CHECK_MESSAGE(Clock::now() - start >= 120ms, "wait before each new attempt, or all of them are used up in a moment");
+}
+-- exercises/22_networking/09_socket_deadlines/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/09_socket_deadlines/socket_deadlines.hpp --
+// socket_deadlines: The slowest client in the world
+//
+// A network call without a time limit is a bug: sooner or later the other side stops
+// answering, and your program hangs with it.
+//
+// But a limit per *read* is not enough. An attacker sends one byte every few seconds,
+// and each byte starts the clock again. With a few hundred such connections the server
+// is busy forever. The attack is called Slowloris, after a very slow animal.
+//
+//     limit per read:  |--b-->|--y-->|--t-->|--e-->|--s-->| ...    never too late
+//     deadline:        |--b----y----t----e--|  time is up, however busy it looks
+//
+// So compute *one* point in time, the deadline, and give each wait only what is left:
+//
+//     auto deadline = Clock::now() + limit;
+//     auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+//
+// Connecting needs a limit too. Make the socket non-blocking and call `connect`. It
+// fails with EINPROGRESS: "I'm working on it". Then `poll` for POLLOUT. When poll wakes
+// up, the attempt has *finished*. It hasn't necessarily *succeeded*: ask with
+//
+//     int error = 0;
+//     socklen_t size = sizeof error;
+//     ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size);     // 0 means connected
+//
+// YOUR TASK: both functions compile and work on a good day. Repair them for the bad ones.
+//
+// Check it:  ./cppling check socket_deadlines
+// Stuck?     ./cppling hint socket_deadlines
+#pragma once
+
+#include <poll.h>
+
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <system_error>
+
+#include "net.hpp"
+
+enum class ReadError { timeout, closed, too_long };
+
+// Reads one line from the socket. The '\n' is not part of the result.
+//  * timeout:  the line wasn't complete after `limit`, counted from the call
+//  * closed:   the other side went away before the line was complete
+//  * too_long: more than max_length characters without a '\n'
+inline std::expected<std::string, ReadError> read_line(int fd, std::size_t max_length, std::chrono::milliseconds limit) {
+    std::string line;
+    while (true) {
+        pollfd p{fd, POLLIN, 0};
+        int ready = ::poll(&p, 1, static_cast<int>(limit.count()));
+        if (ready == 0) return std::unexpected(ReadError::timeout);
+        if (ready < 0) continue;
+        char c;
+        if (::recv(fd, &c, 1, 0) <= 0) return std::unexpected(ReadError::closed);
+        if (c == '\n') return line;
+        line += c;
+        if (line.size() > max_length) return std::unexpected(ReadError::too_long);
+    }
+}
+
+// Connects to 127.0.0.1:port. The socket in the result is an ordinary, blocking one.
+// If it fails, the result is the error: std::errc::timed_out after `limit`, or
+// whatever the system reports, such as std::errc::connection_refused.
+inline std::expected<net::Socket, std::error_code> connect_within(std::uint16_t port, std::chrono::milliseconds limit) {
+    net::Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) return std::unexpected(std::error_code(errno, std::generic_category()));
+    net::set_nonblocking(s.fd());
+    auto address = net::loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) {
+        pollfd p{s.fd(), POLLOUT, 0};
+        ::poll(&p, 1, static_cast<int>(limit.count()));
+    }
+    return s;
+}
+-- exercises/22_networking/09_socket_deadlines/socket_deadlines_test.cpp --
+#include "socket_deadlines.hpp"
+
+#include <doctest/doctest.h>
+#include <signal.h>
+
+#include <chrono>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+[[maybe_unused]] const auto ignored = ::signal(SIGPIPE, SIG_IGN);
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+std::pair<net::Socket, net::Socket> connected() {
+    auto listener = net::listen_tcp();
+    auto client = net::connect_tcp(net::local_port(listener.fd()));
+    return {std::move(client), net::Socket(::accept(listener.fd(), nullptr, nullptr))};
+}
+std::string describe(const std::expected<std::string, ReadError>& r) {
+    if (r) return "line: " + *r;
+    switch (r.error()) {
+        case ReadError::timeout: return "timeout";
+        case ReadError::closed: return "closed";
+        case ReadError::too_long: return "too_long";
+    }
+    return "?";
+}
+}  // namespace
+
+TEST_CASE("lines are read one after the other") {
+    auto [client, server] = connected();
+    net::send_all(client.fd(), "first\n\nthird\n");
+    CHECK(describe(read_line(server.fd(), 100, 1000ms)) == "line: first");
+    CHECK(describe(read_line(server.fd(), 100, 1000ms)) == "line: ");
+    CHECK(describe(read_line(server.fd(), 100, 1000ms)) == "line: third");
+}
+
+TEST_CASE("silence ends with a timeout") {
+    auto [client, server] = connected();
+    CHECK(describe(read_line(server.fd(), 100, 50ms)) == "timeout");
+}
+
+TEST_CASE("a slow client that sends a byte now and then runs into the deadline") {
+    auto [client, server] = connected();
+    std::jthread slow([fd = client.fd()] {
+        // 80 bytes in about 1.6 seconds, then the end of the line
+        for (int i = 0; i < 80; ++i) {
+            if (::send(fd, "x", 1, 0) < 0) return;
+            std::this_thread::sleep_for(20ms);
+        }
+        (void)::send(fd, "\n", 1, 0);
+    });
+    auto start = Clock::now();
+    CHECK_MESSAGE(describe(read_line(server.fd(), 1000, 200ms)) == "timeout", "every byte started the clock again");
+    CHECK(Clock::now() - start < 1200ms);
+}
+
+TEST_CASE("a client that goes away in the middle of a line") {
+    auto [client, server] = connected();
+    net::send_all(client.fd(), "hal");
+    client.close();
+    CHECK(describe(read_line(server.fd(), 100, 1000ms)) == "closed");
+}
+
+TEST_CASE("the length of a line is limited") {
+    auto [client, server] = connected();
+    net::send_all(client.fd(), "12345\n123456\n");
+    CHECK(describe(read_line(server.fd(), 5, 1000ms)) == "line: 12345");
+    CHECK(describe(read_line(server.fd(), 5, 1000ms)) == "too_long");
+}
+
+TEST_CASE("connecting works, and the socket is blocking again") {
+    auto listener = net::listen_tcp();
+    auto s = connect_within(net::local_port(listener.fd()), 2000ms);
+    REQUIRE(s.has_value());
+    CHECK_MESSAGE((::fcntl(s->fd(), F_GETFL, 0) & O_NONBLOCK) == 0, "the caller expects an ordinary, blocking socket");
+    net::Socket server(::accept(listener.fd(), nullptr, nullptr));
+    net::send_all(s->fd(), "hi\n");
+    CHECK(describe(read_line(server.fd(), 100, 1000ms)) == "line: hi");
+}
+
+TEST_CASE("a refused connection is reported") {
+    std::uint16_t port;
+    {
+        auto listener = net::listen_tcp();
+        port = net::local_port(listener.fd());
+    }
+    auto s = connect_within(port, 2000ms);
+    REQUIRE_MESSAGE(!s.has_value(), "nobody listens on this port, and still it says \"connected\"");
+    CHECK_MESSAGE(s.error() == std::errc::connection_refused, "got: " << s.error().message());
+}
+
+#ifdef __linux__
+TEST_CASE("a server that doesn't answer runs into the limit") {
+    // Nobody accepts here, and the waiting line has room for very few. Linux then
+    // simply ignores new connections.
+    net::Socket full(::socket(AF_INET, SOCK_STREAM, 0));
+    auto a = net::loopback(0);
+    REQUIRE(::bind(full.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+    REQUIRE(::listen(full.fd(), 0) == 0);
+    auto port = net::local_port(full.fd());
+    std::vector<net::Socket> waiting;
+    for (int i = 0; i < 4; ++i) {
+        waiting.emplace_back(::socket(AF_INET, SOCK_STREAM, 0));
+        net::set_nonblocking(waiting.back().fd());
+        auto to = net::loopback(port);
+        (void)::connect(waiting.back().fd(), reinterpret_cast<sockaddr*>(&to), sizeof to);
+    }
+    auto s = connect_within(port, 100ms);
+    REQUIRE_MESSAGE(!s.has_value(), "the server never answered, and still it says \"connected\"");
+    CHECK_MESSAGE(s.error() == std::errc::timed_out, "got: " << s.error().message());
+}
+#endif
+-- exercises/22_networking/10_asio_lifetime/asio_lifetime.hpp --
+// asio_lifetime: Bug hunt: the session that died too early
+//
+// Asio is the best known networking library for C++ (as Boost.Asio, too). It has an
+// event loop, the `io_context`, and *asynchronous* operations: you start one and pass a
+// function, a *handler*, to be called when it is done.
+//
+//     socket.async_read_some(asio::buffer(data), [](std::error_code error, std::size_t n) {
+//         // runs later, from io.run()
+//     });
+//     // here, right away, nothing has been read yet
+//
+// "Later" is the difficult word. When the handler runs, the function that started it
+// has returned long ago. Two questions decide between a working server and a crash:
+//
+//     1. Is the object still alive that the handler uses?
+//     2. Is the memory still alive that the operation reads from or writes to?
+//        (asio::buffer copies nothing! It only remembers a pointer and a size.)
+//
+// The usual answer to the first is std::enable_shared_from_this: an object that a
+// std::shared_ptr owns can hand out more shared_ptrs to itself with
+// `shared_from_this()`. A copy of it stored in a lambda keeps the object alive for as
+// long as the lambda exists.
+//
+// YOUR TASK: this server answers each line with the line in capital letters. It
+// compiles, but it crashes, or it answers nonsense. Make it safe. A session should live
+// as long as one of its operations is running, and not longer: no global list, no
+// `new` without an owner.
+//
+// Check it:  ./cppling check asio_lifetime
+// Stuck?     ./cppling hint asio_lifetime
+#pragma once
+
+#include <asio.hpp>
+
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <istream>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <utility>
+
+class Session {
+public:
+    explicit Session(asio::ip::tcp::socket socket) : socket_(std::move(socket)) { ++alive; }
+    ~Session() { --alive; }
+    Session(const Session&) = delete;
+
+    void start() { read(); }
+
+    static inline int alive = 0;  // for the tests
+
+private:
+    void read() {
+        asio::async_read_until(socket_, input_, '\n', [this](std::error_code error, std::size_t) {
+            if (error) return;  // the client has gone
+            std::string line;
+            std::istream stream(&input_);
+            std::getline(stream, line);
+            answer(line);
+        });
+    }
+
+    void answer(const std::string& line) {
+        std::string text;
+        for (unsigned char c : line) text += static_cast<char>(std::toupper(c));
+        text += '\n';
+        asio::async_write(socket_, asio::buffer(text), [this](std::error_code error, std::size_t) {
+            if (!error) read();
+        });
+    }
+
+    asio::ip::tcp::socket socket_;
+    asio::streambuf input_;
+};
+
+class Server {
+public:
+    explicit Server(asio::io_context& io) : acceptor_(io, {asio::ip::address_v4::loopback(), 0}) { accept(); }
+
+    std::uint16_t port() const { return acceptor_.local_endpoint().port(); }
+    void stop() { acceptor_.close(); }
+
+private:
+    void accept() {
+        acceptor_.async_accept([this](std::error_code error, asio::ip::tcp::socket socket) {
+            if (error) return;  // stop() was called
+            auto session = std::make_unique<Session>(std::move(socket));
+            session->start();
+            accept();
+        });
+    }
+
+    asio::ip::tcp::acceptor acceptor_;
+};
+-- exercises/22_networking/10_asio_lifetime/asio_lifetime_test.cpp --
+#include "asio_lifetime.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "net.hpp"
+
+namespace {
+// Runs the event loop in a thread, for ten seconds at most.
+struct Running {
+    asio::io_context io;
+    Server server{io};
+    std::uint16_t port = server.port();
+    std::jthread thread{[this] { io.run_for(std::chrono::seconds(10)); }};
+
+    // Stops accepting and waits until the loop has nothing left to do.
+    bool finish() {
+        asio::post(io, [this] { server.stop(); });
+        thread.join();
+        return Session::alive == 0;
+    }
+};
+}  // namespace
+
+TEST_CASE("a client gets its line back in capital letters") {
+    Running r;
+    {
+        auto client = net::connect_tcp(r.port);
+        net::send_all(client.fd(), "hello\n");
+        CHECK(net::read_line(client.fd()) == "HELLO\n");
+        net::send_all(client.fd(), "a second line, long enough to need memory from the heap\n");
+        CHECK(net::read_line(client.fd()) == "A SECOND LINE, LONG ENOUGH TO NEED MEMORY FROM THE HEAP\n");
+    }
+    CHECK_MESSAGE(r.finish(), "the client has gone, but its session still exists: " << Session::alive);
+}
+
+TEST_CASE("several clients at once") {
+    Running r;
+    {
+        std::vector<net::Socket> clients;
+        for (int i = 0; i < 10; ++i) clients.push_back(net::connect_tcp(r.port));
+        for (auto& c : clients) net::send_all(c.fd(), "from " + std::to_string(&c - clients.data()) + "\n");
+        for (auto& c : clients) CHECK(net::read_line(c.fd()) == "FROM " + std::to_string(&c - clients.data()) + "\n");
+    }
+    CHECK_MESSAGE(r.finish(), "sessions that still exist: " << Session::alive);
+}
+
+TEST_CASE("a big line, sent back in many small steps") {
+    Running r;
+    {
+        auto client = net::connect_tcp(r.port);
+        std::string line(3'000'000, 'x');
+        std::jthread sender([&] { net::send_all(client.fd(), line + "\n"); });
+        std::string got;
+        char buffer[65536];
+        while (got.size() < line.size() + 1) {
+            auto n = ::recv(client.fd(), buffer, sizeof buffer, 0);
+            if (n <= 0) break;
+            got.append(buffer, static_cast<std::size_t>(n));
+        }
+        CHECK(got.size() == line.size() + 1);
+        CHECK_MESSAGE(got == std::string(line.size(), 'X') + "\n", "the answer arrived damaged");
+    }
+    CHECK(r.finish());
+}
+
+TEST_CASE("two lines in one packet get two answers") {
+    Running r;
+    {
+        auto client = net::connect_tcp(r.port);
+        net::send_all(client.fd(), "one\ntwo\n");
+        CHECK(net::read_line(client.fd()) == "ONE\n");
+        CHECK(net::read_line(client.fd()) == "TWO\n");
+    }
+    CHECK(r.finish());
+}
+-- exercises/22_networking/10_asio_lifetime/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/11_asio_coroutines/asio_coroutines.hpp --
+// asio_coroutines: Waiting without blocking
+//
+// Handlers cut a program into pieces. With coroutines, asynchronous code reads from
+// top to bottom again, like the simple blocking server. `co_await` means: start the
+// operation, let the event loop do other work, go on here when it is done.
+//
+//     asio::awaitable<void> greet(tcp::socket socket) {
+//         std::string name;
+//         co_await asio::async_read_until(socket, asio::dynamic_buffer(name), '\n', asio::use_awaitable);
+//         co_await asio::async_write(socket, asio::buffer("hi " + name), asio::use_awaitable);
+//     }                                                     // the socket closes here
+//
+// Local variables live in the coroutine, so buffers and sockets stay alive while it
+// waits. Errors arrive as exceptions (asio::system_error). A coroutine is started with
+//
+//     asio::co_spawn(executor, greet(std::move(socket)), asio::detached);
+//
+// `co_await asio::this_coro::executor` gives you the executor of the current one.
+//
+// Time limits: a timer can be awaited as well, and `||` runs two operations and
+// *cancels the loser*:
+//
+//     using namespace asio::experimental::awaitable_operators;
+//     asio::steady_timer timer(executor, 2s);
+//     auto result = co_await (read() || timer.async_wait(asio::use_awaitable));
+//     if (result.index() == 1) ...            // a std::variant: the timer was first
+//
+// YOUR TASK: write a server with these commands, one per line:
+//
+//     add 2 40     answer "42\n" (two numbers of type long, separated by a space)
+//     quit         answer "bye\n" and close
+//     other text   answer "error\n", the connection stays open
+//
+// A client that doesn't send a complete line within `idle` gets "timeout\n", and
+// the connection is closed. Each new line gets the full time again. Start with
+// `read_line`.
+//
+// Check it:  ./cppling check asio_coroutines
+// Stuck?     ./cppling hint asio_coroutines
+#pragma once
+
+#include <asio.hpp>
+#include <asio/experimental/awaitable_operators.hpp>
+
+#include <chrono>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <utility>
+
+using asio::ip::tcp;
+
+// The next line without its '\n', or std::nullopt if it isn't complete in time.
+// `buffer` keeps what arrived after the '\n', for the next call. If the client goes
+// away, the exception of async_read_until flies on.
+inline asio::awaitable<std::optional<std::string>> read_line(tcp::socket& socket, std::string& buffer,
+                                                             std::chrono::milliseconds idle) {
+    // TODO
+    (void)socket;
+    (void)buffer;
+    (void)idle;
+    co_return std::nullopt;
+}
+
+// Talks to one client until it quits, leaves or is too slow. A client that leaves is
+// normal, so no exception gets out of here.
+inline asio::awaitable<void> talk(tcp::socket socket, std::chrono::milliseconds idle) {
+    // TODO
+    (void)socket;
+    (void)idle;
+    co_return;
+}
+
+// Accepts clients forever. Each of them is served by its own coroutine.
+inline asio::awaitable<void> serve(tcp::acceptor acceptor, std::chrono::milliseconds idle) {
+    // TODO
+    (void)acceptor;
+    (void)idle;
+    co_return;
+}
+-- exercises/22_networking/11_asio_coroutines/asio_coroutines_test.cpp --
+#include "asio_coroutines.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <exception>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "net.hpp"
+
+namespace {
+using namespace std::chrono_literals;
+
+// One thread for the event loop. It ends with the test, after ten seconds at the latest.
+struct Running {
+    asio::io_context io;
+    std::uint16_t port = 0;
+    std::exception_ptr error;
+    std::jthread thread;
+
+    explicit Running(std::chrono::milliseconds idle) {
+        tcp::acceptor acceptor(io, {asio::ip::address_v4::loopback(), 0});
+        port = acceptor.local_endpoint().port();
+        asio::co_spawn(io, serve(std::move(acceptor), idle), asio::detached);
+        thread = std::jthread([this] {
+            try {
+                io.run_for(10s);
+            } catch (...) {
+                error = std::current_exception();
+            }
+        });
+    }
+    ~Running() { stop(); }
+    bool stop() {
+        io.stop();
+        if (thread.joinable()) thread.join();
+        return error == nullptr;
+    }
+    net::Socket client() {
+        try {
+            return net::connect_tcp(port);
+        } catch (const std::system_error&) {
+            FAIL("could not connect. Does serve() accept clients, again and again?");
+        }
+        return {};
+    }
+};
+std::string ask(const net::Socket& s, const std::string& text) {
+    try {
+        net::send_all(s.fd(), text);
+    } catch (const std::system_error&) {
+        return "(connection closed)";
+    }
+    return net::read_line(s.fd());
+}
+}  // namespace
+
+TEST_CASE("the commands") {
+    Running r(5000ms);
+    auto c = r.client();
+    CHECK(ask(c, "add 2 40\n") == "42\n");
+    CHECK(ask(c, "add -5 5\n") == "0\n");
+    CHECK(ask(c, "hello\n") == "error\n");
+    CHECK(ask(c, "add 1\n") == "error\n");
+    CHECK(ask(c, "add 1 2 3\n") == "error\n");
+    CHECK(ask(c, "add 1 two\n") == "error\n");
+    CHECK(ask(c, "\n") == "error\n");
+    CHECK_MESSAGE(ask(c, "add 1 1\n") == "2\n", "after an error the connection stays open");
+    CHECK(ask(c, "quit\n") == "bye\n");
+    CHECK_MESSAGE(net::read_line(c.fd()) == "", "after \"quit\" the server closes the connection");
+}
+
+TEST_CASE("several commands in one packet, and one command in several") {
+    Running r(5000ms);
+    auto c = r.client();
+    CHECK(ask(c, "add 1 1\nadd 2 2\nadd 3") == "2\n");
+    CHECK(net::read_line(c.fd()) == "4\n");
+    CHECK(ask(c, " 3\n") == "6\n");
+}
+
+TEST_CASE("clients don't wait for each other") {
+    Running r(5000ms);
+    std::vector<net::Socket> all;
+    for (int i = 0; i < 10; ++i) all.push_back(r.client());
+    for (int i = 9; i >= 0; --i) {
+        CAPTURE(i);
+        CHECK(ask(all[static_cast<std::size_t>(i)], "add 100 " + std::to_string(i) + "\n") == std::to_string(100 + i) + "\n");
+    }
+}
+
+TEST_CASE("a client that is too slow gets a timeout") {
+    Running r(150ms);
+    auto c = r.client();
+    CHECK(net::read_line(c.fd()) == "timeout\n");
+    CHECK_MESSAGE(net::read_line(c.fd()) == "", "after the timeout the server closes the connection");
+    auto half = r.client();
+    CHECK_MESSAGE(ask(half, "add 1") == "timeout\n", "half a line is not a line");
+}
+
+TEST_CASE("each line gets the full time") {
+    Running r(600ms);
+    auto c = r.client();
+    for (int i = 0; i < 4; ++i) {
+        std::this_thread::sleep_for(200ms);
+        CHECK(ask(c, "add 1 1\n") == "2\n");
+    }
+}
+
+TEST_CASE("a client that just leaves harms nobody") {
+    Running r(5000ms);
+    for (int i = 0; i < 5; ++i) {
+        auto c = r.client();
+        net::send_all(c.fd(), "add 1");
+    }
+    auto c = r.client();
+    CHECK(ask(c, "add 20 3\n") == "23\n");
+    CHECK_MESSAGE(r.stop(), "an exception came out of io.run(): in a real program the server would be gone");
+}
+-- exercises/22_networking/11_asio_coroutines/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net
+-- exercises/22_networking/12_chat_server/chat_server.hpp --
+// chat_server: Checkpoint: a chat server
+//
+// Everything from this chapter in one program: an event loop with poll, lines cut out
+// of a stream, outboxes, limits, and clients that behave badly.
+//
+//     ada                         server                         bob
+//      |<------- name? -------------|                             |
+//      |-------- ada -------------->|                             |
+//      |<------- welcome ada -------|                             |
+//      |<------- * bob joined ------|<------------ bob ---------- |
+//      |-------- hi! -------------->|------------- <ada> hi! ---->|
+//
+// The rules, all lines end with "\n":
+//
+//  1. A new client gets "name?". Its first line is its name: 1 to 16 letters or digits
+//     (ASCII). Otherwise "bad name", and if somebody has it already, "name taken". The
+//     client may then try again.
+//  2. A good name: the client gets "welcome NAME", all others with a name "* NAME joined".
+//     Clients without a name get no chat messages.
+//  3. A line of text goes to all others as "<NAME> text". Empty lines are ignored.
+//  4. Lines that start with '/' are commands:
+//         /who             "here: ada, bob" (sorted, with yourself), only for you
+//         /msg NAME text   NAME gets "[ada] text". Nobody of that name: you get
+//                          "no such user NAME". No text or no name: "bad command"
+//         /quit            the server closes the connection
+//         anything else    "bad command"
+//  5. Whoever leaves, in whatever way: all others get "* NAME left". Clients that
+//     never had a name leave silently. The name is free again.
+//  6. "\r\n" ends a line as well (telnet sends that).
+//  7. A client that sends more than max_line characters without an end of line is thrown
+//     out. So is a client whose outbox grows above max_outbox: it doesn't read.
+//
+// YOUR TASK: write `run_once`, and what it needs. A good order:
+//     a) accept, "name?", one outbox per client, sending
+//     b) cut lines, a function that handles one line of one client
+//     c) removing clients. Careful: a message to all may be the moment when you notice
+//        that somebody else has to go. Mark clients first, erase them later, in one place.
+// Nothing may block, except poll.
+//
+// When it's done, write a main function with `while (true) server.run_once(1000);` and
+// talk to yourself in several terminals: nc 127.0.0.1 PORT
+//
+// Check it:  ./cppling check chat_server
+// Stuck?     ./cppling hint chat_server
+#pragma once
+
+#include <poll.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "net.hpp"  // the helpers you know: Socket, listen_tcp, set_nonblocking, ...
+
+class ChatServer {
+public:
+    static constexpr std::size_t max_line = 512;
+    static constexpr std::size_t max_outbox = 256 * 1024;
+
+    ChatServer() : listener_(net::listen_tcp()) { net::set_nonblocking(listener_.fd()); }
+
+    std::uint16_t port() const { return net::local_port(listener_.fd()); }
+    std::size_t clients() const { return clients_.size(); }
+
+    // Waits up to timeout_ms, then handles everything that is ready.
+    void run_once(int timeout_ms) {
+        // TODO
+        (void)timeout_ms;
+    }
+
+private:
+    struct Client {
+        net::Socket socket;
+        std::string name;    // empty until it has one
+        std::string inbox;   // the beginning of a line
+        std::string outbox;  // not sent yet
+        bool gone = false;   // to be removed at the end of run_once
+    };
+
+    net::Socket listener_;
+    std::vector<std::unique_ptr<Client>> clients_;
+};
+-- exercises/22_networking/12_chat_server/chat_server_test.cpp --
+#include "chat_server.hpp"
+
+#include <doctest/doctest.h>
+#include <signal.h>
+
+#include <chrono>
+#include <string>
+#include <utility>
+
+namespace {
+[[maybe_unused]] const auto ignored = ::signal(SIGPIPE, SIG_IGN);
+using Clock = std::chrono::steady_clock;
+
+// No threads: the tests turn the server's loop themselves.
+struct Person {
+    ChatServer& server;
+    net::Socket socket;
+    std::string received;
+
+    explicit Person(ChatServer& s) : server(s), socket(net::connect_tcp(s.port())) {}
+    Person(ChatServer& s, const std::string& name) : Person(s) {
+        REQUIRE(line() == "name?");
+        say(name);
+        REQUIRE(line() == "welcome " + name);
+    }
+    void raw(const std::string& text) { net::send_all(socket.fd(), text); }
+    void say(const std::string& text) { raw(text + "\n"); }
+
+    bool closed = false;
+    void pull() {
+        char buffer[65536];
+        ssize_t n;
+        while ((n = ::recv(socket.fd(), buffer, sizeof buffer, MSG_DONTWAIT)) > 0) received.append(buffer, static_cast<std::size_t>(n));
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) closed = true;
+    }
+    // The next line for this person, "(nothing)" or "(closed)".
+    std::string line(int limit_ms = 2000) {
+        static bool patient = true;  // after the first failure, don't make the learner wait
+        auto end = Clock::now() + std::chrono::milliseconds(patient ? limit_ms : 50);
+        while (true) {
+            pull();
+            if (auto at = received.find('\n'); at != std::string::npos) {
+                std::string l = received.substr(0, at);
+                received.erase(0, at + 1);
+                return l;
+            }
+            if (closed) return "(closed)";
+            if (Clock::now() > end) {
+                if (limit_ms > 1000) patient = false;
+                return "(nothing)";
+            }
+            server.run_once(2);
+        }
+    }
+};
+// Everything up to a private command's answer has been handled when the answer is here.
+std::string silence(Person& p) {
+    p.say("/who");
+    auto l = p.line();
+    return l.starts_with("here: ") ? "" : l;
+}
+void turn_until_clients(ChatServer& s, std::size_t n) {
+    auto end = Clock::now() + std::chrono::seconds(2);
+    while (s.clients() != n && Clock::now() < end) s.run_once(2);
+}
+}  // namespace
+
+TEST_CASE("rule 1: the server asks for a name and checks it") {
+    ChatServer s;
+    Person p(s);
+    CHECK(p.line() == "name?");
+    for (std::string bad : {"", "a b", "ada!", "12345678901234567", "/who", "\xC3\xA4"}) {
+        CAPTURE(bad);
+        p.say(bad);
+        CHECK(p.line() == "bad name");
+    }
+    p.say("1234567890abcXYZ");
+    CHECK(p.line() == "welcome 1234567890abcXYZ");
+}
+
+TEST_CASE("rule 1: two people cannot have the same name") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person p(s);
+    p.line();
+    p.say("ada");
+    CHECK(p.line() == "name taken");
+    p.say("Ada");
+    CHECK_MESSAGE(p.line() == "welcome Ada", "capital letters make a different name");
+}
+
+TEST_CASE("rule 2 and 3: joining and talking") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person nameless(s);
+    CHECK(nameless.line() == "name?");
+    Person bob(s, "bob");
+    Person cleo(s, "cleo");
+    CHECK(ada.line() == "* bob joined");
+    CHECK(ada.line() == "* cleo joined");
+    CHECK(bob.line() == "* cleo joined");
+    ada.say("hello everybody");
+    CHECK(bob.line() == "<ada> hello everybody");
+    CHECK(cleo.line() == "<ada> hello everybody");
+    CHECK_MESSAGE(silence(ada) == "", "the speaker doesn't get the message");
+    bob.say("");
+    bob.say(" spaces  stay ");
+    CHECK_MESSAGE(ada.line() == "<bob>  spaces  stay ", "empty lines are ignored, everything else is passed on unchanged");
+    CHECK_MESSAGE(nameless.line(30) == "(nothing)", "a client without a name gets no chat messages");
+}
+
+TEST_CASE("rule 4: the commands") {
+    ChatServer s;
+    Person bob(s, "bob");
+    Person ada(s, "ada");
+    CHECK(bob.line() == "* ada joined");
+    bob.say("/who");
+    CHECK(bob.line() == "here: ada, bob");
+    bob.say("/msg ada psst, a secret");
+    CHECK(ada.line() == "[bob] psst, a secret");
+    bob.say("/msg nobody hi");
+    CHECK(bob.line() == "no such user nobody");
+    for (std::string bad : {"/", "/dance", "/msg", "/msg ada", "/msg ada ", "/whoever"}) {
+        CAPTURE(bad);
+        bob.say(bad);
+        CHECK(bob.line() == "bad command");
+    }
+    CHECK_MESSAGE(silence(ada) == "", "commands are not chat messages");
+    bob.say("/quit");
+    CHECK(bob.line() == "(closed)");
+    CHECK(ada.line() == "* bob left");
+}
+
+TEST_CASE("rule 5: leaving") {
+    ChatServer s;
+    Person ada(s, "ada");
+    {
+        Person bob(s, "bob");
+        CHECK(ada.line() == "* bob joined");
+        Person nameless(s);
+        nameless.line();
+        bob.say("bye");
+    }
+    CHECK_MESSAGE(ada.line() == "<bob> bye", "the last words count, even when the client has gone already");
+    CHECK(ada.line() == "* bob left");
+    turn_until_clients(s, 1);
+    CHECK(s.clients() == 1);
+    CHECK_MESSAGE(silence(ada) == "", "somebody without a name leaves silently");
+    Person bob(s, "bob");
+    CHECK_MESSAGE(ada.line() == "* bob joined", "the name is free again");
+}
+
+TEST_CASE("rule 6: lines may arrive in pieces, several at once, and with \\r\\n") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person bob(s);
+    bob.line();
+    bob.raw("b");
+    for (int i = 0; i < 5; ++i) s.run_once(2);
+    bob.raw("ob\r\none\r\ntwo\nthr");
+    CHECK(bob.line() == "welcome bob");
+    CHECK(ada.line() == "* bob joined");
+    CHECK(ada.line() == "<bob> one");
+    CHECK(ada.line() == "<bob> two");
+    bob.raw("ee\n");
+    CHECK(ada.line() == "<bob> three");
+}
+
+TEST_CASE("nothing after /quit is handled") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person bob(s, "bob");
+    CHECK(ada.line() == "* bob joined");
+    bob.raw("/quit\nghost message\n");
+    CHECK(ada.line() == "* bob left");
+    CHECK(silence(ada) == "");
+}
+
+TEST_CASE("rule 7: an endless line") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person bob(s, "bob");
+    CHECK(ada.line() == "* bob joined");
+    std::string longest(ChatServer::max_line, 'x');
+    bob.say(longest);
+    CHECK_MESSAGE(ada.line() == "<bob> " + longest, "exactly max_line characters are allowed");
+    bob.raw(std::string(2 * ChatServer::max_line, 'y'));
+    CHECK(ada.line() == "* bob left");
+    turn_until_clients(s, 1);
+    CHECK(s.clients() == 1);
+}
+
+TEST_CASE("rule 7: somebody who never reads doesn't stop the others") {
+    ChatServer s;
+    Person ada(s, "ada");
+    Person sleepy(s, "sleepy");
+    Person bob(s, "bob");
+    CHECK(ada.line() == "* sleepy joined");
+    CHECK(ada.line() == "* bob joined");
+    std::string text(500, 'z');
+    bool left = false;
+    auto end = Clock::now() + std::chrono::seconds(6);
+    for (int i = 0; i < 60'000 && !left && Clock::now() < end; ++i) {
+        ada.say(text);
+        s.run_once(0);
+        if (i % 20 != 0) continue;
+        bob.pull();
+        bob.received.clear();
+        ada.pull();
+        left = ada.received.find("* sleepy left\n") != std::string::npos;
+    }
+    CHECK_MESSAGE(left, "megabytes wait for a client that doesn't read, and it is still here");
+    ada.received.clear();
+    ada.say("/msg bob are you there?");
+    std::string l;
+    for (int i = 0; i < 100'000 && (l = bob.line()) != "[ada] are you there?"; ++i)
+        if (l == "(nothing)" || l == "(closed)") break;
+    CHECK(l == "[ada] are you there?");
+}
+
+TEST_CASE("an idle server sleeps") {
+    ChatServer s;
+    Person ada(s, "ada");
+    auto start = Clock::now();
+    for (int i = 0; i < 5; ++i) s.run_once(30);
+    CHECK_MESSAGE(Clock::now() - start >= std::chrono::milliseconds(100), "nothing to do, but poll returns at once: a busy loop");
+}
+-- exercises/22_networking/12_chat_server/net.hpp --
+// Socket helpers from the earlier exercises, so you can concentrate on the new idea.
+// You don't edit this file.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) {
+    throw std::system_error(errno, std::generic_category(), what);
+}
+
+// Owns one file descriptor and closes it exactly once.
+class Socket {
+public:
+    Socket() = default;
+    explicit Socket(int fd) : fd_(fd) {}
+    Socket(Socket&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Socket& operator=(Socket&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Socket() { close(); }
+
+    int fd() const { return fd_; }
+    explicit operator bool() const { return fd_ >= 0; }
+    void close() {
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+
+private:
+    int fd_ = -1;
+};
+
+inline sockaddr_in loopback(std::uint16_t port) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+inline std::uint16_t local_port(int fd) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &n) != 0) fail("getsockname");
+    return ntohs(a.sin_port);
+}
+
+inline void set_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) fail("fcntl");
+}
+
+// Blocking reads and writes give up after this time (with EAGAIN).
+inline void set_timeout(int fd, int milliseconds) {
+    timeval t{};
+    t.tv_sec = milliseconds / 1000;
+    t.tv_usec = (milliseconds % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+
+// Listens on 127.0.0.1. Port 0 lets the system choose: see local_port().
+inline Socket listen_tcp(std::uint16_t port = 0) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    int on = 1;
+    ::setsockopt(s.fd(), SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    auto a = loopback(port);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    if (::listen(s.fd(), 64) != 0) fail("listen");
+    return s;
+}
+
+inline Socket connect_tcp(std::uint16_t port, int timeout_ms = 3000) {
+    Socket s(::socket(AF_INET, SOCK_STREAM, 0));
+    if (!s) fail("socket");
+    set_timeout(s.fd(), timeout_ms);
+    auto a = loopback(port);
+    if (::connect(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("connect");
+    return s;
+}
+
+inline Socket udp_socket() {
+    Socket s(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (!s) fail("socket");
+    auto a = loopback(0);
+    if (::bind(s.fd(), reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) fail("bind");
+    return s;
+}
+
+inline void send_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = ::send(fd, data.data(), data.size(), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) fail("send");
+        data.remove_prefix(static_cast<std::size_t>(n));
+    }
+}
+
+// Reads up to and including the next '\n'. Returns what it has when the other
+// side closes, or when nothing comes for the socket's timeout.
+inline std::string read_line(int fd) {
+    std::string line;
+    char c;
+    while (line.empty() || line.back() != '\n') {
+        ssize_t n = ::recv(fd, &c, 1, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        line += c;
+    }
+    return line;
+}
+
+}  // namespace net

@@ -1,0 +1,1870 @@
+-- exercises/34_low_latency/01_latency_histogram/latency_histogram.hpp --
+// latency_histogram: The average hides the pain
+//
+// 990 requests take 1 ms and 10 take 1 second. The average is 11 ms, which not one
+// single request needed. Engineers look at PERCENTILES instead: "p99 = 1 ms" means
+// that 99% of the requests took 1 ms or less. The slow end is called the TAIL.
+//
+// To find a percentile you could store and sort all measurements. In a trading
+// system that takes a million of them per second, that is too slow and too much.
+// So one counts in BUCKETS, whose width grows with the value. Small values are
+// exact, big ones have a small RELATIVE error:
+//
+//     values      0 ... 63     64 ... 127     128 ... 255     256 ... 511
+//     width       1            2              4               8
+//     buckets     64           32             32              32
+//
+// 1 hour has more nanoseconds than 1 microsecond, but both need just 32 buckets for
+// each doubling. All 64-bit numbers together fit into 64 + 58 * 32 buckets. The
+// famous HdrHistogram library works like this.
+//
+// YOUR TASK: complete the class.
+//   - `bucket_of` is the index of a value, `highest_in` the biggest value that falls
+//     into a bucket. For a value >= 64, look at the position of its highest 1: that
+//     bit and the 5 bits after it choose the bucket.
+//   - `record` counts a value. No loops, no allocations.
+//   - `percentile(p)`, 0 < p <= 100: the smallest bucket so that at least p percent
+//     of all values are in it or below it. Return its highest value, but never more
+//     than `max()`. 0 if nothing was recorded.
+//   - `merge` adds another histogram, for example that of another thread.
+//
+// Check it:  ./cppling check latency_histogram
+// Stuck?     ./cppling hint latency_histogram
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+class LatencyHistogram {
+public:
+    static constexpr std::size_t bucket_count = 64 + 58 * 32;
+
+    static constexpr std::size_t bucket_of(std::uint64_t value) noexcept {
+        (void)value;
+        return 0;  // TODO
+    }
+
+    static constexpr std::uint64_t highest_in(std::size_t bucket) noexcept {
+        (void)bucket;
+        return 0;  // TODO
+    }
+
+    void record(std::uint64_t value) noexcept {
+        (void)value;  // TODO
+    }
+
+    std::uint64_t percentile(double p) const noexcept {
+        (void)p;
+        return 0;  // TODO
+    }
+
+    void merge(const LatencyHistogram& other) noexcept {
+        (void)other;  // TODO
+    }
+
+    std::uint64_t count() const noexcept { return count_; }
+    std::uint64_t max() const noexcept { return max_; }
+
+private:
+    std::array<std::uint64_t, bucket_count> counts_{};
+    std::uint64_t count_ = 0;
+    std::uint64_t max_ = 0;
+};
+-- exercises/34_low_latency/01_latency_histogram/latency_histogram_test.cpp --
+#include "latency_histogram.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <random>
+#include <vector>
+
+using H = LatencyHistogram;
+
+TEST_CASE("values below 64 have their own bucket") {
+    for (std::uint64_t v = 0; v < 64; ++v) {
+        CAPTURE(v);
+        CHECK(H::bucket_of(v) == v);
+        CHECK(H::highest_in(v) == v);
+    }
+}
+
+TEST_CASE("from 64 on, buckets become wider") {
+    CHECK(H::bucket_of(64) == 64);
+    CHECK(H::bucket_of(65) == 64);
+    CHECK(H::bucket_of(66) == 65);
+    CHECK(H::bucket_of(127) == 95);
+    CHECK(H::bucket_of(128) == 96);
+    CHECK(H::bucket_of(131) == 96);
+    CHECK(H::bucket_of(132) == 97);
+    CHECK(H::highest_in(64) == 65);
+    CHECK(H::highest_in(96) == 131);
+}
+
+TEST_CASE("the buckets cover all numbers without holes") {
+    std::uint64_t next = 0;
+    for (std::size_t b = 0; b < H::bucket_count; ++b) {
+        CAPTURE(b);
+        REQUIRE_MESSAGE(H::bucket_of(next) == b, "the first value of this bucket is ", next);
+        const std::uint64_t highest = H::highest_in(b);
+        REQUIRE(highest >= next);
+        REQUIRE(H::bucket_of(highest) == b);
+        next = highest + 1;
+    }
+    CHECK_MESSAGE(next == 0, "the last bucket should end at the biggest 64-bit number");
+}
+
+TEST_CASE("an empty histogram answers 0") {
+    const H h;
+    CHECK(h.percentile(50) == 0);
+    CHECK(h.count() == 0);
+}
+
+TEST_CASE("percentiles of small numbers are exact") {
+    H h;
+    for (std::uint64_t v = 1; v <= 50; ++v) h.record(v);
+    CHECK(h.count() == 50);
+    CHECK(h.percentile(50) == 25);
+    CHECK(h.percentile(90) == 45);
+    CHECK(h.percentile(99) == 50);
+    CHECK(h.percentile(100) == 50);
+    CHECK_MESSAGE(h.percentile(0.001) == 1, "the answer is at least the smallest value");
+}
+
+TEST_CASE("the tail becomes visible") {
+    H h;
+    for (int i = 0; i < 990; ++i) h.record(1'000);
+    for (int i = 0; i < 10; ++i) h.record(1'000'000);
+    CHECK(h.percentile(50) <= 1'032);
+    CHECK_MESSAGE(h.percentile(99) <= 1'032, "exactly 99% of the values are 1000");
+    CHECK_MESSAGE(h.percentile(99.1) == 1'000'000, "never report more than the maximum");
+    CHECK(h.max() == 1'000'000);
+}
+
+TEST_CASE("the error is at most 1/32, and never makes things look better") {
+    std::mt19937_64 rng(1);
+    H h;
+    std::vector<std::uint64_t> all;
+    for (int i = 0; i < 20'000; ++i) {
+        const std::uint64_t v = rng() >> (rng() % 60);  // all sizes
+        all.push_back(v);
+        h.record(v);
+    }
+    std::sort(all.begin(), all.end());
+    for (double p : {1.0, 10.0, 50.0, 75.0, 90.0, 99.0, 100.0}) {
+        const auto rank = static_cast<std::size_t>(std::ceil(p * 20'000 / 100.0));
+        const std::uint64_t exact = all[rank - 1];
+        const std::uint64_t got = h.percentile(p);
+        CAPTURE(p);
+        CHECK(got >= exact);
+        CHECK(got - exact <= exact / 32);
+    }
+}
+
+TEST_CASE("histograms can be merged") {
+    H a, b;
+    for (int i = 0; i < 60; ++i) a.record(10);
+    for (int i = 0; i < 40; ++i) b.record(5'000);
+    a.merge(b);
+    CHECK(a.count() == 100);
+    CHECK(a.max() == 5'000);
+    CHECK(a.percentile(60) == 10);
+    CHECK(a.percentile(61) == 5'000);
+    b.merge(H{});
+    CHECK(b.count() == 40);
+}
+
+TEST_CASE("the biggest number is allowed") {
+    H h;
+    h.record(std::numeric_limits<std::uint64_t>::max());
+    CHECK(h.percentile(50) == std::numeric_limits<std::uint64_t>::max());
+}
+-- exercises/34_low_latency/02_fixed_point_prices/fixed_point_prices.hpp --
+// fixed_point_prices: Bug hunt: the missing cent
+//
+// 0.1 has no exact form in a double. So 0.1 + 0.2 is not 0.3, and a price of 1.15
+// may turn into 1.1499999. For money this is not acceptable: books must balance to
+// the last cent, and two computers must agree if a price is EQUAL to a limit.
+//
+// Exchanges therefore use whole numbers. They count in small units, here one
+// ten-thousandth of a dollar:
+//
+//     "101.25"  ->  1012500        "0.0001"  ->  1        "-3.5"  ->  -35000
+//
+// Adding and comparing is then exact, and also fast. This is called FIXED POINT.
+// Prices often have a TICK as well, the smallest allowed step. With a tick of 0.05
+// there may be orders at 10.00 and 10.05, but not at 10.03.
+//
+// YOUR TASK: the functions below went through a double on their way, and also have
+// some mistakes with negative numbers. Repair them.
+//   - `parse_price`: an optional '-', at least one digit, then optionally a point and
+//     1 to 4 digits. Anything else, or a number that doesn't fit, gives nullopt.
+//   - `format_price`: with at least 2 and at most 4 digits after the point: "3.50",
+//     "0.0001", "-0.25".
+//   - `round_down` and `round_up`: to a multiple of the tick, towards minus and plus
+//     infinity. A buyer must never pay more than intended, a seller never get less.
+//
+// Check it:  ./cppling check fixed_point_prices
+// Stuck?     ./cppling hint fixed_point_prices
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <format>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+
+using Price = std::int64_t;  // in units of 1/10000
+inline constexpr Price price_scale = 10'000;
+
+inline std::optional<Price> parse_price(std::string_view text) {
+    const std::string copy(text);
+    char* end = nullptr;
+    const double value = std::strtod(copy.c_str(), &end);
+    if (end == copy.c_str()) return std::nullopt;
+    return static_cast<Price>(value * price_scale);
+}
+
+inline std::string format_price(Price price) {
+    return std::format("{:.2f}", static_cast<double>(price) / price_scale);
+}
+
+// tick > 0
+constexpr Price round_down(Price price, Price tick) {
+    return price / tick * tick;
+}
+
+constexpr Price round_up(Price price, Price tick) {
+    return price / tick * tick + tick;
+}
+-- exercises/34_low_latency/02_fixed_point_prices/fixed_point_prices_test.cpp --
+#include "fixed_point_prices.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+Price parsed(const std::string& text) {
+    const auto p = parse_price(text);
+    REQUIRE_MESSAGE(p.has_value(), "\"", text, "\" is a good price");
+    return *p;
+}
+}  // namespace
+
+TEST_CASE("prices are parsed exactly") {
+    CHECK(parsed("101.25") == 1'012'500);
+    CHECK(parsed("7") == 70'000);
+    CHECK(parsed("0.0001") == 1);
+    CHECK(parsed("1.15") == 11'500);
+    CHECK(parsed("0.0003") == 3);
+    CHECK(parsed("-3.5") == -35'000);
+    CHECK(parsed("-0.25") == -2'500);
+    CHECK(parsed("007.10") == 71'000);
+}
+
+TEST_CASE("every price from 0.0000 to 9.9999 survives") {
+    int wrong = 0;
+    std::string example;
+    for (Price p = 0; p < 100'000; ++p) {
+        std::string digits = std::to_string(100'000 + p).substr(1);
+        const std::string text = digits.substr(0, 1) + "." + digits.substr(1);
+        if (parse_price(text) != p) {
+            if (wrong++ == 0) example = text;
+        }
+    }
+    CHECK_MESSAGE(wrong == 0, wrong, " prices come out wrong, the first one is ", example);
+}
+
+TEST_CASE("text that is not a price is refused") {
+    for (const std::string& text : std::vector<std::string>{"", "-", ".", "abc", "1.", ".5", "1.2.3", "1.23456", "1,50", " 1", "1 ", "1e5", "--1", "+1",
+                             "0x10", "nan", "inf", "12abc"}) {
+        CAPTURE(text);
+        CHECK_FALSE(parse_price(text).has_value());
+    }
+}
+
+TEST_CASE("numbers that don't fit are refused") {
+    CHECK(parsed("922337203685477.5807") == std::numeric_limits<Price>::max());
+    CHECK(parsed("-922337203685477.5808") == std::numeric_limits<Price>::min());
+    CHECK_FALSE(parse_price("922337203685477.5808").has_value());
+    CHECK_FALSE(parse_price("-922337203685477.5809").has_value());
+    CHECK_FALSE(parse_price("99999999999999999999999").has_value());
+}
+
+TEST_CASE("prices are written with 2 to 4 digits") {
+    CHECK(format_price(1'012'500) == "101.25");
+    CHECK(format_price(35'000) == "3.50");
+    CHECK(format_price(0) == "0.00");
+    CHECK(format_price(1) == "0.0001");
+    CHECK(format_price(12'340) == "1.234");
+    CHECK(format_price(10'010) == "1.001");
+}
+
+TEST_CASE("the sign is never lost") {
+    CHECK(format_price(-2'500) == "-0.25");
+    CHECK(format_price(-35'001) == "-3.5001");
+    CHECK(format_price(std::numeric_limits<Price>::min()) == "-922337203685477.5808");
+}
+
+TEST_CASE("big prices keep all their digits") {
+    CHECK(format_price(9'007'199'254'740'993) == "900719925474.0993");
+}
+
+TEST_CASE("rounding to a tick") {
+    const Price tick = 500;  // 0.05
+    CHECK(round_down(100'300, tick) == 100'000);
+    CHECK(round_up(100'300, tick) == 100'500);
+    CHECK_MESSAGE(round_down(100'500, tick) == 100'500, "a price on a tick stays where it is");
+    CHECK_MESSAGE(round_up(100'500, tick) == 100'500, "a price on a tick stays where it is");
+    CHECK(round_up(0, tick) == 0);
+}
+
+TEST_CASE("rounding below zero keeps its direction") {
+    CHECK_MESSAGE(round_down(-300, 500) == -500, "down means towards minus infinity");
+    CHECK_MESSAGE(round_up(-300, 500) == 0, "up means towards plus infinity");
+    CHECK(round_down(-1'000, 500) == -1'000);
+    CHECK(round_up(-1'000, 500) == -1'000);
+    CHECK(round_up(-1'200, 500) == -1'000);
+}
+-- exercises/34_low_latency/03_market_feed/market_feed.hpp --
+// market_feed: A million messages per second
+//
+// An exchange tells everybody what happens, in a tight stream of binary messages.
+// JSON would be ten times bigger and much slower. All numbers are big endian. This
+// format is a small sister of ITCH, the feed of the Nasdaq:
+//
+//     every message:   length (2 bytes) | type (1 byte) | body
+//                      the length counts the type and the body
+//
+//     'A'  add order   id (8) | side 'B' or 'S' (1) | quantity (4) | symbol (8) | price (4)
+//     'X'  cancel      id (8) | quantity (4)
+//     'T'  time        nanoseconds since midnight (8)
+//
+// The symbol is filled up with spaces: "AAPL    ".
+//
+// Three habits make such a parser fast. ZERO COPY: the symbol is a string_view into
+// the network buffer. NO ALLOCATION. And NO VIRTUAL CALLS: the handler is a template
+// parameter, so the compiler can put its code right into the loop.
+//
+// The network cuts the stream wherever it likes. So a buffer often ends in the middle
+// of a message, and the caller has to keep the rest for the next time.
+//
+// YOUR TASK: complete `parse_feed`. For each complete message, call handler.on_add,
+// on_cancel or on_time. Return how many bytes were used by complete messages.
+//   - An incomplete message at the end is normal: stop in front of it.
+//   - Unknown types are skipped, so an old program survives new messages.
+//   - A known type may be LONGER than expected: a newer version has added fields at
+//     the end. Ignore them.
+//   - Throw FeedError for a length of 0, a known type that is too short, and a side
+//     that is neither B nor S.
+//
+// Check it:  ./cppling check market_feed
+// Stuck?     ./cppling hint market_feed
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+
+struct FeedError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+enum class Side : char { buy = 'B', sell = 'S' };
+
+struct AddOrder {
+    std::uint64_t id = 0;
+    Side side = Side::buy;
+    std::uint32_t quantity = 0;
+    std::string_view symbol;  // without the spaces, points into the buffer
+    std::uint32_t price = 0;
+};
+
+struct CancelOrder {
+    std::uint64_t id = 0;
+    std::uint32_t quantity = 0;
+};
+
+template <class Handler>
+std::size_t parse_feed(std::span<const std::byte> buffer, Handler&& handler) {
+    (void)buffer, (void)handler;
+    return 0;  // TODO
+}
+-- exercises/34_low_latency/03_market_feed/market_feed_test.cpp --
+#include "market_feed.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include <new>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+int allocations = 0;
+}
+void* operator new(std::size_t n) {
+    ++allocations;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+namespace {
+// Builds the bytes of a feed.
+struct Feed {
+    std::vector<std::byte> bytes;
+
+    void number(std::uint64_t v, int size) {
+        for (int i = size - 1; i >= 0; --i) bytes.push_back(static_cast<std::byte>(v >> (8 * i)));
+    }
+    void text(std::string_view s) {
+        for (char c : s) bytes.push_back(static_cast<std::byte>(c));
+    }
+    Feed& add(std::uint64_t id, char side, std::uint32_t qty, std::string_view symbol8, std::uint32_t price,
+              std::string_view extra = "") {
+        number(26 + extra.size(), 2);
+        text("A");
+        number(id, 8);
+        text(std::string_view(&side, 1));
+        number(qty, 4);
+        text(symbol8);
+        number(price, 4);
+        text(extra);
+        return *this;
+    }
+    Feed& cancel(std::uint64_t id, std::uint32_t qty) {
+        number(13, 2);
+        text("X");
+        number(id, 8);
+        number(qty, 4);
+        return *this;
+    }
+    Feed& time(std::uint64_t ns) {
+        number(9, 2);
+        text("T");
+        number(ns, 8);
+        return *this;
+    }
+    Feed& raw(std::string_view type_and_body) {
+        number(type_and_body.size(), 2);
+        text(type_and_body);
+        return *this;
+    }
+};
+
+struct Recorder {
+    std::vector<AddOrder> adds;
+    std::vector<CancelOrder> cancels;
+    std::vector<std::uint64_t> times;
+    void on_add(const AddOrder& a) { adds.push_back(a); }
+    void on_cancel(const CancelOrder& c) { cancels.push_back(c); }
+    void on_time(std::uint64_t t) { times.push_back(t); }
+};
+}  // namespace
+
+TEST_CASE("each kind of message arrives with all its fields") {
+    Feed feed;
+    feed.time(34'200'000'000'000).add(0x0102030405060708, 'B', 500, "AAPL    ", 1'892'300).cancel(77, 0xFFFFFFFE);
+    Recorder r;
+    CHECK_MESSAGE(parse_feed(feed.bytes, r) == feed.bytes.size(), "everything is complete, so everything is used");
+    CHECK(r.times == std::vector<std::uint64_t>{34'200'000'000'000});
+    REQUIRE(r.adds.size() == 1);
+    CHECK(r.adds[0].id == 0x0102030405060708);
+    CHECK((r.adds[0].side == Side::buy));
+    CHECK(r.adds[0].quantity == 500);
+    CHECK(r.adds[0].symbol == "AAPL");
+    CHECK(r.adds[0].price == 1'892'300);
+    REQUIRE(r.cancels.size() == 1);
+    CHECK(r.cancels[0].id == 77);
+    CHECK_MESSAGE(r.cancels[0].quantity == 0xFFFFFFFE, "bytes above 0x7f must not become negative");
+}
+
+TEST_CASE("symbols of every length") {
+    Feed feed;
+    feed.add(1, 'S', 1, "LONGNAME", 1).add(2, 'S', 1, "A       ", 1).add(3, 'S', 1, "BRK B   ", 1).add(4, 'S', 1, "        ", 1);
+    Recorder r;
+    parse_feed(feed.bytes, r);
+    REQUIRE(r.adds.size() == 4);
+    CHECK((r.adds[0].side == Side::sell));
+    CHECK(r.adds[0].symbol == "LONGNAME");
+    CHECK(r.adds[1].symbol == "A");
+    CHECK(r.adds[2].symbol == "BRK B");
+    CHECK(r.adds[3].symbol == "");
+}
+
+TEST_CASE("the symbol is not a copy") {
+    Feed feed;
+    feed.add(1, 'B', 1, "MSFT    ", 1);
+    Recorder r;
+    parse_feed(feed.bytes, r);
+    REQUIRE(r.adds.size() == 1);
+    CHECK_MESSAGE(static_cast<const void*>(r.adds[0].symbol.data()) == static_cast<const void*>(feed.bytes.data() + 16),
+                  "the string_view should point into the buffer");
+}
+
+TEST_CASE("an incomplete message stays for the next time") {
+    Feed feed;
+    feed.cancel(1, 10).add(2, 'B', 5, "IBM     ", 9);
+    for (std::size_t n = 0; n < feed.bytes.size(); ++n) {
+        CAPTURE(n);
+        // Exactly n bytes on the heap, so that the sanitizer sees each byte too far.
+        const auto part = std::make_unique<std::byte[]>(n + 1);
+        for (std::size_t i = 0; i < n; ++i) part[i + 1] = feed.bytes[i];
+        Recorder r;
+        const std::size_t used = parse_feed(std::span<const std::byte>(part.get() + 1, n), r);
+        CHECK(used == (n < 15 ? 0u : 15u));
+        CHECK(r.cancels.size() == (n < 15 ? 0u : 1u));
+        CHECK(r.adds.empty());
+    }
+}
+
+TEST_CASE("messages from the future are survived") {
+    Feed feed;
+    feed.raw("Zwhatever").raw("Q").add(5, 'B', 6, "NVDA    ", 7, "new field").cancel(8, 9);
+    Recorder r;
+    CHECK(parse_feed(feed.bytes, r) == feed.bytes.size());
+    REQUIRE(r.adds.size() == 1);
+    CHECK(r.adds[0].price == 7);
+    REQUIRE(r.cancels.size() == 1);
+    CHECK(r.cancels[0].id == 8);
+}
+
+TEST_CASE("broken messages throw") {
+    Recorder r;
+    CHECK_THROWS_AS(parse_feed(Feed{}.raw("").bytes, r), FeedError);
+    CHECK_THROWS_AS(parse_feed(Feed{}.raw("X12345678901").bytes, r), FeedError);
+    CHECK_THROWS_AS(parse_feed(Feed{}.raw("T1234567").bytes, r), FeedError);
+    CHECK_THROWS_AS(parse_feed(Feed{}.raw("A123").bytes, r), FeedError);
+    CHECK_THROWS_AS(parse_feed(Feed{}.add(1, 'b', 1, "X       ", 1).bytes, r), FeedError);
+    CHECK(r.adds.empty());
+}
+
+TEST_CASE("parsing allocates nothing") {
+    struct Sum {
+        std::uint64_t total = 0;
+        void on_add(const AddOrder& a) { total += a.quantity; }
+        void on_cancel(const CancelOrder& c) { total -= c.quantity; }
+        void on_time(std::uint64_t) {}
+    } sum;
+    Feed feed;
+    for (int i = 0; i < 1000; ++i) feed.time(1).add(1, 'B', 10, "SYMBOL  ", 1).cancel(1, 3);
+    const int before = allocations;
+    parse_feed(feed.bytes, sum);
+    const int used = allocations - before;
+    CHECK(sum.total == 7000);
+    CHECK(used == 0);
+}
+-- exercises/34_low_latency/04_spsc_cached_ring/spsc_cached_ring.hpp --
+// spsc_cached_ring: The fastest way between two threads
+//
+// One thread receives market data, another one makes decisions. Between them is a
+// ring buffer for a Single Producer and a Single Consumer:
+//
+//            head_ (consumer)      tail_ (producer)
+//               v                     v
+//     [   ][   ][ A ][ B ][ C ][ D ][   ][   ]       tail_ - head_ = 4 elements
+//
+// The queue below is correct. But look at what the processor has to do. Every core has
+// its own cache, and memory moves between cores in lines of 64 bytes. If one core
+// writes a line, the others lose their copy, and must fetch it again. This takes about
+// 100 ns, longer than everything else in `push` together.
+//
+//   Problem 1: head_ and tail_ lie on the same line, so the two threads take it from
+//              each other all the time, although neither writes the other's index.
+//              This is FALSE SHARING.
+//   Problem 2: each push reads head_, which the consumer has just changed. But the
+//              producer doesn't need the newest value! If there was room for 500
+//              elements a moment ago, there still is: the consumer only makes more.
+//
+// YOUR TASK: make the queue fast. The tests count.
+//   - Put data of the producer and data of the consumer at least 64 bytes apart.
+//   - Let each side keep its own copy of the OTHER index. Load the real one, with
+//     memory_order_acquire, only if the copy says "full" or "empty".
+//   - Keep the template parameter `Atomic`: the tests use it to count the loads.
+//
+// Check it:  ./cppling check spsc_cached_ring
+// Stuck?     ./cppling hint spsc_cached_ring
+
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstddef>
+#include <utility>
+
+template <class T, std::size_t Capacity, template <class> class Atomic = std::atomic>
+class SpscRing {
+    static_assert(std::has_single_bit(Capacity), "the capacity must be a power of two");
+
+public:
+    // Only the producer thread may call this. false if the queue is full.
+    bool push(T value) {
+        const std::size_t tail = tail_.load(std::memory_order_relaxed);
+        if (tail - head_.load(std::memory_order_acquire) == Capacity) return false;
+        slots_[tail & (Capacity - 1)] = std::move(value);
+        tail_.store(tail + 1, std::memory_order_release);
+        return true;
+    }
+
+    // Only the consumer thread may call this. false if the queue is empty.
+    bool pop(T& out) {
+        const std::size_t head = head_.load(std::memory_order_relaxed);
+        if (head == tail_.load(std::memory_order_acquire)) return false;
+        out = std::move(slots_[head & (Capacity - 1)]);
+        head_.store(head + 1, std::memory_order_release);
+        return true;
+    }
+
+private:
+    Atomic<std::size_t> head_{0};  // the next to read, written by the consumer
+    Atomic<std::size_t> tail_{0};  // the next to write, written by the producer
+    std::array<T, Capacity> slots_{};
+};
+-- exercises/34_low_latency/04_spsc_cached_ring/spsc_cached_ring_test.cpp --
+#include "spsc_cached_ring.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+// Works like std::atomic, but counts the expensive loads and knows its address. The
+// counters are only used in tests with one thread.
+long acquire_loads = 0;
+std::vector<std::uintptr_t> addresses;
+
+template <class T>
+class CountingAtomic {
+public:
+    CountingAtomic(T v = T{}) : value_(v) { addresses.push_back(reinterpret_cast<std::uintptr_t>(this)); }
+    T load(std::memory_order order = std::memory_order_seq_cst) const {
+        if (order != std::memory_order_relaxed) ++acquire_loads;
+        return value_.load(order);
+    }
+    void store(T v, std::memory_order order = std::memory_order_seq_cst) { value_.store(v, order); }
+
+private:
+    std::atomic<T> value_;
+};
+}  // namespace
+
+TEST_CASE("first in, first out") {
+    SpscRing<std::string, 4> ring;
+    std::string out;
+    CHECK_FALSE(ring.pop(out));
+    CHECK(ring.push("a"));
+    CHECK(ring.push("b"));
+    CHECK(ring.pop(out));
+    CHECK(out == "a");
+    CHECK(ring.pop(out));
+    CHECK(out == "b");
+    CHECK_FALSE(ring.pop(out));
+}
+
+TEST_CASE("a full ring refuses, and accepts again after a pop") {
+    SpscRing<int, 4> ring;
+    int out = 0;
+    for (int round = 0; round < 10; ++round) {
+        CAPTURE(round);
+        for (int i = 0; i < 4; ++i) CHECK(ring.push(i));
+        CHECK_FALSE(ring.push(99));
+        CHECK(ring.pop(out));
+        CHECK(out == 0);
+        CHECK(ring.push(4));
+        CHECK_FALSE(ring.push(99));
+        for (int i = 1; i <= 4; ++i) {
+            CHECK(ring.pop(out));
+            CHECK(out == i);
+        }
+        CHECK_FALSE(ring.pop(out));
+    }
+}
+
+TEST_CASE("nothing is lost or mixed up between two threads") {
+    constexpr int n = 200'000;
+    SpscRing<int, 1024> ring;
+    std::thread producer([&] {
+        for (int i = 0; i < n; ++i)
+            while (!ring.push(i)) std::this_thread::yield();
+    });
+    int wrong = 0;
+    for (int expected = 0; expected < n; ++expected) {
+        int value = -1;
+        while (!ring.pop(value)) std::this_thread::yield();
+        if (value != expected) ++wrong;
+    }
+    producer.join();
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("the index of the other side is rarely loaded") {
+    SpscRing<int, 1024, CountingAtomic> ring;
+    acquire_loads = 0;
+    for (int i = 0; i < 1000; ++i) REQUIRE(ring.push(i));
+    const long by_push = acquire_loads;
+    acquire_loads = 0;
+    int out = 0;
+    for (int i = 0; i < 1000; ++i) REQUIRE(ring.pop(out));
+    const long by_pop = acquire_loads;
+    CHECK_MESSAGE(by_push <= 5, "1000 pushes loaded an index of the other thread ", by_push, " times");
+    CHECK_MESSAGE(by_pop <= 5, "1000 pops loaded an index of the other thread ", by_pop, " times");
+}
+
+TEST_CASE("the two sides don't share a cache line") {
+    addresses.clear();
+    const auto ring = std::make_unique<SpscRing<int, 8, CountingAtomic>>();
+    REQUIRE_MESSAGE(addresses.size() == 2, "there should be two atomic indexes");
+    const auto distance = addresses[0] < addresses[1] ? addresses[1] - addresses[0] : addresses[0] - addresses[1];
+    CHECK_MESSAGE(distance >= 64, "the two indexes are only ", distance, " bytes apart");
+}
+-- exercises/34_low_latency/05_order_pool/order_pool.hpp --
+// order_pool: No memory requests on the hot path
+//
+// The code that runs for every message is called the HOT PATH. `new` has no place
+// there. It is usually quick, but sometimes it needs a lock, or asks the operating
+// system, and then one order waits 1000 times longer than the others. Trading systems
+// get all their memory in the morning and don't ask again until the evening.
+//
+// The typical building block is a POOL: an array of nodes, made once. Nodes that are
+// not in use form a chain, the FREE LIST. The nodes in use form another chain, the
+// queue. Links are indexes into the array:
+//
+//     nodes     0     1     2     3     4
+//               C     -     A     B     -
+//     queue     2 -> 3 -> 0                 (first to last)
+//     free      1 -> 4
+//
+// Links in both directions, stored inside the nodes themselves, let you take any node
+// out in a few steps, without searching. Such a list is called INTRUSIVE.
+//
+// `OrderQueue` holds the orders that wait at one price: first come, first served. Most
+// orders are cancelled before they are ever filled, so `cancel` must be fast too.
+//
+// YOUR TASK: rewrite the inside. The behaviour stays the same.
+//   - Memory may only be allocated in the constructor. `push`, `pop` and `cancel`
+//     never allocate and contain no loops.
+//   - A Handle for an order that is gone must be refused, even if its place is in use
+//     again. You may choose what the two numbers in it mean.
+//
+// Check it:  ./cppling check order_pool
+// Stuck?     ./cppling hint order_pool
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <list>
+#include <map>
+#include <optional>
+
+struct Order {
+    std::uint64_t id = 0;
+    std::uint32_t quantity = 0;
+    bool operator==(const Order&) const = default;
+};
+
+struct Handle {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+};
+
+class OrderQueue {
+public:
+    explicit OrderQueue(std::uint32_t capacity) : capacity_(capacity) {}
+
+    // nullopt if the queue is full.
+    std::optional<Handle> push(const Order& order) {
+        if (orders_.size() == capacity_) return std::nullopt;
+        orders_.push_back(order);
+        const std::uint32_t number = next_number_++;
+        by_number_[number] = std::prev(orders_.end());
+        return Handle{number, 0};
+    }
+
+    // Removes and returns the oldest order.
+    std::optional<Order> pop() {
+        if (orders_.empty()) return std::nullopt;
+        const Order order = orders_.front();
+        by_number_.erase(by_number_.begin());
+        orders_.pop_front();
+        return order;
+    }
+
+    // Removes this order, wherever it is. false if it is gone already.
+    bool cancel(Handle h) {
+        const auto it = by_number_.find(h.slot);
+        if (it == by_number_.end()) return false;
+        orders_.erase(it->second);
+        by_number_.erase(it);
+        return true;
+    }
+
+    std::size_t size() const { return orders_.size(); }
+
+private:
+    std::size_t capacity_;
+    std::list<Order> orders_;
+    std::map<std::uint32_t, std::list<Order>::iterator> by_number_;
+    std::uint32_t next_number_ = 0;
+};
+-- exercises/34_low_latency/05_order_pool/order_pool_test.cpp --
+#include "order_pool.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <new>
+#include <optional>
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace {
+int allocations = 0;
+}
+void* operator new(std::size_t n) {
+    ++allocations;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+namespace {
+std::uint64_t next_id(OrderQueue& q) {
+    const auto order = q.pop();
+    return order ? order->id : 0;
+}
+Handle add(OrderQueue& q, std::uint64_t id) {
+    const auto h = q.push({id, 1});
+    REQUIRE_MESSAGE(h.has_value(), "there is room for order ", id);
+    return *h;
+}
+}  // namespace
+
+TEST_CASE("orders come out in the order they came in") {
+    OrderQueue q(4);
+    CHECK_FALSE(q.pop().has_value());
+    add(q, 1);
+    add(q, 2);
+    CHECK(q.size() == 2);
+    const auto first = q.pop();
+    REQUIRE(first.has_value());
+    CHECK((*first == Order{1, 1}));
+    CHECK(next_id(q) == 2);
+    CHECK_FALSE(q.pop().has_value());
+}
+
+TEST_CASE("a full queue refuses until there is room again") {
+    OrderQueue q(2);
+    add(q, 1);
+    add(q, 2);
+    CHECK_FALSE(q.push({3, 1}).has_value());
+    CHECK(next_id(q) == 1);
+    add(q, 4);
+    CHECK_FALSE(q.push({5, 1}).has_value());
+    CHECK(next_id(q) == 2);
+    CHECK(next_id(q) == 4);
+    OrderQueue nothing(0);
+    CHECK_FALSE(nothing.push({1, 1}).has_value());
+}
+
+TEST_CASE("orders can be cancelled at the front, in the middle and at the end") {
+    OrderQueue q(8);
+    std::vector<Handle> h;
+    for (std::uint64_t id = 1; id <= 5; ++id) h.push_back(add(q, id));
+    CHECK(q.cancel(h[2]));
+    CHECK(q.cancel(h[0]));
+    CHECK(q.cancel(h[4]));
+    CHECK(q.size() == 2);
+    add(q, 6);
+    CHECK(next_id(q) == 2);
+    CHECK(next_id(q) == 4);
+    CHECK(next_id(q) == 6);
+    CHECK(next_id(q) == 0);
+}
+
+TEST_CASE("cancelling the only order leaves a working queue") {
+    OrderQueue q(1);
+    for (std::uint64_t id = 1; id < 5; ++id) {
+        CHECK(q.cancel(add(q, id)));
+        CHECK(q.size() == 0);
+    }
+    add(q, 9);
+    CHECK(next_id(q) == 9);
+}
+
+TEST_CASE("an old handle never hits somebody else's order") {
+    OrderQueue q(1);
+    const Handle old = add(q, 1);
+    CHECK(next_id(q) == 1);
+    CHECK_FALSE_MESSAGE(q.cancel(old), "order 1 is gone");
+    const Handle fresh = add(q, 2);
+    CHECK_FALSE_MESSAGE(q.cancel(old), "this handle belongs to order 1, not to order 2");
+    CHECK(q.size() == 1);
+    CHECK(q.cancel(fresh));
+    CHECK_FALSE(q.cancel(fresh));
+    CHECK_FALSE(q.cancel(Handle{12'345, 0}));
+}
+
+TEST_CASE("a long random day gives the same result as a simple model") {
+    std::mt19937 rng(3);
+    OrderQueue q(50);
+    std::deque<std::uint64_t> model;
+    std::vector<std::pair<std::uint64_t, Handle>> handles;
+    for (std::uint64_t id = 1; id <= 20'000; ++id) {
+        const auto action = rng() % 5;
+        if (action < 3) {
+            const auto h = q.push({id, 1});
+            REQUIRE(h.has_value() == (model.size() < 50));
+            if (h) {
+                model.push_back(id);
+                handles.emplace_back(id, *h);
+            }
+        } else if (action == 3) {
+            const std::uint64_t expected = model.empty() ? 0 : model.front();
+            if (!model.empty()) model.pop_front();
+            REQUIRE(next_id(q) == expected);
+        } else if (!handles.empty()) {
+            const auto [victim, handle] = handles[handles.size() - 1 - rng() % std::min<std::size_t>(handles.size(), 80)];
+            const auto it = std::find(model.begin(), model.end(), victim);
+            REQUIRE(q.cancel(handle) == (it != model.end()));
+            if (it != model.end()) model.erase(it);
+        }
+        REQUIRE(q.size() == model.size());
+    }
+}
+
+TEST_CASE("after the constructor no memory is allocated") {
+    OrderQueue q(100);
+    const int before = allocations;
+    for (std::uint64_t round = 0; round < 100; ++round) {
+        const auto a = q.push({1, 1});
+        q.push({2, 1});
+        q.push({3, 1});
+        if (a) q.cancel(*a);
+        q.pop();
+    }
+    const int used = allocations - before;
+    CHECK(q.size() == 98);
+    CHECK_MESSAGE(used == 0, "the hot path allocated memory ", used, " times");
+}
+-- exercises/34_low_latency/06_order_book/order_book.hpp --
+// order_book: Who wants to buy, and for how much?
+//
+// The heart of every exchange is the ORDER BOOK. It holds the orders that found no
+// partner yet. BIDS want to buy, ASKS want to sell:
+//
+//          bids (buy)        asks (sell)
+//        qty    price       price    qty
+//        300    100.20      100.25   100      <- best bid and best ask
+//        150    100.15      100.30   500
+//        900    100.10      100.40    50
+//
+// All orders with the same price form a LEVEL. The best bid is the HIGHEST, the best ask
+// the LOWEST price. The gap between them is called the SPREAD.
+//
+// Traders receive the changes as a stream and build their own copy of the book. The
+// question asked most often is "what is the best price?", so it must be quick.
+//
+// YOUR TASK: complete `OrderBook`.
+//   - `add` returns false for an id that is in the book already or a quantity of 0.
+//   - `reduce` takes away part of the quantity of an order (a partial cancel or a
+//     trade). An order that reaches 0 or less leaves the book. false for an unknown id.
+//   - `cancel` removes an order. false for an unknown id.
+//   - A level without orders must disappear.
+//   - `best(side)` is the best level or nullopt, in constant time. `depth(side, n)`
+//     gives up to n levels, the best one first.
+// Orders on different sides are not matched here, that comes at the end of the chapter.
+//
+// Check it:  ./cppling check order_book
+// Stuck?     ./cppling hint order_book
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+using Price = std::int64_t;
+using OrderId = std::uint64_t;
+using Quantity = std::uint32_t;
+
+enum class Side { buy, sell };
+
+struct Level {
+    Price price = 0;
+    std::uint64_t quantity = 0;  // of all orders at this price together
+    std::uint32_t orders = 0;    // how many orders these are
+    bool operator==(const Level&) const = default;
+};
+
+class OrderBook {
+public:
+    bool add(OrderId id, Side side, Price price, Quantity quantity) {
+        (void)id, (void)side, (void)price, (void)quantity;
+        return false;  // TODO
+    }
+
+    bool reduce(OrderId id, Quantity by) {
+        (void)id, (void)by;
+        return false;  // TODO
+    }
+
+    bool cancel(OrderId id) {
+        (void)id;
+        return false;  // TODO
+    }
+
+    std::optional<Level> best(Side side) const {
+        (void)side;
+        return std::nullopt;  // TODO
+    }
+
+    std::vector<Level> depth(Side side, std::size_t n) const {
+        (void)side, (void)n;
+        return {};  // TODO
+    }
+
+private:
+    // TODO: which containers make these operations quick? Think about how the prices
+    // are sorted on each side.
+};
+-- exercises/34_low_latency/06_order_book/order_book_test.cpp --
+#include "order_book.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <random>
+#include <vector>
+
+namespace {
+void check_level(const std::optional<Level>& got, Level want) {
+    REQUIRE_MESSAGE(got.has_value(), "there should be a level at price ", want.price);
+    CHECK(got->price == want.price);
+    CHECK(got->quantity == want.quantity);
+    CHECK(got->orders == want.orders);
+}
+}  // namespace
+
+TEST_CASE("an empty book has no best price") {
+    const OrderBook book;
+    CHECK_FALSE(book.best(Side::buy).has_value());
+    CHECK_FALSE(book.best(Side::sell).has_value());
+    CHECK(book.depth(Side::buy, 5).empty());
+}
+
+TEST_CASE("the best bid is the highest, the best ask the lowest") {
+    OrderBook book;
+    CHECK(book.add(1, Side::buy, 10'015, 150));
+    CHECK(book.add(2, Side::buy, 10'020, 300));
+    CHECK(book.add(3, Side::buy, 10'010, 900));
+    CHECK(book.add(4, Side::sell, 10'030, 500));
+    CHECK(book.add(5, Side::sell, 10'025, 100));
+    check_level(book.best(Side::buy), {10'020, 300, 1});
+    check_level(book.best(Side::sell), {10'025, 100, 1});
+}
+
+TEST_CASE("orders with the same price are added up") {
+    OrderBook book;
+    book.add(1, Side::buy, 100, 4'000'000'000);
+    book.add(2, Side::buy, 100, 4'000'000'000);
+    check_level(book.best(Side::buy), {100, 8'000'000'000, 2});
+}
+
+TEST_CASE("depth lists the levels from the best one on") {
+    OrderBook book;
+    OrderId id = 0;
+    for (Price p : {3, 1, 2, 5, 4}) {
+        book.add(++id, Side::buy, p, 10);
+        book.add(++id, Side::sell, 10 + p, 20);
+    }
+    CHECK((book.depth(Side::buy, 3) == std::vector<Level>{{5, 10, 1}, {4, 10, 1}, {3, 10, 1}}));
+    CHECK((book.depth(Side::sell, 2) == std::vector<Level>{{11, 20, 1}, {12, 20, 1}}));
+    CHECK(book.depth(Side::sell, 100).size() == 5);
+    CHECK(book.depth(Side::sell, 0).empty());
+}
+
+TEST_CASE("cancelling the last order removes the level") {
+    OrderBook book;
+    book.add(1, Side::sell, 100, 10);
+    book.add(2, Side::sell, 100, 20);
+    book.add(3, Side::sell, 101, 30);
+    CHECK(book.cancel(1));
+    check_level(book.best(Side::sell), {100, 20, 1});
+    CHECK(book.cancel(2));
+    check_level(book.best(Side::sell), {101, 30, 1});
+    CHECK_FALSE_MESSAGE(book.cancel(2), "order 2 is gone already");
+    CHECK(book.cancel(3));
+    CHECK_FALSE(book.best(Side::sell).has_value());
+}
+
+TEST_CASE("orders can shrink") {
+    OrderBook book;
+    book.add(1, Side::buy, 100, 50);
+    book.add(2, Side::buy, 100, 10);
+    CHECK(book.reduce(1, 20));
+    check_level(book.best(Side::buy), {100, 40, 2});
+    CHECK(book.reduce(1, 30));
+    check_level(book.best(Side::buy), {100, 10, 1});
+    CHECK_FALSE(book.reduce(1, 1));
+    CHECK_FALSE(book.reduce(77, 1));
+}
+
+TEST_CASE("reducing by too much only takes what the order had") {
+    OrderBook book;
+    book.add(1, Side::buy, 100, 50);
+    book.add(2, Side::buy, 100, 10);
+    CHECK(book.reduce(2, 4'000'000'000));
+    check_level(book.best(Side::buy), {100, 50, 1});
+}
+
+TEST_CASE("bad orders change nothing") {
+    OrderBook book;
+    CHECK(book.add(1, Side::buy, 100, 50));
+    CHECK_FALSE_MESSAGE(book.add(1, Side::sell, 200, 5), "the id 1 is in use");
+    CHECK_FALSE_MESSAGE(book.add(2, Side::buy, 100, 0), "an order for nothing");
+    check_level(book.best(Side::buy), {100, 50, 1});
+    CHECK_FALSE(book.best(Side::sell).has_value());
+    CHECK_FALSE(book.cancel(2));
+    CHECK(book.cancel(1));
+    CHECK_MESSAGE(book.add(1, Side::sell, 200, 5), "after the cancel the id is free again");
+}
+
+TEST_CASE("after many changes the totals are still right") {
+    struct Simple {
+        OrderId id;
+        Side side;
+        Price price;
+        Quantity quantity;
+    };
+    std::mt19937 rng(9);
+    OrderBook book;
+    std::vector<Simple> all;
+    for (OrderId id = 1; id <= 5'000; ++id) {
+        if (rng() % 3 != 0 || all.empty()) {
+            const Simple o{id, rng() % 2 ? Side::buy : Side::sell, static_cast<Price>(rng() % 20),
+                           static_cast<Quantity>(1 + rng() % 100)};
+            all.push_back(o);
+            REQUIRE(book.add(o.id, o.side, o.price, o.quantity));
+        } else {
+            const std::size_t i = rng() % all.size();
+            const Quantity by = 1 + rng() % 100;
+            REQUIRE(book.reduce(all[i].id, by));
+            if (by >= all[i].quantity) all.erase(all.begin() + static_cast<std::ptrdiff_t>(i));
+            else all[i].quantity -= by;
+        }
+    }
+    for (Side side : {Side::buy, Side::sell}) {
+        std::vector<Level> expected;
+        for (Price i = 0; i < 20; ++i) {
+            const Price price = side == Side::buy ? 19 - i : i;
+            Level level{price, 0, 0};
+            for (const auto& o : all) {
+                if (o.side != side || o.price != price) continue;
+                level.quantity += o.quantity;
+                ++level.orders;
+            }
+            if (level.orders > 0) expected.push_back(level);
+        }
+        CHECK((book.depth(side, 100) == expected));
+    }
+}
+-- exercises/34_low_latency/07_risk_tests/risk.hpp --
+// The last check before an order leaves the house.
+#pragma once
+
+#include <cstdint>
+#include <cstdlib>
+
+enum class Verdict { ok, bad_quantity, price_too_far, too_much_value, position_limit };
+
+struct Limits {
+    std::int64_t max_quantity = 1'000;    // per order
+    std::int64_t max_value = 1'000'000;   // per order: quantity * price
+    std::int64_t max_position = 5'000;    // how much we may own, or owe
+    std::int64_t max_distance_percent = 10;  // from the last traded price
+};
+
+struct Order {
+    bool buy = true;
+    std::int64_t quantity = 0;
+    std::int64_t price = 0;  // in cents
+};
+
+// position: what we own now. It is negative if we have sold more than we had.
+// Every limit itself is still allowed. The checks run in this order, and the first
+// problem is the one that is reported:
+//   1. quantity from 1 to max_quantity
+//   2. price at most max_distance_percent away from last_price, up or down
+//   3. quantity * price at most max_value
+//   4. the position after the trade, as a buy or as a sell, within +- max_position.
+//      An order that brings the position closer to 0 is always fine here.
+inline Verdict check_order(const Order& order, std::int64_t position, std::int64_t last_price, const Limits& limits) {
+    if (order.quantity <= 0 || order.quantity > limits.max_quantity) return Verdict::bad_quantity;
+
+    const std::int64_t distance = std::abs(order.price - last_price);
+    if (distance * 100 > last_price * limits.max_distance_percent) return Verdict::price_too_far;
+
+    if (order.quantity * order.price > limits.max_value) return Verdict::too_much_value;
+
+    const std::int64_t after = order.buy ? position + order.quantity : position - order.quantity;
+    if (std::abs(after) > limits.max_position && std::abs(after) > std::abs(position)) return Verdict::position_limit;
+
+    return Verdict::ok;
+}
+-- exercises/34_low_latency/07_risk_tests/risk_test.cpp --
+// risk_tests: Tests that are worth millions
+//
+// On 1 August 2012, the trading firm Knight Capital installed new software. An old
+// piece of code woke up and sent wrong orders, millions of them. After 45 minutes the
+// firm had lost more than 400 million dollars, and with it its independence.
+//
+// So every order goes through a RISK CHECK first: is the quantity reasonable, is the
+// price near the market, do we own too much already? Laws demand it as well. If this
+// code has a bug, nobody notices, until the day it is needed.
+//
+// Read risk.hpp. The comment above `check_order` is the specification.
+//
+// Two tricks for this kind of code:
+//   - Test every limit twice: the last value that is allowed, and the first that
+//     isn't.
+//   - Change ONE thing at a time. Start from an order that is fine, and use Limits that
+//     keep the other checks out of the way.
+//
+// YOUR TASK: write tests that pass for the real code and catch every planted bug. Don't
+// change risk.hpp.
+//
+// Check it:  ./cppling check risk_tests
+// Stuck?     ./cppling hint risk_tests
+
+#include "risk.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+
+TEST_CASE("a normal order passes") {
+    CHECK((check_order({true, 10, 1'000}, 0, 1'000, Limits{}) == Verdict::ok));
+}
+
+// TODO: more tests
+-- exercises/34_low_latency/08_timing_wheel/timing_wheel.hpp --
+// timing_wheel: A million alarm clocks
+//
+// "If there is no answer in 30 seconds, cancel the order." A busy server has a million
+// such TIMEOUTS, and nearly all of them are cancelled before they fire. A sorted
+// structure needs about 20 steps for each. A TIMING WHEEL needs one. It works like a
+// clock with, say, 8 places:
+//
+//              0
+//          7       1        Time moves on by one place per tick.
+//        6           2      A timer for "in 3 ticks" goes into the third place from
+//          5       3        the hand. When the hand arrives there, it fires.
+//              4
+//
+// What about "in 20 ticks" on a wheel with 8 places? It goes round 2 times, and 4 places
+// more. So the timers at a place remember how many full rounds are left, or simply the
+// tick at which they are due. Linux, Netty and Kafka use wheels like this.
+//
+// YOUR TASK: complete `TimingWheel`.
+//   - `schedule(delay, f)`: f runs in the delay-th call of `tick` from now. A delay of 0
+//     counts as 1. Returns an id, which is never used again.
+//   - `cancel(id)`: true if this timer was still waiting, and now never fires. It must not
+//     search through all timers.
+//   - `tick()`: moves on by one and runs what is due, in the order it was scheduled.
+//     Look only at the timers of one place.
+//   - A callback may itself call `schedule` and `cancel`, even for a timer that is due in
+//     the same tick. It may throw nothing.
+//   - `waiting()`: how many timers will still fire.
+//
+// Check it:  ./cppling check timing_wheel
+// Stuck?     ./cppling hint timing_wheel
+
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <list>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+class TimingWheel {
+public:
+    using Id = std::uint64_t;
+    using Callback = std::function<void()>;
+
+    // `places` is a power of two.
+    explicit TimingWheel(std::size_t places) : wheel_(places) {}
+
+    Id schedule(std::uint64_t delay, Callback callback) {
+        (void)delay, (void)callback;
+        return 0;  // TODO
+    }
+
+    bool cancel(Id id) {
+        (void)id;
+        return false;  // TODO
+    }
+
+    void tick() {
+        // TODO
+    }
+
+    std::size_t waiting() const {
+        return 0;  // TODO
+    }
+
+private:
+    struct Timer {
+        Id id;
+        std::uint64_t due;  // the tick at which it fires
+        Callback callback;
+    };
+    std::vector<std::list<Timer>> wheel_;
+    // TODO: what else do you need, above all for `cancel`?
+};
+-- exercises/34_low_latency/08_timing_wheel/timing_wheel_test.cpp --
+#include "timing_wheel.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+void tick(TimingWheel& wheel, int times) {
+    for (int i = 0; i < times; ++i) wheel.tick();
+}
+}  // namespace
+
+TEST_CASE("a timer fires once, at the right tick") {
+    TimingWheel wheel(8);
+    int fired = 0;
+    wheel.schedule(3, [&] { ++fired; });
+    CHECK(wheel.waiting() == 1);
+    tick(wheel, 2);
+    CHECK_MESSAGE(fired == 0, "too early");
+    tick(wheel, 1);
+    CHECK(fired == 1);
+    CHECK(wheel.waiting() == 0);
+    tick(wheel, 20);
+    CHECK_MESSAGE(fired == 1, "a timer must not fire again in the next round");
+}
+
+TEST_CASE("delays longer than the wheel go round several times") {
+    for (std::uint64_t delay : {7, 8, 9, 15, 16, 17, 100}) {
+        CAPTURE(delay);
+        TimingWheel wheel(8);
+        tick(wheel, 5);
+        std::uint64_t now = 0, fired_at = 0;
+        wheel.schedule(delay, [&] { fired_at = now; });
+        for (now = 1; now <= 200; ++now) wheel.tick();
+        CHECK(fired_at == delay);
+    }
+}
+
+TEST_CASE("a delay of 0 means the next tick") {
+    TimingWheel wheel(4);
+    int fired = 0;
+    wheel.schedule(0, [&] { ++fired; });
+    CHECK_MESSAGE(fired == 0, "schedule itself never runs the callback");
+    tick(wheel, 1);
+    CHECK(fired == 1);
+}
+
+TEST_CASE("timers of the same tick fire in the order they were scheduled") {
+    TimingWheel wheel(4);
+    std::string order;
+    wheel.schedule(6, [&] { order += 'a'; });
+    wheel.schedule(2, [&] { order += 'x'; });
+    wheel.schedule(6, [&] { order += 'b'; });
+    tick(wheel, 1);
+    wheel.schedule(5, [&] { order += 'c'; });
+    tick(wheel, 5);
+    CHECK(order == "xabc");
+}
+
+TEST_CASE("a cancelled timer never fires") {
+    TimingWheel wheel(8);
+    int fired = 0;
+    const auto a = wheel.schedule(2, [&] { fired += 1; });
+    const auto b = wheel.schedule(2, [&] { fired += 10; });
+    CHECK(a != b);
+    CHECK(wheel.cancel(a));
+    CHECK_FALSE_MESSAGE(wheel.cancel(a), "it was cancelled already");
+    CHECK(wheel.waiting() == 1);
+    tick(wheel, 10);
+    CHECK(fired == 10);
+    CHECK_FALSE_MESSAGE(wheel.cancel(b), "it has fired already");
+    CHECK_FALSE(wheel.cancel(123'456));
+}
+
+TEST_CASE("a callback can schedule the next timer") {
+    TimingWheel wheel(4);
+    int beats = 0;
+    std::function<void()> beat = [&] {
+        ++beats;
+        wheel.schedule(4, beat);
+    };
+    wheel.schedule(4, beat);
+    tick(wheel, 3);
+    CHECK(beats == 0);
+    tick(wheel, 1);
+    CHECK_MESSAGE(beats == 1, "the new timer is for 4 ticks later, not for this tick");
+    tick(wheel, 36);
+    CHECK(beats == 10);
+}
+
+TEST_CASE("a callback can cancel a timer of the same tick") {
+    TimingWheel wheel(4);
+    int fired = 0;
+    TimingWheel::Id second = 0;
+    bool cancelled = false;
+    wheel.schedule(1, [&] { cancelled = wheel.cancel(second); });
+    second = wheel.schedule(1, [&] { ++fired; });
+    wheel.schedule(1, [&] { fired += 10; });
+    tick(wheel, 1);
+    CHECK(cancelled);
+    CHECK(fired == 10);
+    CHECK(wheel.waiting() == 0);
+}
+
+TEST_CASE("a callback that cancels itself does no harm") {
+    TimingWheel wheel(4);
+    TimingWheel::Id self = 0;
+    bool result = true;
+    self = wheel.schedule(1, [&] { result = wheel.cancel(self); });
+    tick(wheel, 1);
+    CHECK_FALSE_MESSAGE(result, "it is running, so it is no longer waiting");
+}
+
+TEST_CASE("many random timers all fire on time") {
+    std::mt19937 rng(5);
+    TimingWheel wheel(64);
+    std::uint64_t now = 0;
+    int wrong = 0, fired = 0, expected = 0;
+    std::vector<TimingWheel::Id> ids;
+    for (; now < 2'000; ++now) {
+        for (int i = 0; i < 5; ++i) {
+            const std::uint64_t due = now + 1 + rng() % 500;
+            ids.push_back(wheel.schedule(due - now, [&, due] {
+                ++fired;
+                if (now + 1 != due) ++wrong;
+            }));
+            ++expected;
+        }
+        if (wheel.cancel(ids[rng() % ids.size()])) --expected;
+        wheel.tick();
+    }
+    for (; now < 2'600; ++now) wheel.tick();
+    CHECK(wrong == 0);
+    CHECK(fired == expected);
+    CHECK(wheel.waiting() == 0);
+}
+-- exercises/34_low_latency/09_matching_engine/matching_engine.hpp --
+// matching_engine: Checkpoint: your own stock exchange
+//
+// The MATCHING ENGINE is the program inside an exchange that brings buyers and sellers
+// together. The rule is PRICE-TIME PRIORITY: the best price first, and among equal
+// prices the order that came first.
+//
+//     asks:  100.25 [ #7: 100 ] [ #9: 50 ]     a new buy of 120 at 100.30 comes in:
+//            100.30 [ #4: 200 ]                  100 with #7 at 100.25
+//                                                 20 with #9 at 100.25
+//
+// The new order is the TAKER, the ones that wait in the book are MAKERS. A trade always
+// happens at the price of the maker, so the taker often gets a better price than asked.
+//
+// Everything is deterministic: the same input always gives the same trades. So a second
+// machine can run the same engine and take over at any time, and each trading day can be
+// replayed.
+//
+// YOUR TASK, part by part:
+//   Part 1, `submit` with a limit order (Type::limit): match it, as long as there are
+//     quantity and prices that suit. What is left waits in the book. The result has the
+//     trades in their order, and `resting`, the quantity that now waits.
+//   Part 2, the other types: `market` takes any price. `ioc` ("immediate or cancel") has
+//     a price limit. For both, what is left is thrown away. `fok` ("fill or kill") trades
+//     completely or not at all.
+//   Part 3, `cancel` and `replace`. A replace with the same price and a smaller quantity
+//     keeps its place in the queue. All other changes are like a cancel and a new limit
+//     order, which may trade at once. The new quantity is what should be left in the
+//     book now.
+//   Part 4, checks and speed. `submit` answers accepted = false, and does nothing, for
+//     a quantity of 0 or the id of an order that waits in the book. `replace` does the
+//     same for an unknown id or a quantity of 0. Finding an order by its id must not
+//     search the book.
+//
+// Check it:  ./cppling check matching_engine
+// Stuck?     ./cppling hint matching_engine
+
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <iterator>
+#include <list>
+#include <map>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+using Price = std::int64_t;
+using OrderId = std::uint64_t;
+using Quantity = std::uint32_t;
+
+enum class Side { buy, sell };
+enum class Type { limit, market, ioc, fok };
+
+struct NewOrder {
+    OrderId id = 0;
+    Side side = Side::buy;
+    Type type = Type::limit;
+    Price price = 0;  // not used for market orders
+    Quantity quantity = 0;
+};
+
+struct Trade {
+    OrderId maker = 0;
+    OrderId taker = 0;
+    Price price = 0;
+    Quantity quantity = 0;
+    bool operator==(const Trade&) const = default;
+};
+
+struct Result {
+    bool accepted = false;
+    std::vector<Trade> trades;
+    Quantity resting = 0;
+};
+
+class MatchingEngine {
+public:
+    Result submit(const NewOrder& order) {
+        (void)order;
+        return {};  // TODO
+    }
+
+    // false if no order with this id waits in the book.
+    bool cancel(OrderId id) {
+        (void)id;
+        return false;  // TODO
+    }
+
+    Result replace(OrderId id, Price price, Quantity quantity) {
+        (void)id, (void)price, (void)quantity;
+        return {};  // TODO
+    }
+
+    // The best price on this side, and the quantity of all orders that wait there.
+    std::optional<std::pair<Price, std::uint64_t>> best(Side side) const {
+        (void)side;
+        return std::nullopt;  // TODO
+    }
+
+private:
+    // TODO
+};
+-- exercises/34_low_latency/09_matching_engine/matching_engine_test.cpp --
+#include "matching_engine.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+NewOrder buy(OrderId id, Price price, Quantity quantity, Type type = Type::limit) {
+    return {id, Side::buy, type, price, quantity};
+}
+NewOrder sell(OrderId id, Price price, Quantity quantity, Type type = Type::limit) {
+    return {id, Side::sell, type, price, quantity};
+}
+// "taker x maker: quantity @ price", readable in messages
+std::string text(const std::vector<Trade>& trades) {
+    std::string s;
+    for (const auto& t : trades)
+        s += std::to_string(t.taker) + "x" + std::to_string(t.maker) + ":" + std::to_string(t.quantity) + "@" +
+             std::to_string(t.price) + " ";
+    return s;
+}
+std::string best(const MatchingEngine& e, Side side) {
+    const auto b = e.best(side);
+    return b ? std::to_string(b->second) + "@" + std::to_string(b->first) : "nothing";
+}
+}  // namespace
+
+// ---- Part 1 ----
+
+TEST_CASE("part 1: orders that don't meet wait in the book") {
+    MatchingEngine e;
+    const auto r = e.submit(buy(1, 99, 10));
+    CHECK(r.accepted);
+    CHECK(r.trades.empty());
+    CHECK(r.resting == 10);
+    e.submit(sell(2, 101, 20));
+    e.submit(buy(3, 98, 30));
+    e.submit(sell(4, 101, 5));
+    CHECK(best(e, Side::buy) == "10@99");
+    CHECK(best(e, Side::sell) == "25@101");
+}
+
+TEST_CASE("part 1: the best price comes first, then the oldest order") {
+    MatchingEngine e;
+    e.submit(sell(4, 10'030, 200));
+    e.submit(sell(7, 10'025, 100));
+    e.submit(sell(9, 10'025, 50));
+    const auto r = e.submit(buy(20, 10'030, 120));
+    CHECK_MESSAGE(text(r.trades) == "20x7:100@10025 20x9:20@10025 ", "written as taker x maker : quantity @ price");
+    CHECK(r.resting == 0);
+    CHECK(best(e, Side::sell) == "30@10025");
+    CHECK(best(e, Side::buy) == "nothing");
+}
+
+TEST_CASE("part 1: selling works the same way round") {
+    MatchingEngine e;
+    e.submit(buy(1, 98, 10));
+    e.submit(buy(2, 100, 10));
+    e.submit(buy(3, 99, 10));
+    const auto r = e.submit(sell(4, 99, 25));
+    CHECK(text(r.trades) == "4x2:10@100 4x3:10@99 ");
+    CHECK_MESSAGE(r.resting == 5, "98 is too little for the seller, so 5 wait");
+    CHECK(best(e, Side::sell) == "5@99");
+    CHECK(best(e, Side::buy) == "10@98");
+}
+
+TEST_CASE("part 1: an equal price is a match") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 5));
+    CHECK(text(e.submit(buy(2, 100, 5)).trades) == "2x1:5@100 ");
+    CHECK(best(e, Side::sell) == "nothing");
+    CHECK(best(e, Side::buy) == "nothing");
+}
+
+TEST_CASE("part 1: a maker that was filled in part keeps its place") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(sell(2, 100, 10));
+    e.submit(buy(3, 100, 4));
+    CHECK(text(e.submit(buy(4, 100, 8)).trades) == "4x1:6@100 4x2:2@100 ");
+}
+
+// ---- Part 2 ----
+
+TEST_CASE("part 2: a market order takes any price and never waits") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(sell(2, 5'000, 10));
+    const auto r = e.submit(buy(3, 0, 50, Type::market));
+    CHECK(text(r.trades) == "3x1:10@100 3x2:10@5000 ");
+    CHECK(r.resting == 0);
+    CHECK(best(e, Side::buy) == "nothing");
+    e.submit(buy(4, 7, 10));
+    CHECK(text(e.submit(sell(5, 999, 3, Type::market)).trades) == "5x4:3@7 ");
+}
+
+TEST_CASE("part 2: immediate-or-cancel respects its limit and never waits") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(sell(2, 101, 10));
+    const auto r = e.submit(buy(3, 100, 15, Type::ioc));
+    CHECK(text(r.trades) == "3x1:10@100 ");
+    CHECK(r.resting == 0);
+    CHECK(best(e, Side::buy) == "nothing");
+    CHECK(best(e, Side::sell) == "10@101");
+    CHECK_FALSE_MESSAGE(e.cancel(3), "order 3 is not in the book");
+}
+
+TEST_CASE("part 2: fill-or-kill trades everything or nothing") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(sell(2, 101, 10));
+    e.submit(sell(3, 102, 10));
+    const auto killed = e.submit(buy(4, 101, 21, Type::fok));
+    CHECK_MESSAGE(killed.accepted, "the order was fine, there just was not enough");
+    CHECK(killed.trades.empty());
+    CHECK(killed.resting == 0);
+    CHECK_MESSAGE(best(e, Side::sell) == "10@100", "a killed order must not change the book");
+    CHECK(text(e.submit(buy(5, 101, 20, Type::fok)).trades) == "5x1:10@100 5x2:10@101 ");
+    e.submit(buy(6, 90, 5));
+    CHECK(text(e.submit(sell(7, 90, 5, Type::fok)).trades) == "7x6:5@90 ");
+}
+
+// ---- Part 3 ----
+
+TEST_CASE("part 3: a cancelled order doesn't trade") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(sell(2, 100, 10));
+    e.submit(sell(3, 101, 10));
+    CHECK(e.cancel(1));
+    CHECK_FALSE(e.cancel(1));
+    CHECK(text(e.submit(buy(4, 100, 5)).trades) == "4x2:5@100 ");
+    CHECK(e.cancel(2));
+    CHECK(best(e, Side::sell) == "10@101");
+}
+
+TEST_CASE("part 3: orders that were filled can't be cancelled") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(buy(2, 100, 10));
+    CHECK_FALSE(e.cancel(1));
+    CHECK_FALSE(e.cancel(2));
+}
+
+TEST_CASE("part 3: asking for less keeps the place in the queue") {
+    MatchingEngine e;
+    e.submit(buy(1, 100, 10));
+    e.submit(buy(2, 100, 10));
+    const auto r = e.replace(1, 100, 4);
+    CHECK(r.accepted);
+    CHECK(r.resting == 4);
+    CHECK(text(e.submit(sell(3, 100, 6)).trades) == "3x1:4@100 3x2:2@100 ");
+}
+
+TEST_CASE("part 3: asking for more goes to the end of the queue") {
+    MatchingEngine e;
+    e.submit(buy(1, 100, 10));
+    e.submit(buy(2, 100, 10));
+    CHECK(e.replace(1, 100, 11).resting == 11);
+    CHECK(text(e.submit(sell(3, 100, 12)).trades) == "3x2:10@100 3x1:2@100 ");
+}
+
+TEST_CASE("part 3: a new price can trade at once") {
+    MatchingEngine e;
+    e.submit(buy(1, 100, 10));
+    e.submit(sell(2, 105, 4));
+    const auto r = e.replace(1, 105, 10);
+    CHECK(r.accepted);
+    CHECK(text(r.trades) == "1x2:4@105 ");
+    CHECK(r.resting == 6);
+    CHECK(best(e, Side::buy) == "6@105");
+}
+
+// ---- Part 4 ----
+
+TEST_CASE("part 4: bad requests are refused and change nothing") {
+    MatchingEngine e;
+    CHECK(e.submit(sell(1, 100, 10)).accepted);
+    CHECK_FALSE(e.submit(buy(2, 100, 0)).accepted);
+    const auto twice = e.submit(buy(1, 100, 5));
+    CHECK_FALSE_MESSAGE(twice.accepted, "order 1 is still in the book");
+    CHECK(twice.trades.empty());
+    CHECK_FALSE(e.replace(99, 100, 5).accepted);
+    CHECK_FALSE(e.replace(1, 100, 0).accepted);
+    CHECK(best(e, Side::sell) == "10@100");
+}
+
+TEST_CASE("part 4: an id is free again when its order has left the book") {
+    MatchingEngine e;
+    e.submit(sell(1, 100, 10));
+    e.submit(buy(2, 100, 10));
+    CHECK(e.submit(sell(1, 100, 3)).accepted);
+    CHECK(e.submit(buy(2, 90, 3)).accepted);
+}
+
+TEST_CASE("part 4: a random trading day keeps all promises") {
+    std::mt19937 rng(11);
+    MatchingEngine e;
+    std::uint64_t submitted = 0, traded = 0, removed = 0;
+    std::vector<std::pair<OrderId, Quantity>> open;  // what we believe is in the book
+    for (OrderId id = 1; id <= 20'000; ++id) {
+        if (rng() % 3 == 0 && !open.empty()) {
+            const std::size_t i = rng() % open.size();
+            REQUIRE(e.cancel(open[i].first));
+            removed += open[i].second;
+            open.erase(open.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        const Quantity quantity = 1 + rng() % 50;
+        const Price price = 90 + static_cast<Price>(rng() % 21);
+        const bool is_buy = rng() % 2 == 0;
+        const auto r = e.submit(is_buy ? buy(id, price, quantity) : sell(id, price, quantity));
+        REQUIRE(r.accepted);
+        submitted += quantity;
+        Quantity filled = 0;
+        for (const auto& t : r.trades) {
+            REQUIRE_MESSAGE((is_buy ? t.price <= price : t.price >= price), "nobody gets a worse price than their limit");
+            const auto maker =
+                std::find_if(open.begin(), open.end(), [&](const auto& o) { return o.first == t.maker; });
+            REQUIRE(maker != open.end());
+            REQUIRE(maker->second >= t.quantity);
+            maker->second -= t.quantity;
+            if (maker->second == 0) open.erase(maker);
+            filled += t.quantity;
+        }
+        REQUIRE(filled + r.resting == quantity);
+        traded += filled;
+        if (r.resting > 0) open.emplace_back(id, r.resting);
+        const auto bid = e.best(Side::buy);
+        const auto ask = e.best(Side::sell);
+        if (bid && ask) REQUIRE_MESSAGE(bid->first < ask->first, "these two should have traded");
+    }
+    std::uint64_t waiting = 0;
+    for (const auto& [id, quantity] : open) waiting += quantity;
+    CHECK_MESSAGE(submitted == 2 * traded + removed + waiting, "no share may appear or disappear");
+}

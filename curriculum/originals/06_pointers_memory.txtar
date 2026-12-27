@@ -1,0 +1,1281 @@
+-- exercises/06_pointers_memory/01_pointer_basics/pointer_basics.hpp --
+// pointer_basics: The address of a value
+//
+// Every variable lives somewhere in memory, and that place has an address. A
+// pointer is a variable that stores an address:
+//
+//     int coins = 5;
+//     int* p = &coins;     // & asks for the address, int* is the type
+//     *p = 8;              // * follows the address: coins is now 8
+//
+//          p              coins
+//       [ 0x7ff4 ] ----> [ 8 ]       at address 0x7ff4
+//
+// When a pointer leads to a struct, `->` follows it and picks a member:
+// `p->score` is short for `(*p).score`.
+//
+// A function that gets a pointer can change the caller's variable. It can also
+// return a pointer, to say WHICH variable it means, not only its value.
+//
+// YOUR TASK: write the three functions. The pointers in the tests always lead to
+// a real value.
+//
+// Check it:  ./cppling check pointer_basics
+// Stuck?     ./cppling hint pointer_basics
+
+#pragma once
+
+#include <string>
+
+struct Hero {
+    std::string name;
+    int health = 100;  // 0 to 100
+};
+
+// Exchanges the two values. Write it by hand, without std::swap.
+inline void swap_values(int* a, int* b) {
+    // TODO
+    a = b;
+    (void)a;
+}
+
+// Returns the pointer that leads to the larger value. When both are equal,
+// returns `a`.
+inline int* larger(int* a, int* b) {
+    // TODO
+    return *a == *b ? b : a;
+}
+
+// Gives the hero more health, but never more than 100.
+inline void heal(Hero* hero, int amount) {
+    // TODO
+    Hero copy = *hero;
+    copy.health += amount;
+}
+-- exercises/06_pointers_memory/01_pointer_basics/pointer_basics_test.cpp --
+#include "pointer_basics.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("swap_values exchanges the values of two variables") {
+    int left = 1;
+    int right = 2;
+    swap_values(&left, &right);
+    CHECK(left == 2);
+    CHECK(right == 1);
+}
+
+TEST_CASE("swapping a variable with itself changes nothing") {
+    int only = 7;
+    swap_values(&only, &only);
+    CHECK(only == 7);
+}
+
+TEST_CASE("larger tells which variable has the larger value") {
+    int small = 3;
+    int big = 9;
+    CHECK_MESSAGE(larger(&small, &big) == &big, "expected the address of the variable with 9");
+    CHECK_MESSAGE(larger(&big, &small) == &big, "expected the address of the variable with 9");
+}
+
+TEST_CASE("larger prefers the first of two equal values") {
+    int a = 4;
+    int b = 4;
+    CHECK_MESSAGE(larger(&a, &b) == &a, "expected the address of the first variable");
+}
+
+TEST_CASE("the caller can change the larger variable through the result") {
+    int small = 3;
+    int big = 9;
+    *larger(&small, &big) = 0;
+    CHECK(big == 0);
+    CHECK(small == 3);
+}
+
+TEST_CASE("heal changes the hero of the caller") {
+    Hero hero{"Ada", 40};
+    heal(&hero, 25);
+    CHECK(hero.health == 65);
+    CHECK(hero.name == "Ada");
+}
+
+TEST_CASE("heal stops at 100") {
+    Hero hero{"Bob", 90};
+    heal(&hero, 10);
+    CHECK(hero.health == 100);
+    heal(&hero, 50);
+    CHECK(hero.health == 100);
+}
+-- exercises/06_pointers_memory/02_reference_quiz/reference_quiz.hpp --
+// reference_quiz: Quiz: pointer or reference?
+//
+// Both lead to another variable, but there are differences:
+//
+//                                 reference int& r    pointer int* p
+//     must lead to something      yes                 no, can be nullptr
+//     can change its target       never               yes, p = &other
+//     to reach the value          r                   *p
+//
+// So `r = b` never makes r a name for b. It writes the value of b into the
+// variable that r stands for. For pointers, look closely where the star is:
+// `p = ...` changes the pointer, `*p = ...` changes the value it leads to.
+//
+// A tip from professionals: draw boxes and arrows on paper.
+//
+// YOUR TASK: work out each answer in your head, and replace the -1 with it.
+// Change only the numbers.
+//
+// Check it:  ./cppling check reference_quiz
+// Stuck?     ./cppling hint reference_quiz
+
+#pragma once
+
+// Question 1: what is a at the end?
+//     int a = 1, b = 2;
+//     int* p = &a;
+//     p = &b;
+//     *p = 9;
+inline constexpr int answer1 = -1;
+
+// Question 2: what is a at the end?
+//     int a = 1, b = 2;
+//     int& r = a;
+//     r = b;
+//     b = 5;
+inline constexpr int answer2 = -1;
+
+// Question 3: what is a at the end?
+//     int a = 1;
+//     int* p = &a;
+//     int* q = p;
+//     *q = 7;
+//     *p = *p + 1;
+inline constexpr int answer3 = -1;
+
+// Question 4: what is a at the end?
+//     void change(int* p) { *p = 4; p = nullptr; }
+//
+//     int a = 1;
+//     change(&a);
+inline constexpr int answer4 = -1;
+
+// Question 5: what is a at the end?
+//     void grow(int n) { n = n * 10; }
+//
+//     int a = 3;
+//     int* p = &a;
+//     grow(*p);
+inline constexpr int answer5 = -1;
+
+// Question 6: what is v[1] at the end?
+//     std::vector<int> v{10, 20, 30};
+//     int* p = &v[0];
+//     *p = *p + 1;
+//     p = p + 1;       // one element further
+//     *p = 5;
+inline constexpr int answer6 = -1;
+
+// Question 7: what is a + b at the end?
+//     int a = 1, b = 2;
+//     int* p = &a;
+//     int** pp = &p;   // a pointer to a pointer
+//     *pp = &b;
+//     *p = 10;
+inline constexpr int answer7 = -1;
+-- exercises/06_pointers_memory/02_reference_quiz/reference_quiz_test.cpp --
+#include "reference_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+// Every test runs the code from the question and compares.
+
+namespace {
+
+void change(int* p) {
+    *p = 4;
+    p = nullptr;
+    (void)p;
+}
+
+void grow(int n) {
+    n = n * 10;
+    (void)n;
+}
+
+}  // namespace
+
+TEST_CASE("question 1: a pointer gets a new target") {
+    int a = 1, b = 2;
+    int* p = &a;
+    p = &b;
+    *p = 9;
+    const bool right = answer1 == a;
+    CHECK_MESSAGE(right, "question 1: not yet. Where does p lead when the 9 is written?");
+}
+
+TEST_CASE("question 2: assigning to a reference") {
+    int a = 1, b = 2;
+    int& r = a;
+    r = b;
+    b = 5;
+    const bool right = answer2 == a;
+    CHECK_MESSAGE(right, "question 2: not yet. Can r ever become a name for b? What does `r = b` do instead?");
+}
+
+TEST_CASE("question 3: two pointers to one variable") {
+    int a = 1;
+    int* p = &a;
+    int* q = p;
+    *q = 7;
+    *p = *p + 1;
+    const bool right = answer3 == a;
+    CHECK_MESSAGE(right, "question 3: not yet. `q = p` copies the address, not the variable.");
+}
+
+TEST_CASE("question 4: a function changes its pointer") {
+    int a = 1;
+    change(&a);
+    const bool right = answer4 == a;
+    CHECK_MESSAGE(right, "question 4: not yet. One line changes the value at the address, the other only the function's own copy of the address.");
+}
+
+TEST_CASE("question 5: passing *p") {
+    int a = 3;
+    int* p = &a;
+    grow(*p);
+    const bool right = answer5 == a;
+    CHECK_MESSAGE(right, "question 5: not yet. Look at the parameter of grow: does it get an address, or a copy of a number?");
+}
+
+TEST_CASE("question 6: walking through a vector") {
+    std::vector<int> v{10, 20, 30};
+    int* p = &v[0];
+    *p = *p + 1;
+    p = p + 1;
+    *p = 5;
+    const bool right = answer6 == v[1];
+    CHECK_MESSAGE(right, "question 6: not yet. Which element does p lead to when the 5 is written?");
+}
+
+TEST_CASE("question 7: a pointer to a pointer") {
+    int a = 1, b = 2;
+    int* p = &a;
+    int** pp = &p;
+    *pp = &b;
+    *p = 10;
+    const bool right = answer7 == a + b;
+    CHECK_MESSAGE(right, "question 7: not yet. *pp is another name for p. Where does p lead after that line?");
+}
+-- exercises/06_pointers_memory/03_null_checks/null_checks.hpp --
+// null_checks: Pointing at nothing
+//
+// A pointer can say "there is nothing": then its value is `nullptr`. That is
+// useful, for example for a search that finds nothing, or for the boss of the
+// boss of a company. But following such a pointer with `*` or `->` is a mistake,
+// and usually the program crashes.
+//
+//     Hero* hero = find("Zed");
+//     if (hero != nullptr) {
+//         hero->health = 100;
+//     }
+//
+// `&&` looks at its right side only when the left side is true. So both questions
+// fit into one line:
+//
+//     if (hero != nullptr && hero->health > 0) { ... }
+//
+// In this company, each employee has a pointer to their boss:
+//
+//     Dan ---> Bob ---> Ada ---> nullptr
+//
+// YOUR TASK: the functions work as long as everybody has a boss. Repair them, so
+// that they keep the promises in their comments. Every pointer parameter can be
+// nullptr.
+//
+// Check it:  ./cppling check null_checks
+// Stuck?     ./cppling hint null_checks
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct Employee {
+    std::string name;
+    const Employee* boss = nullptr;
+};
+
+// Returns a pointer to the employee with this name inside `staff`, or nullptr
+// when there is none.
+inline const Employee* find(const std::vector<Employee>& staff, const std::string& name) {
+    const Employee* result = &staff[0];
+    for (const Employee& e : staff) {
+        if (e.name == name) result = &e;
+    }
+    return result;
+}
+
+// Returns the name of the boss, or "nobody" when there is no boss (or no
+// employee).
+inline std::string boss_name(const Employee* employee) {
+    return employee->boss->name;
+}
+
+// Returns the person at the very top, above this employee. Somebody without a
+// boss is at the top already. For nullptr, returns nullptr.
+inline const Employee* top_boss(const Employee* employee) {
+    while (employee != nullptr) employee = employee->boss;
+    return employee;
+}
+
+// Returns true when `boss` is somewhere above `employee`. Nobody is their own
+// boss.
+inline bool is_above(const Employee* boss, const Employee* employee) {
+    while (employee != boss) employee = employee->boss;
+    return true;
+}
+-- exercises/06_pointers_memory/03_null_checks/null_checks_test.cpp --
+#include "null_checks.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+const Employee ada{"Ada", nullptr};
+const Employee bob{"Bob", &ada};
+const Employee dan{"Dan", &bob};
+const Employee eve{"Eve", &ada};
+
+std::string name_of(const Employee* e) {
+    return e == nullptr ? "(nullptr)" : e->name;
+}
+
+}  // namespace
+
+TEST_CASE("find returns the employee inside the list") {
+    const std::vector<Employee> staff{ada, bob, dan};
+    CHECK(name_of(find(staff, "Ada")) == "Ada");
+    CHECK(name_of(find(staff, "Dan")) == "Dan");
+    CHECK_MESSAGE(find(staff, "Bob") == &staff[1], "the pointer must lead to the element in the list, not to a copy");
+}
+
+TEST_CASE("find returns nullptr for an unknown name") {
+    CHECK(name_of(find({ada, bob}, "Zed")) == "(nullptr)");
+}
+
+TEST_CASE("find works with an empty list") {
+    CHECK(name_of(find({}, "Ada")) == "(nullptr)");
+}
+
+TEST_CASE("boss_name says who the boss is") {
+    CHECK(boss_name(&dan) == "Bob");
+    CHECK(boss_name(&bob) == "Ada");
+}
+
+TEST_CASE("boss_name says nobody when there is no boss") {
+    CHECK(boss_name(&ada) == "nobody");
+    CHECK(boss_name(nullptr) == "nobody");
+}
+
+TEST_CASE("top_boss climbs to the top") {
+    CHECK(name_of(top_boss(&dan)) == "Ada");
+    CHECK(name_of(top_boss(&bob)) == "Ada");
+}
+
+TEST_CASE("whoever has no boss is the top") {
+    CHECK(name_of(top_boss(&ada)) == "Ada");
+}
+
+TEST_CASE("top_boss of nullptr is nullptr") {
+    CHECK(name_of(top_boss(nullptr)) == "(nullptr)");
+}
+
+TEST_CASE("is_above looks at all levels") {
+    CHECK(is_above(&bob, &dan));
+    CHECK(is_above(&ada, &dan));
+    CHECK_FALSE(is_above(&dan, &bob));
+    CHECK_FALSE(is_above(&eve, &dan));
+}
+
+TEST_CASE("nobody is their own boss") {
+    CHECK_FALSE(is_above(&dan, &dan));
+    CHECK_FALSE(is_above(&ada, &ada));
+}
+
+TEST_CASE("is_above with nullptr is false") {
+    CHECK_FALSE(is_above(&ada, nullptr));
+    CHECK_FALSE(is_above(nullptr, &dan));
+    CHECK_FALSE(is_above(nullptr, nullptr));
+}
+-- exercises/06_pointers_memory/04_stack_and_heap/box.hpp --
+// A box with a number in it. It counts how many boxes exist, so that the tests
+// can see forgotten ones. You don't need to change this file.
+#pragma once
+
+struct Box {
+    int value = 0;
+
+    inline static int alive = 0;
+
+    Box() { ++alive; }
+    explicit Box(int v) : value(v) { ++alive; }
+    Box(const Box& other) : value(other.value) { ++alive; }
+    Box& operator=(const Box& other) = default;
+    ~Box() { --alive; }  // runs when a box is destroyed
+};
+-- exercises/06_pointers_memory/04_stack_and_heap/stack_and_heap.hpp --
+// stack_and_heap: Who cleans up?
+//
+// Ordinary variables live on the "stack". They disappear by themselves at the
+// closing brace `}` of their block. Sometimes a value must live longer than that,
+// or its size is known only while the program runs. Then you ask for memory on
+// the "heap":
+//
+//     int* one = new int(5);        // one int with the value 5
+//     delete one;                   // give it back
+//
+//     int* many = new int[count];   // `count` ints in a row: many[0], many[1]...
+//     delete[] many;                // with [] because new had []
+//
+//     stack                     heap
+//     [ many ] ---------------> [ 0 | 1 | 2 | ... ]
+//     gone at the }             stays until delete[]
+//
+// Every `new` needs exactly one `delete`. None is a memory leak, two are a
+// crash. This is so easy to get wrong that modern programs hardly ever write
+// `new`: std::vector does it for you, and the next chapter shows more helpers.
+// But you will read such code, and here you find out what a vector does inside.
+//
+// YOUR TASK: write the four functions with new and delete. `Box` (in box.hpp)
+// holds a number, and counts how many boxes exist.
+//
+// Check it:  ./cppling check stack_and_heap
+// Stuck?     ./cppling hint stack_and_heap
+
+#pragma once
+
+#include <cstddef>
+
+#include "box.hpp"
+
+// Creates a box with this value on the heap. The caller has to destroy it.
+inline Box* make_box(int value) {
+    // TODO
+    return value == 0 ? nullptr : nullptr;
+}
+
+// Destroys a box from make_box, and sets the caller's pointer to nullptr, so
+// that nobody uses it by accident. (`Box*&` is a reference to a pointer.)
+inline void destroy_box(Box*& box) {
+    // TODO
+    if (box != nullptr) box->value = 0;
+}
+
+// Creates `count` boxes in a row, with the values 1, 2, 3 and so on. The caller
+// has to delete[] them.
+inline Box* make_row(std::size_t count) {
+    // TODO
+    return count == 0 ? nullptr : nullptr;
+}
+
+// Replaces a row by a longer one: returns a new row of `new_size` boxes that
+// starts with the values of the old one. The extra boxes have the value 0. The
+// old row is destroyed. new_size is never smaller than old_size.
+inline Box* grow_row(Box* old_row, std::size_t old_size, std::size_t new_size) {
+    // TODO
+    return new_size > old_size ? nullptr : old_row;
+}
+-- exercises/06_pointers_memory/04_stack_and_heap/stack_and_heap_test.cpp --
+#include "stack_and_heap.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+
+TEST_CASE("make_box creates one box that stays alive") {
+    const int before = Box::alive;
+    Box* box = make_box(42);
+    REQUIRE_MESSAGE(box != nullptr, "make_box returned nullptr instead of a new box");
+    CHECK(box->value == 42);
+    CHECK_MESSAGE(Box::alive == before + 1, "exactly one new box should exist");
+    delete box;
+}
+
+TEST_CASE("each call makes another box") {
+    Box* a = make_box(1);
+    Box* b = make_box(2);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a != b);
+    CHECK(a->value == 1);
+    CHECK(b->value == 2);
+    delete a;
+    delete b;
+}
+
+TEST_CASE("destroy_box destroys the box and clears the pointer") {
+    const int before = Box::alive;
+    Box* box = new Box(7);
+    Box* const address = box;
+    destroy_box(box);
+    const int after = Box::alive;
+    const bool cleared = box == nullptr;
+    if (after != before) delete address;  // clean up after an unfinished solution
+    CHECK_MESSAGE(after == before, "the box still exists");
+    CHECK_MESSAGE(cleared, "the caller's pointer still holds the old address");
+}
+
+TEST_CASE("destroying nothing is allowed") {
+    Box* box = nullptr;
+    destroy_box(box);
+    CHECK(box == nullptr);
+}
+
+TEST_CASE("make_row creates boxes numbered from 1") {
+    const int before = Box::alive;
+    Box* row = make_row(4);
+    REQUIRE_MESSAGE(row != nullptr, "make_row returned nullptr instead of a new row");
+    CHECK(Box::alive == before + 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK(row[i].value == static_cast<int>(i) + 1);
+    }
+    delete[] row;
+    CHECK(Box::alive == before);
+}
+
+TEST_CASE("grow_row keeps the values and adds zeros") {
+    const int before = Box::alive;
+    Box* row = new Box[2];
+    row[0].value = 10;
+    row[1].value = 20;
+
+    Box* longer = grow_row(row, 2, 5);
+    if (longer == nullptr) delete[] row;  // clean up after an unfinished solution
+    REQUIRE_MESSAGE(longer != nullptr, "grow_row returned nullptr instead of a new row");
+    CHECK(longer[0].value == 10);
+    CHECK(longer[1].value == 20);
+    CHECK(longer[2].value == 0);
+    CHECK(longer[4].value == 0);
+    CHECK_MESSAGE(Box::alive == before + 5, "only the 5 boxes of the new row should exist. Was the old row destroyed?");
+    delete[] longer;
+    CHECK(Box::alive == before);
+}
+
+TEST_CASE("a row can grow again and again without leaving boxes behind") {
+    const int before = Box::alive;
+    Box* row = new Box[1];
+    row[0].value = 77;
+    for (std::size_t size = 1; size < 20; ++size) {
+        Box* longer = grow_row(row, size, size + 1);
+        if (longer == nullptr) delete[] row;
+        REQUIRE(longer != nullptr);
+        row = longer;
+    }
+    CHECK(row[0].value == 77);
+    CHECK(Box::alive == before + 20);
+    delete[] row;
+}
+-- exercises/06_pointers_memory/05_dangling/dangling.cpp --
+// dangling: Bug hunt: the ghost house
+//
+// A pointer doesn't notice when its target dies. It keeps the old address, and
+// whatever is there now is garbage. Such a pointer is called "dangling". The
+// same can happen to references and to a std::string_view.
+//
+//     int* p = nullptr;
+//     {
+//         int coins = 5;
+//         p = &coins;
+//     }                    // coins is gone
+//     *p                   // dangling!
+//
+// Who dies when?
+//   - a local variable:       at the `}` of its block
+//   - an unnamed result such as `a + b`:   at the `;` of its statement
+//   - something from `new`:   at its `delete`
+//
+// These bugs are nasty, because the program often seems to work, until one day it
+// doesn't. The sanitizers in this course find them for you. Their words are
+// "use-after-scope", "use-after-return" and "use-after-free", followed by the
+// line. The compiler sometimes warns too.
+//
+// YOUR TASK: each of the four functions looks at something dead. Repair them one
+// by one. What they return must fit the comments. Change dangling.hpp as well if
+// you need another result type.
+//
+// Check it:  ./cppling check dangling
+// Stuck?     ./cppling hint dangling
+
+#include "dangling.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// "Ada" and "Lovelace" become "Ada Lovelace".
+const std::string& full_name(const std::string& first, const std::string& last) {
+    std::string name = first + " " + last;
+    return name;
+}
+
+// "Ada" becomes "[Dr. Ada]".
+std::string badge(const std::string& name) {
+    std::string_view title = "Dr. " + name;
+    std::string text = "[";
+    text += title;
+    text += "]";
+    return text;
+}
+
+// Every score gives a bonus of twice its value, but at most 100. Returns the
+// highest bonus, or 0 when there are no scores.
+int best_bonus(const std::vector<int>& scores) {
+    const int* best = nullptr;
+    for (int score : scores) {
+        int bonus = score * 2;
+        if (bonus > 100) bonus = 100;
+        if (best == nullptr || bonus > *best) best = &bonus;
+    }
+    return best == nullptr ? 0 : *best;
+}
+
+// Destroys a ghost that was made with `new`, and returns "Goodbye, <name>!".
+std::string banish(Ghost* ghost) {
+    delete ghost;
+    return "Goodbye, " + ghost->name + "!";
+}
+-- exercises/06_pointers_memory/05_dangling/dangling.hpp --
+// The declarations. You may change this file too, if a function needs another
+// result type.
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct Ghost {
+    std::string name;
+};
+
+const std::string& full_name(const std::string& first, const std::string& last);
+std::string badge(const std::string& name);
+int best_bonus(const std::vector<int>& scores);
+std::string banish(Ghost* ghost);
+-- exercises/06_pointers_memory/05_dangling/dangling_test.cpp --
+#include "dangling.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+TEST_CASE("full_name joins both names") {
+    const std::string name = full_name("Ada", "Lovelace");
+    CHECK(name == "Ada Lovelace");
+}
+
+TEST_CASE("two full names don't disturb each other") {
+    const auto& ada = full_name("Ada", "Lovelace");
+    const auto& grace = full_name("Grace", "Hopper");
+    CHECK(ada == "Ada Lovelace");
+    CHECK(grace == "Grace Hopper");
+}
+
+TEST_CASE("badge works with short and long names") {
+    CHECK(badge("Ada") == "[Dr. Ada]");
+    CHECK(badge("Wolfeschlegelsteinhausenbergerdorff the Elder") == "[Dr. Wolfeschlegelsteinhausenbergerdorff the Elder]");
+}
+
+TEST_CASE("best_bonus finds the highest bonus") {
+    CHECK(best_bonus({10, 30, 20}) == 60);
+    CHECK(best_bonus({30, 20, 10}) == 60);
+    CHECK(best_bonus({7}) == 14);
+    CHECK(best_bonus({-5, -9}) == -10);
+}
+
+TEST_CASE("a bonus is never more than 100") {
+    CHECK(best_bonus({10, 70, 60}) == 100);
+}
+
+TEST_CASE("no scores, no bonus") {
+    CHECK(best_bonus({}) == 0);
+}
+
+TEST_CASE("a banished ghost says goodbye") {
+    CHECK(banish(new Ghost{"Casper"}) == "Goodbye, Casper!");
+    CHECK(banish(new Ghost{"The Headless Horseman of Sleepy Hollow"}) == "Goodbye, The Headless Horseman of Sleepy Hollow!");
+}
+-- exercises/06_pointers_memory/06_const_pointers/const_pointers.hpp --
+// const_pointers: What exactly is const?
+//
+// With a pointer, two things can be protected: the value it leads to, and the
+// pointer itself. Read the type from right to left:
+//
+//     const char* a        a is a pointer to a char that is const
+//     char* const b        b is a const pointer to a char
+//
+//                      change the value (*p = ...)   change the target (p = ...)
+//     char*                    yes                          yes
+//     const char*              no                           yes
+//     char* const              yes                          no
+//
+// The first form is by far the most important. A parameter `const int*` promises:
+// "I only read your data." Then callers can also pass data that is const, and
+// the compiler reports every accident inside the function.
+//
+// YOUR TASK:
+//   1. Correct the three type names at the top, so that they mean what their
+//      comments say.
+//   2. Make every function that only reads its data promise that in its
+//      parameters and, where it returns a pointer, in its result. One function
+//      really has to change the data, so leave its parameter alone.
+//   3. While you do that, the compiler will show you a bug. Fix it.
+//
+// Check it:  ./cppling check const_pointers
+// Stuck?     ./cppling hint const_pointers
+
+#pragma once
+
+#include <cstddef>
+
+// The int can't be changed through the pointer, but the pointer can move on.
+using ReadOnly = int*;
+
+// The pointer always leads to the same int, and that int can be changed.
+using Fixed = int*;
+
+// Neither can be changed.
+using Frozen = int*;
+
+// Returns how many of the numbers are 0.
+inline int count_zeros(int* numbers, std::size_t size) {
+    int count = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        if (numbers[i] = 0) ++count;
+    }
+    return count;
+}
+
+// Returns a pointer to the smallest number. There is at least one.
+inline int* smallest(int* numbers, std::size_t size) {
+    int* best = numbers;
+    for (std::size_t i = 1; i < size; ++i) {
+        if (numbers[i] < *best) best = numbers + i;
+    }
+    return best;
+}
+
+// Sets every negative number to 0.
+inline void remove_negatives(int* numbers, std::size_t size) {
+    for (std::size_t i = 0; i < size; ++i) {
+        if (numbers[i] < 0) numbers[i] = 0;
+    }
+}
+-- exercises/06_pointers_memory/06_const_pointers/const_pointers_test.cpp --
+#include "const_pointers.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <type_traits>
+
+namespace {
+
+template <typename Pointer>
+constexpr bool value_can_change = !std::is_const_v<std::remove_pointer_t<Pointer>>;
+
+template <typename Pointer>
+constexpr bool target_can_change = !std::is_const_v<Pointer>;
+
+std::string show(const int* numbers, std::size_t size) {
+    std::string text;
+    for (std::size_t i = 0; i < size; ++i) text += std::to_string(numbers[i]) + " ";
+    return text;
+}
+
+}  // namespace
+
+TEST_CASE("ReadOnly protects the value, not the pointer") {
+    const bool value = value_can_change<ReadOnly>;
+    const bool target = target_can_change<ReadOnly>;
+    CHECK_MESSAGE(!value, "*p = 5 is still possible with a ReadOnly");
+    CHECK_MESSAGE(target, "a ReadOnly must be able to move on to another int");
+}
+
+TEST_CASE("Fixed protects the pointer, not the value") {
+    const bool value = value_can_change<Fixed>;
+    const bool target = target_can_change<Fixed>;
+    CHECK_MESSAGE(value, "*p = 5 must be possible with a Fixed");
+    CHECK_MESSAGE(!target, "a Fixed can still be pointed at another int");
+}
+
+TEST_CASE("Frozen protects both") {
+    const bool value = value_can_change<Frozen>;
+    const bool target = target_can_change<Frozen>;
+    CHECK_MESSAGE(!value, "*p = 5 is still possible with a Frozen");
+    CHECK_MESSAGE(!target, "a Frozen can still be pointed at another int");
+}
+
+TEST_CASE("the functions that only read accept const data") {
+    const bool count = std::is_invocable_v<decltype(&count_zeros), const int*, std::size_t>;
+    const bool small = std::is_invocable_v<decltype(&smallest), const int*, std::size_t>;
+    CHECK_MESSAGE(count, "count_zeros doesn't accept a const int*, so it doesn't promise only to read");
+    CHECK_MESSAGE(small, "smallest doesn't accept a const int*, so it doesn't promise only to read");
+}
+
+TEST_CASE("smallest doesn't hand out a way to change const data") {
+    const bool read_only = std::is_same_v<decltype(smallest(nullptr, 0)), const int*>;
+    CHECK_MESSAGE(read_only, "the result should be a pointer through which nothing can be changed");
+}
+
+TEST_CASE("remove_negatives changes data, and says so") {
+    const bool accepts_const = std::is_invocable_v<decltype(&remove_negatives), const int*, std::size_t>;
+    CHECK_MESSAGE(!accepts_const, "remove_negatives can't promise only to read");
+    int numbers[] = {3, -1, 0, -7};
+    remove_negatives(numbers, 4);
+    CHECK(show(numbers, 4) == "3 0 0 0 ");
+}
+
+TEST_CASE("count_zeros counts the zeros, and only them") {
+    int numbers[] = {4, 0, 5, 0, 0, 1};
+    CHECK(count_zeros(numbers, 6) == 3);
+    CHECK(count_zeros(numbers, 1) == 0);
+    CHECK(count_zeros(numbers, 0) == 0);
+}
+
+TEST_CASE("counting leaves the numbers alone") {
+    int numbers[] = {4, 0, 5};
+    count_zeros(numbers, 3);
+    CHECK(show(numbers, 3) == "4 0 5 ");
+}
+
+TEST_CASE("smallest leads to the first smallest number") {
+    int numbers[] = {4, 2, 8, 2};
+    CHECK_MESSAGE(smallest(numbers, 4) == numbers + 1, "expected a pointer to the 2 at position 1");
+    CHECK_MESSAGE(smallest(numbers, 1) == numbers, "expected a pointer to the only number");
+}
+-- exercises/06_pointers_memory/07_span_walk/span_walk.hpp --
+// span_walk: Walking through memory
+//
+// The elements of an array or a vector lie side by side, so you can walk from one
+// to the next with a pointer. `p + 1` is the next ELEMENT, however many bytes it
+// needs, and `p[i]` is short for `*(p + i)`:
+//
+//     char word[3] = {'t', 'e', 'a'};
+//
+//       word    word+1  word+2  word+3
+//        v       v       v       v
+//     [ 't'   | 'e'   | 'a'   ]
+//
+// The place right behind the last element may be used as a stop sign, but never
+// read. A range [first, last) contains `first`, and stops before `last`. When
+// both are equal, it is empty.
+//
+// A pointer doesn't know how many elements follow, and forgotten sizes have
+// caused thousands of security holes. `std::span` stores the pointer AND the size.
+// It copies nothing, and works with arrays, vectors and parts of them:
+//
+//     void clear(std::span<char> letters) { for (char& c : letters) c = ' '; }
+//
+//     s.size()   s[0]   s.empty()   s.front()   s.back()
+//     s.first(2)          // a span of the first two elements
+//     s.subspan(1, 2)     // two elements, starting at position 1
+//
+// Use `std::span<const char>` to look only.
+//
+// YOUR TASK: write `sum` with pointers, and the other three with spans.
+//
+// Check it:  ./cppling check span_walk
+// Stuck?     ./cppling hint span_walk
+
+#pragma once
+
+#include <cstddef>
+#include <span>
+
+// Adds up the numbers in the range [first, last). Use only pointers: no index,
+// no span.
+inline int sum(const int* first, const int* last) {
+    // TODO
+    return first == last ? 1 : 0;
+}
+
+// Doubles every number, in place.
+inline void double_all(std::span<int> numbers) {
+    // TODO
+    for (int n : numbers) {
+        n = n * 2;
+        (void)n;
+    }
+}
+
+// Returns the numbers without the zeros at the start and at the end. Zeros in the
+// middle stay. The result is a part of the same memory, not a copy.
+inline std::span<const int> trim_zeros(std::span<const int> numbers) {
+    // TODO
+    return numbers;
+}
+
+// Looks at every group of `width` neighbours and returns the highest sum:
+//     best_group of {1, 5, 6, 2} with width 2 is 11, from 5 + 6.
+// Returns 0 when width is 0 or larger than the number of elements.
+inline int best_group(std::span<const int> numbers, std::size_t width) {
+    // TODO
+    return width > numbers.size() ? -1 : 0;
+}
+-- exercises/06_pointers_memory/07_span_walk/span_walk_test.cpp --
+#include "span_walk.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string show(std::span<const int> numbers) {
+    std::string text;
+    for (int n : numbers) text += std::to_string(n) + " ";
+    return text;
+}
+
+}  // namespace
+
+TEST_CASE("sum adds the numbers of a range") {
+    const int numbers[] = {1, 2, 3, 4};
+    CHECK(sum(numbers, numbers + 4) == 10);
+    CHECK(sum(numbers + 1, numbers + 3) == 5);
+}
+
+TEST_CASE("an empty range has the sum 0") {
+    const int numbers[] = {7};
+    CHECK(sum(numbers, numbers) == 0);
+    CHECK(sum(numbers + 1, numbers + 1) == 0);
+    CHECK(sum(nullptr, nullptr) == 0);
+}
+
+TEST_CASE("sum never reads past the end") {
+    const std::vector<int> numbers{5, 6};
+    CHECK(sum(numbers.data(), numbers.data() + numbers.size()) == 11);
+}
+
+TEST_CASE("double_all changes a vector in place") {
+    std::vector<int> numbers{1, -2, 3};
+    double_all(numbers);
+    CHECK(show(numbers) == "2 -4 6 ");
+}
+
+TEST_CASE("double_all works with arrays and with a part of them") {
+    std::array<int, 4> numbers{1, 1, 1, 1};
+    double_all(std::span(numbers).subspan(1, 2));
+    CHECK(show(numbers) == "1 2 2 1 ");
+}
+
+TEST_CASE("trim_zeros removes zeros at both ends") {
+    const std::vector<int> numbers{0, 0, 4, 0, 5, 0};
+    CHECK(show(trim_zeros(numbers)) == "4 0 5 ");
+    CHECK(show(trim_zeros(std::span(numbers).first(3))) == "4 ");
+    CHECK(show(trim_zeros(std::span(numbers).subspan(2, 3))) == "4 0 5 ");
+}
+
+TEST_CASE("trim_zeros returns a view into the same memory") {
+    const std::vector<int> numbers{0, 7, 0};
+    const auto trimmed = trim_zeros(numbers);
+    REQUIRE(trimmed.size() == 1);
+    CHECK_MESSAGE(trimmed.data() == numbers.data() + 1, "the result should start at the second element of the original");
+}
+
+TEST_CASE("nothing remains of only zeros, or of nothing") {
+    const std::vector<int> zeros{0, 0, 0};
+    CHECK(trim_zeros(zeros).empty());
+    CHECK(trim_zeros({}).empty());
+}
+
+TEST_CASE("best_group finds the neighbours with the highest sum") {
+    const std::vector<int> numbers{1, 5, 6, 2};
+    CHECK(best_group(numbers, 1) == 6);
+    CHECK(best_group(numbers, 2) == 11);
+    CHECK(best_group(numbers, 3) == 13);
+    CHECK(best_group(numbers, 4) == 14);
+}
+
+TEST_CASE("the best group can be at the very end") {
+    const std::vector<int> numbers{1, 1, 9, 9};
+    CHECK(best_group(numbers, 2) == 18);
+}
+
+TEST_CASE("the best group of negative numbers is negative") {
+    const std::vector<int> numbers{-5, -1, -2, -9};
+    CHECK(best_group(numbers, 2) == -3);
+}
+
+TEST_CASE("impossible widths give 0") {
+    const std::vector<int> numbers{1, 2};
+    CHECK(best_group(numbers, 0) == 0);
+    CHECK(best_group(numbers, 3) == 0);
+    CHECK(best_group({}, 1) == 0);
+}
+-- exercises/06_pointers_memory/08_linked_list/linked_list.hpp --
+// linked_list: Checkpoint: the treasure hunt
+//
+// Checkpoint! In a treasure hunt, each note tells you where the next one is. A
+// linked list works the same way: every node has a value and a pointer to the
+// next node. The last one points at nothing.
+//
+//     head_
+//       |
+//       v
+//     [ 3 | next ] ---> [ 7 | next ] ---> [ 9 | nullptr ]
+//
+// Adding at the front takes a new node and two pointers, however long the list
+// is. A walk through the list looks like this:
+//
+//     for (Node* n = head_; n != nullptr; n = n->next) { ... n->value ... }
+//
+// The nodes live on the heap, so the list must delete each of them once. A
+// function with the name `~List` is the destructor: it runs by itself when a list
+// disappears, and is the right place for that. The next chapter is all about it.
+//
+// Two lines with `= delete` forbid copying. A copied list would have the same
+// nodes, and both lists would delete them.
+//
+// YOUR TASK: write the methods. Create nodes with `new Node(value, next)`. Don't
+// use a std::vector inside the list. Always think about three cases: the empty
+// list, the first node, and the last node. And draw the arrows on paper!
+//
+// Check it:  ./cppling check linked_list
+// Stuck?     ./cppling hint linked_list
+
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+#include "node.hpp"
+
+class List {
+public:
+    List() = default;
+    List(const List&) = delete;
+    List& operator=(const List&) = delete;
+
+    ~List() {
+        // TODO: delete all nodes
+    }
+
+    // Adds a value at the start.
+    void push_front(int value) {
+        // TODO
+        (void)value;
+    }
+
+    // Adds a value at the end.
+    void push_back(int value) {
+        // TODO
+        (void)value;
+    }
+
+    std::size_t size() const {
+        // TODO
+        return 0;
+    }
+
+    // Returns the first node with this value, or nullptr.
+    const Node* find(int value) const {
+        // TODO
+        (void)value;
+        return head_;
+    }
+
+    // Removes the first node with this value. Returns false when there is none.
+    bool remove(int value) {
+        // TODO
+        (void)value;
+        return false;
+    }
+
+    // Turns the list around: 3 7 9 becomes 9 7 3. Only redirect the pointers,
+    // don't create nodes and don't copy values.
+    void reverse() {
+        // TODO
+    }
+
+    // Returns the values from first to last.
+    std::vector<int> values() const {
+        // TODO
+        return {};
+    }
+
+private:
+    Node* head_ = nullptr;
+};
+-- exercises/06_pointers_memory/08_linked_list/linked_list_test.cpp --
+#include "linked_list.hpp"
+
+#include <doctest/doctest.h>
+
+#include <initializer_list>
+#include <string>
+
+namespace {
+
+std::string show(const List& list) {
+    std::string text;
+    for (int v : list.values()) text += std::to_string(v) + " ";
+    return text;
+}
+
+void fill(List& list, std::initializer_list<int> values) {
+    for (int v : values) list.push_back(v);
+}
+
+}  // namespace
+
+TEST_CASE("a new list is empty") {
+    const List list;
+    CHECK(list.size() == 0);
+    CHECK(show(list) == "");
+}
+
+TEST_CASE("push_front adds at the start") {
+    List list;
+    list.push_front(9);
+    list.push_front(7);
+    list.push_front(3);
+    CHECK(show(list) == "3 7 9 ");
+    CHECK(list.size() == 3);
+}
+
+TEST_CASE("push_back adds at the end, also to an empty list") {
+    List list;
+    list.push_back(3);
+    CHECK(show(list) == "3 ");
+    list.push_back(7);
+    list.push_back(9);
+    CHECK(show(list) == "3 7 9 ");
+    list.push_front(1);
+    CHECK(show(list) == "1 3 7 9 ");
+}
+
+TEST_CASE("a list that disappears deletes all its nodes") {
+    const int before = Node::alive;
+    {
+        List list;
+        for (int i = 0; i < 100; ++i) list.push_front(i);
+        CHECK_MESSAGE(Node::alive == before + 100, "100 values need 100 nodes");
+    }
+    CHECK_MESSAGE(Node::alive == before, "some nodes outlived their list");
+}
+
+TEST_CASE("find returns the first node with the value") {
+    List list;
+    fill(list, {5, 6, 5, 8});
+    const Node* node = list.find(5);
+    REQUIRE(node != nullptr);
+    CHECK(node->value == 5);
+    REQUIRE(node->next != nullptr);
+    CHECK(node->next->value == 6);
+    REQUIRE(list.find(8) != nullptr);
+    CHECK(list.find(8)->next == nullptr);
+}
+
+TEST_CASE("find returns nullptr when the value isn't there") {
+    List list;
+    CHECK(list.find(1) == nullptr);
+    fill(list, {5, 6});
+    CHECK(list.find(1) == nullptr);
+}
+
+TEST_CASE("remove works at the start, in the middle and at the end") {
+    List list;
+    fill(list, {1, 2, 3, 4});
+    CHECK(list.remove(1));
+    CHECK(show(list) == "2 3 4 ");
+    CHECK(list.remove(3));
+    CHECK(show(list) == "2 4 ");
+    CHECK(list.remove(4));
+    CHECK(show(list) == "2 ");
+    CHECK(list.remove(2));
+    CHECK(show(list) == "");
+    CHECK_FALSE(list.remove(2));
+}
+
+TEST_CASE("remove takes only the first of equal values") {
+    List list;
+    fill(list, {5, 7, 5});
+    CHECK(list.remove(5));
+    CHECK(show(list) == "7 5 ");
+    CHECK_FALSE(list.remove(99));
+    CHECK(show(list) == "7 5 ");
+}
+
+TEST_CASE("remove deletes the node") {
+    const int before = Node::alive;
+    List list;
+    fill(list, {1, 2, 3});
+    CHECK(list.remove(2));
+    CHECK_MESSAGE(Node::alive == before + 2, "3 nodes, one removed: 2 should exist");
+}
+
+TEST_CASE("the list still works after the last node was removed") {
+    List list;
+    fill(list, {1, 2});
+    list.remove(2);
+    list.push_back(3);
+    CHECK(show(list) == "1 3 ");
+}
+
+TEST_CASE("reverse turns the list around") {
+    List list;
+    fill(list, {3, 7, 9});
+    list.reverse();
+    CHECK(show(list) == "9 7 3 ");
+    list.push_back(1);
+    CHECK(show(list) == "9 7 3 1 ");
+}
+
+TEST_CASE("reverse keeps the same nodes") {
+    List list;
+    fill(list, {3, 7, 9});
+    const Node* seven = list.find(7);
+    const Node* nine = list.find(9);
+    const int before = Node::alive;
+    list.reverse();
+    CHECK(Node::alive == before);
+    REQUIRE(nine != nullptr);
+    CHECK_MESSAGE(list.find(9) == nine, "the value 9 is now in another node");
+    CHECK_MESSAGE(nine->next == seven, "the node with 9 should now lead to the node with 7");
+}
+
+TEST_CASE("very short lists can be reversed") {
+    List list;
+    list.reverse();
+    CHECK(show(list) == "");
+    list.push_back(1);
+    list.reverse();
+    CHECK(show(list) == "1 ");
+}
+-- exercises/06_pointers_memory/08_linked_list/node.hpp --
+// One link of the chain. It counts how many exist, so that the tests can see
+// forgotten ones. You don't need to change this file.
+#pragma once
+
+struct Node {
+    int value;
+    Node* next;
+
+    inline static int alive = 0;
+
+    Node(int v, Node* n) : value(v), next(n) { ++alive; }
+    Node(const Node&) = delete;             // nodes can't be copied
+    Node& operator=(const Node&) = delete;
+    ~Node() { --alive; }
+};

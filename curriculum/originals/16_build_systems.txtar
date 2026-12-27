@@ -1,0 +1,1514 @@
+-- exercises/16_build_systems/01_odr_headers/greenhouse.cpp --
+#include "rooms.hpp"
+#include "temperature.hpp"
+
+bool too_cold_for_tomatoes(double fahrenheit) { return to_celsius(fahrenheit) < 10; }
+
+const int* counter_seen_by_greenhouse() { return &conversions; }
+-- exercises/16_build_systems/01_odr_headers/kitchen.cpp --
+#include "rooms.hpp"
+#include "temperature.hpp"
+
+double oven_dial_in_fahrenheit(double celsius) { return to_fahrenheit(celsius); }
+
+const int* counter_seen_by_kitchen() { return &conversions; }
+-- exercises/16_build_systems/01_odr_headers/odr_headers_test.cpp --
+#include <doctest/doctest.h>
+
+#include "rooms.hpp"
+#include "temperature.hpp"
+
+TEST_CASE("the conversions are correct") {
+    CHECK(to_fahrenheit(100) == doctest::Approx(212));
+    CHECK(to_celsius(212) == doctest::Approx(100));
+    CHECK(oven_dial_in_fahrenheit(180) == doctest::Approx(356));
+    CHECK(too_cold_for_tomatoes(41));
+    CHECK_FALSE(too_cold_for_tomatoes(68));
+}
+
+TEST_CASE("all .cpp files share one counter") {
+    CHECK_MESSAGE(counter_seen_by_kitchen() == &conversions, "kitchen.cpp has a counter of its own");
+    CHECK_MESSAGE(counter_seen_by_greenhouse() == &conversions, "greenhouse.cpp has a counter of its own");
+
+    int before = conversions;
+    oven_dial_in_fahrenheit(200);
+    too_cold_for_tomatoes(50);
+    to_celsius(0);
+    CHECK_MESSAGE(conversions == before + 3, "each of the three calls came from another .cpp file, and all must count");
+}
+-- exercises/16_build_systems/01_odr_headers/rooms.hpp --
+#pragma once
+
+double oven_dial_in_fahrenheit(double celsius);
+const int* counter_seen_by_kitchen();
+
+bool too_cold_for_tomatoes(double fahrenheit);
+const int* counter_seen_by_greenhouse();
+-- exercises/16_build_systems/01_odr_headers/temperature.hpp --
+// odr_headers: Bug hunt: the function that existed twice
+//
+// Every .cpp file is compiled alone. `#include` pastes the text of a header
+// into it, and at the end the linker joins the results into one program.
+//
+//     kitchen.cpp    + temperature.hpp --> kitchen.o    --+
+//     greenhouse.cpp + temperature.hpp --> greenhouse.o --+--> program
+//
+// The One Definition Rule (ODR) says: a normal function or global variable has
+// exactly ONE definition in the whole program. A header with a definition in
+// it breaks this rule as soon as two .cpp files include it, and the linker
+// complains. (Classes and templates may be repeated, if they are identical.)
+//
+// YOUR TASK: the linker refuses this program. Repair this header. Everything
+// must stay in this file, and there must be ONE counter shared by everybody,
+// not one for each .cpp file.
+//
+// Check it:  ./cppling check odr_headers
+// Stuck?     ./cppling hint odr_headers
+#pragma once
+
+// How many conversions the whole program has done.
+int conversions = 0;
+
+double to_fahrenheit(double celsius) {
+    ++conversions;
+    return celsius * 9 / 5 + 32;
+}
+
+double to_celsius(double fahrenheit) {
+    ++conversions;
+    return (fahrenheit - 32) * 5 / 9;
+}
+-- exercises/16_build_systems/02_include_guards/customer.hpp --
+#include <string>
+#include <vector>
+
+#include "money.hpp"
+#include "order.hpp"
+
+struct Customer {
+    std::string name;
+    std::vector<Order> orders;
+
+    void buy(const std::string& item, Money price) { orders.push_back({item, price, this}); }
+};
+
+Money total(const Customer& customer);
+-- exercises/16_build_systems/02_include_guards/include_guards_test.cpp --
+#include <doctest/doctest.h>
+
+#include "order.hpp"
+#include "customer.hpp"
+#include "money.hpp"
+#include "customer.hpp"
+
+Order gift();  // from only_order.cpp
+
+TEST_CASE("orders and customers know each other") {
+    Customer ada{"Ada", {}};
+    ada.buy("kettle", Money{2500});
+    ada.buy("spoon", Money{305});
+
+    REQUIRE(ada.orders.size() == 2);
+    CHECK(ada.orders[0].buyer == &ada);
+    CHECK(describe(ada.orders[0]) == "Ada buys a kettle for 25.00");
+    CHECK(describe(ada.orders[1]) == "Ada buys a spoon for 3.05");
+    CHECK(to_text(total(ada)) == "28.05");
+}
+
+TEST_CASE("an order without a buyer is possible") {
+    CHECK(gift().item == "mug");
+    CHECK(gift().buyer == nullptr);
+}
+-- exercises/16_build_systems/02_include_guards/money.hpp --
+#include <string>
+
+struct Money {
+    int cents = 0;
+};
+
+std::string to_text(Money m);
+-- exercises/16_build_systems/02_include_guards/only_order.cpp --
+// This file includes only one header, twice.
+#include "order.hpp"
+#include "order.hpp"
+
+Order gift() { return {"mug", Money{0}, nullptr}; }
+-- exercises/16_build_systems/02_include_guards/order.hpp --
+// include_guards: Headers that include each other
+//
+// `#include` is copy and paste. If a header arrives twice in the same .cpp
+// file, its structs are defined twice, and that is an error. So every header
+// needs protection, one of these two:
+//
+//     #ifndef SHOP_PRICE_HPP        #pragma once
+//     #define SHOP_PRICE_HPP        ...
+//     ...
+//     #endif
+//
+// That doesn't help when two headers need EACH OTHER: one of them has to come
+// first. The way out: a pointer or reference to a type doesn't need its
+// definition, only the promise that it exists. This is a forward declaration:
+//
+//     class Engine;                 // defined somewhere else
+//     struct Car { Engine* engine; };
+//
+// YOUR TASK: repair money.hpp, order.hpp and customer.hpp. Each of them must
+// work when it is included alone, twice, and in any order. Don't move code
+// between the files, and don't change the .cpp files.
+//
+// Check it:  ./cppling check include_guards
+// Stuck?     ./cppling hint include_guards
+
+#include <string>
+
+#include "customer.hpp"
+#include "money.hpp"
+
+struct Order {
+    std::string item;
+    Money price;
+    const Customer* buyer = nullptr;
+};
+
+// "Ada buys a kettle for 25.00"
+std::string describe(const Order& order);
+-- exercises/16_build_systems/02_include_guards/shop.cpp --
+#include "customer.hpp"
+#include "money.hpp"
+#include "order.hpp"
+
+std::string to_text(Money m) {
+    std::string rest = std::to_string(m.cents % 100);
+    if (rest.size() < 2) rest = "0" + rest;
+    return std::to_string(m.cents / 100) + "." + rest;
+}
+
+std::string describe(const Order& order) {
+    return order.buyer->name + " buys a " + order.item + " for " + to_text(order.price);
+}
+
+Money total(const Customer& customer) {
+    Money sum;
+    for (const Order& o : customer.orders) sum.cents += o.price.cents;
+    return sum;
+}
+-- exercises/16_build_systems/03_odr_silent/csv_export.cpp --
+// odr_silent: Bug hunt: the wrong Escaper
+//
+// Two people wrote two files. Alone, each file works. In the same program, one
+// of the two suddenly uses the code of the other, and no tool says a word.
+//
+// Functions defined inside a class are inline, and for inline things the linker
+// keeps ONE copy and throws the others away. It trusts you that they are all
+// the same. If they aren't, the program has undefined behaviour.
+//
+// Names that nobody outside a .cpp file needs should not be visible outside.
+// An anonymous namespace does that, for functions, variables AND types:
+//
+//     namespace {
+//     constexpr int limit = 10;       // other files can't see or clash with it
+//     }
+//
+// YOUR TASK: run the check, read both .cpp files, and find out what they have
+// in common. Repair both files. Don't rename anything.
+//
+// Check it:  ./cppling check odr_silent
+// Stuck?     ./cppling hint odr_silent
+
+#include "exporters.hpp"
+
+struct Escaper {
+    // CSV: put the text into quotes and double the quotes in it.
+    std::string operator()(const std::string& text) const {
+        std::string out = "\"";
+        for (char c : text) {
+            if (c == '"') out += '"';
+            out += c;
+        }
+        return out + "\"";
+    }
+};
+
+std::string csv_line(const std::vector<std::string>& cells) {
+    Escaper escape;
+    std::string line;
+    for (const std::string& cell : cells) {
+        if (!line.empty()) line += ',';
+        line += escape(cell);
+    }
+    return line;
+}
+-- exercises/16_build_systems/03_odr_silent/exporters.hpp --
+#pragma once
+
+#include <string>
+#include <vector>
+
+std::string csv_line(const std::vector<std::string>& cells);
+std::string html_row(const std::vector<std::string>& cells);
+-- exercises/16_build_systems/03_odr_silent/html_export.cpp --
+#include "exporters.hpp"
+
+struct Escaper {
+    // HTML: some characters have a special meaning and need a code name.
+    std::string operator()(const std::string& text) const {
+        std::string out;
+        for (char c : text) {
+            if (c == '<') out += "&lt;";
+            else if (c == '>') out += "&gt;";
+            else if (c == '&') out += "&amp;";
+            else out += c;
+        }
+        return out;
+    }
+};
+
+std::string html_row(const std::vector<std::string>& cells) {
+    Escaper escape;
+    std::string row = "<tr>";
+    for (const std::string& cell : cells) row += "<td>" + escape(cell) + "</td>";
+    return row + "</tr>";
+}
+-- exercises/16_build_systems/03_odr_silent/odr_silent_test.cpp --
+#include <doctest/doctest.h>
+
+#include "exporters.hpp"
+
+// This file has an Escaper too. It must not disturb anybody either.
+namespace {
+struct Escaper {
+    std::string operator()(const std::string&) const { return "test"; }
+};
+}  // namespace
+
+TEST_CASE("CSV cells are quoted") {
+    CHECK(csv_line({"tea", "a \"fine\" pot"}) == R"("tea","a ""fine"" pot")");
+    CHECK(csv_line({"a<b"}) == "\"a<b\"");
+}
+
+TEST_CASE("HTML cells can't contain tags") {
+    CHECK(html_row({"tea", "<script>"}) == "<tr><td>tea</td><td>&lt;script&gt;</td></tr>");
+    CHECK(html_row({"Tom & \"Jerry\""}) == "<tr><td>Tom &amp; \"Jerry\"</td></tr>");
+}
+
+TEST_CASE("this file still has its own Escaper") { CHECK(Escaper{}("x") == "test"); }
+-- exercises/16_build_systems/04_pimpl/pimpl_test.cpp --
+#include "thermostat.hpp"
+
+// Did the vendor's header arrive here through thermostat.hpp?
+#ifdef VENDOR_SENSOR_HPP
+constexpr bool vendor_header_leaks = true;
+#else
+constexpr bool vendor_header_leaks = false;
+#endif
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+TEST_CASE("users of the class don't see the vendor's header") {
+    CHECK_MESSAGE(!vendor_header_leaks, "thermostat.hpp still includes vendor_sensor.hpp");
+}
+
+TEST_CASE("the class holds one pointer and nothing else") {
+    CHECK_MESSAGE(sizeof(Thermostat) == sizeof(std::unique_ptr<int>), "a Thermostat has " << sizeof(Thermostat) << " bytes");
+}
+
+TEST_CASE("a thermostat can be moved but not copied") {
+    CHECK_FALSE(std::is_copy_constructible_v<Thermostat>);
+    CHECK_FALSE(std::is_copy_assignable_v<Thermostat>);
+    CHECK_MESSAGE(std::is_nothrow_move_constructible_v<Thermostat>, "the move constructor is missing, or not noexcept");
+    CHECK_MESSAGE(std::is_nothrow_move_assignable_v<Thermostat>, "the move assignment is missing, or not noexcept");
+}
+
+TEST_CASE("it heats when the average is below the target") {
+    Thermostat t("kitchen", 21);
+    CHECK(t.room() == "kitchen");
+    CHECK_FALSE(t.heating());
+    t.measure(19.5);
+    CHECK(t.heating());
+    t.measure(24);
+    CHECK_FALSE(t.heating());
+    CHECK(t.measurements() == 2);
+}
+
+TEST_CASE("two thermostats are independent, and moving keeps the data") {
+    Thermostat a("bath", 23);
+    Thermostat b("attic", 10);
+    a.measure(20);
+    CHECK(b.measurements() == 0);
+
+    Thermostat moved = std::move(a);
+    CHECK(moved.room() == "bath");
+    CHECK(moved.measurements() == 1);
+    b = std::move(moved);
+    CHECK(b.room() == "bath");
+    CHECK(b.heating());
+}
+-- exercises/16_build_systems/04_pimpl/thermostat.cpp --
+#include "thermostat.hpp"
+
+#include <utility>
+
+Thermostat::Thermostat(std::string room, double target) : room_(std::move(room)), target_(target) {}
+
+const std::string& Thermostat::room() const { return room_; }
+
+void Thermostat::measure(double celsius) {
+    sensor_.raw = static_cast<int>(celsius * SENSOR_SCALE);
+    history_.push_back(static_cast<double>(sensor_.raw) / SENSOR_SCALE);
+}
+
+bool Thermostat::heating() const {
+    if (history_.empty()) return false;
+    double sum = 0;
+    for (double value : history_) sum += value;
+    return sum / static_cast<double>(history_.size()) < target_;
+}
+
+int Thermostat::measurements() const { return static_cast<int>(history_.size()); }
+-- exercises/16_build_systems/04_pimpl/thermostat.hpp --
+// pimpl: Hide the engine room
+//
+// Private members are not secret: they stand in the header, so everybody who
+// uses the class also gets the headers of its members. Here that is a vendor's
+// SDK. When it changes, hundreds of files recompile, and its macros leak.
+//
+// The pimpl idiom ("pointer to implementation") moves all private data into a
+// struct that only the .cpp file knows:
+//
+//     // car.hpp                          // car.cpp
+//     class Car {                         struct Car::Impl { V8Engine e; };
+//         struct Impl;                    Car::~Car() = default;
+//         std::unique_ptr<Impl> impl_;
+//     };
+//
+// One trap: unique_ptr must see the whole Impl to delete it. So the destructor
+// and the move operations are DECLARED here and DEFINED in the .cpp file.
+//
+// YOUR TASK: refactor thermostat.hpp and thermostat.cpp.
+// - Whoever includes thermostat.hpp doesn't get vendor_sensor.hpp.
+// - The only data member is one std::unique_ptr.
+// - The public functions keep working. A Thermostat can be moved, not copied.
+//
+// Check it:  ./cppling check pimpl
+// Stuck?     ./cppling hint pimpl
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "vendor_sensor.hpp"
+
+class Thermostat {
+public:
+    Thermostat(std::string room, double target);
+
+    const std::string& room() const;
+    void measure(double celsius);  // feeds one value into the sensor
+    bool heating() const;          // true if the average is below the target
+    int measurements() const;
+
+private:
+    std::string room_;
+    double target_;
+    VendorSensor sensor_;
+    std::vector<double> history_;
+};
+-- exercises/16_build_systems/04_pimpl/vendor_sensor.hpp --
+// The header of the sensor's maker. Not ours, and not pretty.
+#ifndef VENDOR_SENSOR_HPP
+#define VENDOR_SENSOR_HPP
+
+#define SENSOR_SCALE 100
+#define SENSOR_BUFFER 512
+
+struct VendorSensor {
+    int raw = 0;
+    char driver_buffer[SENSOR_BUFFER] = {};
+};
+
+#endif
+-- exercises/16_build_systems/05_c_api/CMakeLists.txt --
+# Nothing to do here: a C program that uses a C++ library.
+cmake_minimum_required(VERSION 3.25)
+project(c_api LANGUAGES C CXX)
+
+add_library(wordcount STATIC wordcount.cpp)
+target_compile_features(wordcount PUBLIC cxx_std_23)
+target_include_directories(wordcount PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_executable(client client.c)
+target_link_libraries(client PRIVATE wordcount)
+set_target_properties(client PROPERTIES C_STANDARD 11 LINKER_LANGUAGE CXX)
+
+enable_testing()
+add_test(NAME c_client COMMAND client)
+set_tests_properties(c_client PROPERTIES TIMEOUT 20)
+-- exercises/16_build_systems/05_c_api/client.c --
+/* A C program. It is compiled by the C compiler, and tests the interface. */
+#include <stdio.h>
+
+#include "wordcount.h"
+
+static int failures = 0;
+
+static void check(int ok, const char* what) {
+    printf("%s %s\n", ok ? "ok    " : "FAILED", what);
+    fflush(stdout);
+    if (!ok) ++failures;
+}
+
+int main(void) {
+    wc_counter* a = wc_create();
+    wc_counter* b = wc_create();
+    check(a != NULL && b != NULL, "wc_create returns a new counter");
+    if (a == NULL || b == NULL) return 1;
+    check(a != b, "two counters are two objects");
+
+    check(wc_add(a, "tick tock tick") == WC_OK, "wc_add accepts normal text");
+    check(wc_add(a, "tick") == WC_OK, "wc_add can be called again");
+    check(wc_count(a, "tick") == 3, "wc_count finds a word three times");
+    check(wc_count(a, "clock") == 0, "an unknown word counts 0");
+    check(wc_count(b, "tick") == 0, "counters are independent");
+
+    check(wc_add(NULL, "x") == WC_NULL_ARGUMENT, "wc_add(NULL, text) returns WC_NULL_ARGUMENT");
+    check(wc_add(a, NULL) == WC_NULL_ARGUMENT, "wc_add(counter, NULL) returns WC_NULL_ARGUMENT");
+    check(wc_count(NULL, "x") == 0, "wc_count(NULL, word) is 0");
+    check(wc_count(a, NULL) == 0, "wc_count(counter, NULL) is 0");
+
+    check(wc_add(a, "Donaudampfschifffahrtsgesellschaft") == WC_WORD_TOO_LONG,
+          "a word that is too long returns WC_WORD_TOO_LONG");
+    check(wc_count(a, "tick") == 3, "the counter still works after an error");
+
+    wc_destroy(a);
+    wc_destroy(b);
+    wc_destroy(NULL);
+    check(1, "wc_destroy(NULL) does nothing");
+    return failures == 0 ? 0 : 1;
+}
+-- exercises/16_build_systems/05_c_api/word_counter.hpp --
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+// The C++ library behind the C interface.
+class WordCounter {
+public:
+    // Throws std::length_error if a word has more than 30 characters.
+    void add(const std::string& text) {
+        std::istringstream in(text);
+        for (std::string word; in >> word;) {
+            if (word.size() > 30) throw std::length_error("word too long: " + word);
+            ++counts_[word];
+        }
+    }
+
+    std::size_t count(const std::string& word) const {
+        auto it = counts_.find(word);
+        return it == counts_.end() ? 0 : it->second;
+    }
+
+private:
+    std::map<std::string, std::size_t> counts_;
+};
+-- exercises/16_build_systems/05_c_api/wordcount.cpp --
+#include "wordcount.h"
+
+#include "word_counter.hpp"
+
+// The struct that the header only announces. C code never sees this.
+struct wc_counter {
+    WordCounter words;
+};
+
+wc_counter* wc_create(void) {
+    // TODO
+    return nullptr;
+}
+
+void wc_destroy(wc_counter* counter) {
+    // TODO
+    (void)counter;
+}
+
+int wc_add(wc_counter* counter, const char* text) {
+    // TODO
+    (void)counter;
+    (void)text;
+    return WC_ERROR;
+}
+
+size_t wc_count(const wc_counter* counter, const char* word) {
+    // TODO
+    (void)counter;
+    (void)word;
+    return 0;
+}
+-- exercises/16_build_systems/05_c_api/wordcount.h --
+/* c_api: Speak C with the rest of the world
+ *
+ * Python, Rust, Go, C#: nearly every language can call C functions, almost none
+ * can call C++. So a C++ library often gets a thin C interface.
+ *
+ * C++ allows overloads, so the compiler hides the parameter types in the name
+ * the linker sees: int area(int) becomes _Z4areai. C has no overloads and looks
+ * for plain "area". `extern "C"` switches the C++ names off:
+ *
+ *     extern "C" { int area(int side); }
+ *
+ * A C compiler doesn't know these words, but it reads this header too! The
+ * macro __cplusplus exists only in C++, so #ifdef can hide them from C.
+ *
+ * YOUR TASK:
+ * 1. Here: give the functions C names. The file must stay valid C and C++.
+ * 2. In wordcount.cpp: write the functions, using the class WordCounter. An
+ *    exception must never leave them: C has no idea what to do with one.
+ *
+ * Check it:  ./cppling check c_api
+ * Stuck?     ./cppling hint c_api
+ */
+#ifndef WORDCOUNT_H
+#define WORDCOUNT_H
+
+#include <stddef.h>
+
+/* C code only gets a pointer to this. It can't look inside. */
+typedef struct wc_counter wc_counter;
+
+enum wc_status {
+    WC_OK = 0,
+    WC_NULL_ARGUMENT = 1, /* a pointer was NULL */
+    WC_WORD_TOO_LONG = 2, /* WordCounter threw std::length_error */
+    WC_ERROR = 3          /* anything else went wrong */
+};
+
+wc_counter* wc_create(void);             /* NULL if there is no memory */
+void wc_destroy(wc_counter* counter);    /* NULL is allowed, and does nothing */
+int wc_add(wc_counter* counter, const char* text);                 /* a wc_status */
+size_t wc_count(const wc_counter* counter, const char* word);      /* 0 for NULL */
+
+#endif
+-- exercises/16_build_systems/06_cmake_first/CMakeLists.txt --
+# cmake_first: Your first CMakeLists.txt
+#
+# So far, cppling called the compiler for you. Real projects describe WHAT they
+# consist of, and CMake finds out HOW to build it, on every system. A
+# description is a list of targets (programs and libraries) and their properties:
+#
+#     add_executable(game main.cpp world.cpp)
+#     target_compile_features(game PRIVATE cxx_std_20)      # at least C++20
+#     set_target_properties(game PROPERTIES CXX_EXTENSIONS OFF)
+#
+# The last line asks for standard C++, without the compiler's own additions.
+# This is how you use it by hand, in any project:
+#
+#     cmake -S . -B build        # configure: read this file, write build/
+#     cmake --build build        # compile and link
+#     ctest --test-dir build     # run the tests
+#
+# YOUR TASK: describe a program called `greeter`. It consists of main.cpp and
+# greeting.cpp, needs C++23, and uses no compiler extensions.
+#
+# Check it:  ./cppling check cmake_first
+# Stuck?     ./cppling hint cmake_first
+
+cmake_minimum_required(VERSION 3.25)
+project(greeter LANGUAGES CXX)
+
+# TODO
+
+include(checks.cmake)  # cppling's own checks; keep this line at the end
+-- exercises/16_build_systems/06_cmake_first/checks.cmake --
+# cppling's checks. Nothing to change here.
+if(NOT TARGET greeter)
+  message(FATAL_ERROR "there is no target called 'greeter' yet")
+endif()
+
+get_target_property(type greeter TYPE)
+if(NOT type STREQUAL "EXECUTABLE")
+  message(SEND_ERROR "'greeter' should be a program, but it is a ${type}")
+endif()
+
+get_target_property(extensions greeter CXX_EXTENSIONS)
+if(NOT DEFINED extensions OR extensions STREQUAL "extensions-NOTFOUND" OR extensions)
+  message(SEND_ERROR "'greeter' may still use compiler extensions. Look at the property CXX_EXTENSIONS")
+endif()
+
+enable_testing()
+add_test(NAME greeter_says_hello COMMAND greeter)
+set_tests_properties(greeter_says_hello PROPERTIES PASS_REGULAR_EXPRESSION "^Hello, CMake!" TIMEOUT 20)
+-- exercises/16_build_systems/06_cmake_first/greeting.cpp --
+#include "greeting.hpp"
+
+#if __cplusplus <= 202002L
+#error "greeting.cpp needs C++23, but the target asks for an older standard"
+#endif
+
+std::string greeting(const std::string& name) {
+    std::string text = "Hello, " + name;
+    if (text.contains('!')) return text;  // contains() is new in C++23
+    return text + "!";
+}
+-- exercises/16_build_systems/06_cmake_first/greeting.hpp --
+#pragma once
+
+#include <string>
+
+std::string greeting(const std::string& name);
+-- exercises/16_build_systems/06_cmake_first/main.cpp --
+#include <iostream>
+
+#include "greeting.hpp"
+
+int main() { std::cout << greeting("CMake") << '\n'; }
+-- exercises/16_build_systems/07_cmake_usage/CMakeLists.txt --
+# Nothing to do here. The task is in text/CMakeLists.txt.
+cmake_minimum_required(VERSION 3.25)
+project(cmake_usage LANGUAGES CXX)
+
+add_subdirectory(text)
+add_subdirectory(report)
+
+add_executable(app app/main.cpp)
+target_link_libraries(app PRIVATE report)
+
+enable_testing()
+add_test(NAME app_prints_the_report COMMAND app)
+set_tests_properties(app_prints_the_report PROPERTIES PASS_REGULAR_EXPRESSION "tea\\.\\.\\.\\.4" TIMEOUT 20)
+-- exercises/16_build_systems/07_cmake_usage/app/main.cpp --
+#include <iostream>
+
+#include "report/report.hpp"
+
+#ifdef TEXT_INTERNAL_TRACE
+#error "app can see TEXT_INTERNAL_TRACE, which is a private matter of text"
+#endif
+
+#if __has_include("fill.hpp")
+#error "app can see fill.hpp, a private header in text/src"
+#endif
+
+int main() { std::cout << report::line("tea", 4, text::Width{7}) << '\n'; }
+-- exercises/16_build_systems/07_cmake_usage/report/CMakeLists.txt --
+# Part of cmake_usage. The task is described in text/CMakeLists.txt.
+
+add_library(report STATIC src/report.cpp)
+target_include_directories(report PUBLIC include)
+target_link_libraries(report PRIVATE text)
+-- exercises/16_build_systems/07_cmake_usage/report/include/report/report.hpp --
+#pragma once
+
+#include <string>
+
+#include "text/pad.hpp"
+
+namespace report {
+
+// One line of a report. The type of `width` comes from the library text.
+std::string line(const std::string& name, int amount, text::Width width);
+
+}  // namespace report
+-- exercises/16_build_systems/07_cmake_usage/report/src/report.cpp --
+#include "report/report.hpp"
+
+#ifdef TEXT_INTERNAL_TRACE
+#error "report can see TEXT_INTERNAL_TRACE, which is a private matter of text"
+#endif
+
+namespace report {
+
+std::string line(const std::string& name, int amount, text::Width width) {
+    return text::pad(name, width) + std::to_string(amount);
+}
+
+}  // namespace report
+-- exercises/16_build_systems/07_cmake_usage/text/CMakeLists.txt --
+# cmake_usage: Bug hunt: who may see what
+#
+# Libraries have needs of their own, and they pass needs on to their users.
+# One word on each target_* command says which it is:
+#
+#     PRIVATE     only for building this target
+#     INTERFACE   only for targets that link to this one
+#     PUBLIC      both
+#
+#     target_include_directories(engine PUBLIC include PRIVATE src)
+#     target_link_libraries(engine PUBLIC maths PRIVATE zip)
+#
+# The rule: does the thing appear in my PUBLIC HEADERS? Then it is PUBLIC.
+# Here the program `app` only links to `report`. Everything else must arrive
+# through the chain:   app --> report --> text
+#
+# YOUR TASK: repair text/CMakeLists.txt and report/CMakeLists.txt.
+# - app and report can use text's public headers, in text/include.
+# - Nobody outside can see text/src, or the definition TEXT_INTERNAL_TRACE.
+# Change only these two files. In report, one word is enough.
+#
+# Check it:  ./cppling check cmake_usage
+# Stuck?     ./cppling hint cmake_usage
+
+add_library(text STATIC src/pad.cpp)
+target_compile_features(text PUBLIC cxx_std_23)
+target_include_directories(text PRIVATE include src)
+target_compile_definitions(text PUBLIC TEXT_INTERNAL_TRACE=1)
+-- exercises/16_build_systems/07_cmake_usage/text/include/text/pad.hpp --
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+namespace text {
+
+struct Width {
+    std::size_t characters = 0;
+};
+
+// pad("tea", {5}) is "tea.."
+std::string pad(std::string s, Width width);
+
+}  // namespace text
+-- exercises/16_build_systems/07_cmake_usage/text/src/fill.hpp --
+#pragma once
+
+// A detail of the library text. Users must not depend on it.
+namespace text::detail {
+inline constexpr char fill = '.';
+}
+-- exercises/16_build_systems/07_cmake_usage/text/src/pad.cpp --
+#include "text/pad.hpp"
+
+#include "fill.hpp"
+
+#ifndef TEXT_INTERNAL_TRACE
+#error "text itself is built with TEXT_INTERNAL_TRACE"
+#endif
+
+namespace text {
+
+std::string pad(std::string s, Width width) {
+    if (s.size() < width.characters) s.resize(width.characters, detail::fill);
+    return s;
+}
+
+}  // namespace text
+-- exercises/16_build_systems/08_cmake_tests/CMakeLists.txt --
+# cmake_tests: Let ctest do the testing
+#
+# ctest runs a list of commands. Exit code 0 means passed. Such a command can
+# be a unit test program, or the real program with some arguments:
+#
+#     enable_testing()                          # once, in the top-level file
+#     add_test(NAME version COMMAND game --version)
+#     set_tests_properties(version PROPERTIES
+#       PASS_REGULAR_EXPRESSION "^2\\.")        # look at the output instead
+#
+# A header-only library like doctest becomes an INTERFACE library: a target
+# that compiles nothing, and only passes settings on to its users.
+#
+#     add_library(maths INTERFACE)
+#     target_include_directories(maths SYSTEM INTERFACE path/to/include)
+#
+# SYSTEM means: these are not our files, please no warnings about them.
+#
+# YOUR TASK: the targets `roman` and `roman_cli` exist. Add:
+# 1. An INTERFACE library `doctest`. The include directory is
+#    $ENV{CPPLING_ROOT}/third_party/doctest/include
+# 2. A program `roman_test` from roman_test.cpp, and a test `unit` that runs it.
+# 3. A test `cli_prints`: `roman_cli 14` prints exactly XIV and a line break.
+# 4. A test `cli_rejects`: `roman_cli banana` must fail, so the property
+#    WILL_FAIL turns the result around.
+# 5. Every test gets a TIMEOUT of at most 30 seconds.
+#
+# Check it:  ./cppling check cmake_tests
+# Stuck?     ./cppling hint cmake_tests
+
+cmake_minimum_required(VERSION 3.25)
+project(roman LANGUAGES CXX)
+
+add_library(roman STATIC roman.cpp)
+target_compile_features(roman PUBLIC cxx_std_23)
+target_include_directories(roman PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_executable(roman_cli main.cpp)
+target_link_libraries(roman_cli PRIVATE roman)
+
+# TODO
+
+include(checks.cmake)  # cppling's own checks; keep this line at the end
+-- exercises/16_build_systems/08_cmake_tests/checks.cmake --
+# cppling's checks. Nothing to change here.
+if(NOT TARGET doctest)
+  message(FATAL_ERROR "step 1: there is no target called 'doctest' yet")
+endif()
+get_target_property(type doctest TYPE)
+if(NOT type STREQUAL "INTERFACE_LIBRARY")
+  message(FATAL_ERROR "step 1: 'doctest' has nothing to compile, so it should be an INTERFACE library, not a ${type}")
+endif()
+get_target_property(system doctest INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+if(NOT system)
+  message(SEND_ERROR "step 1: doctest's include directory is missing, or not marked as SYSTEM")
+endif()
+
+if(NOT TARGET roman_test)
+  message(FATAL_ERROR "step 2: there is no program called 'roman_test' yet")
+endif()
+get_target_property(libs roman_test LINK_LIBRARIES)
+foreach(lib roman doctest)
+  if(NOT lib IN_LIST libs)
+    message(SEND_ERROR "step 2: 'roman_test' doesn't link to '${lib}'")
+  endif()
+endforeach()
+
+get_property(testing DIRECTORY PROPERTY TESTS)
+foreach(name unit cli_prints cli_rejects)
+  if(NOT name IN_LIST testing)
+    message(SEND_ERROR "there is no test called '${name}' yet. Tests so far: '${testing}'")
+    continue()
+  endif()
+  get_test_property(${name} TIMEOUT limit)
+  if(NOT limit OR limit GREATER 30)
+    message(SEND_ERROR "step 5: the test '${name}' has no TIMEOUT of at most 30 seconds")
+  endif()
+endforeach()
+
+if(cli_prints IN_LIST testing)
+  get_test_property(cli_prints PASS_REGULAR_EXPRESSION pattern)
+  if(NOT pattern)
+    message(SEND_ERROR "step 3: 'cli_prints' accepts any output. It needs a PASS_REGULAR_EXPRESSION")
+  else()
+    foreach(wrong "XIVI\n" "XXIV\n" "error: XIV\n" "XV\n")
+      if(wrong MATCHES "${pattern}")
+        string(STRIP "${wrong}" shown)
+        message(SEND_ERROR "step 3: 'cli_prints' would also accept the output '${shown}'. Pin down the start and the end")
+      endif()
+    endforeach()
+  endif()
+endif()
+
+if(cli_rejects IN_LIST testing)
+  get_test_property(cli_rejects WILL_FAIL turned)
+  if(NOT turned)
+    message(SEND_ERROR "step 4: 'cli_rejects' should pass when the program fails. Look at the property WILL_FAIL")
+  endif()
+endif()
+-- exercises/16_build_systems/08_cmake_tests/main.cpp --
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <stdexcept>
+
+#include "roman.hpp"
+
+int main(int argc, char** argv) {
+    try {
+        if (argc != 2) throw std::invalid_argument("usage: roman_cli NUMBER");
+        std::cout << to_roman(std::atoi(argv[1])) << '\n';
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << '\n';
+        return 1;
+    }
+}
+-- exercises/16_build_systems/08_cmake_tests/roman.cpp --
+#include "roman.hpp"
+
+#include <stdexcept>
+#include <utility>
+
+std::string to_roman(int n) {
+    if (n < 1 || n > 3999) throw std::out_of_range("roman numbers go from 1 to 3999");
+    static constexpr std::pair<int, const char*> digits[] = {
+        {1000, "M"}, {900, "CM"}, {500, "D"}, {400, "CD"}, {100, "C"}, {90, "XC"}, {50, "L"},
+        {40, "XL"},  {10, "X"},   {9, "IX"},  {5, "V"},    {4, "IV"},  {1, "I"}};
+    std::string out;
+    for (auto [value, text] : digits)
+        for (; n >= value; n -= value) out += text;
+    return out;
+}
+-- exercises/16_build_systems/08_cmake_tests/roman.hpp --
+#pragma once
+
+#include <string>
+
+// Throws std::out_of_range unless 1 <= n <= 3999.
+std::string to_roman(int n);
+-- exercises/16_build_systems/08_cmake_tests/roman_test.cpp --
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+
+#include "roman.hpp"
+
+TEST_CASE("small numbers") {
+    CHECK(to_roman(1) == "I");
+    CHECK(to_roman(4) == "IV");
+    CHECK(to_roman(14) == "XIV");
+}
+
+TEST_CASE("large numbers") { CHECK(to_roman(3999) == "MMMCMXCIX"); }
+
+TEST_CASE("numbers the Romans couldn't write") { CHECK_THROWS_AS(to_roman(0), std::out_of_range); }
+-- exercises/16_build_systems/09_cmake_options/CMakeLists.txt --
+# cmake_options: One source, many builds
+#
+# Users of your project can switch parts on and off. They write
+# `cmake -S . -B build -DWITH_SOUND=OFF`, and you react:
+#
+#     option(WITH_SOUND "Play sounds" ON)
+#     set(LANGUAGE "en" CACHE STRING "Language of the menus")
+#     if(WITH_SOUND)
+#       target_compile_definitions(game PRIVATE WITH_SOUND=1)
+#     endif()
+#
+# configure_file(in out @ONLY) copies a file and replaces @LANGUAGE@ by its
+# value. Generated files belong in the build folder, never next to the sources.
+#
+# Nobody wants to type ten -D flags. CMakePresets.json gives such a set a name:
+# `cmake --preset ci`. A preset can inherit from another one.
+#
+# YOUR TASK, in this file:
+# 1. An option SHOP_LOYALTY, normally OFF. If it is ON, the program is compiled
+#    with the definition SHOP_LOYALTY=1.
+# 2. A text setting SHOP_CURRENCY, normally "EUR". Turn config.hpp.in into
+#    ${CMAKE_CURRENT_BINARY_DIR}/config.hpp, and let the program find it.
+# 3. An INTERFACE library shop_warnings with the options -Wall and -Wextra. The
+#    program links to it.
+# In CMakePresets.json, two presets that inherit from "base":
+# 4. "dev": CMAKE_BUILD_TYPE Debug, SHOP_LOYALTY ON
+# 5. "release": CMAKE_BUILD_TYPE Release, SHOP_CURRENCY USD
+#
+# Check it:  ./cppling check cmake_options
+# Stuck?     ./cppling hint cmake_options
+
+cmake_minimum_required(VERSION 3.25)
+project(shop VERSION 2.4 LANGUAGES CXX)
+
+add_executable(shop main.cpp)
+target_compile_features(shop PRIVATE cxx_std_23)
+
+# TODO
+
+include(checks.cmake)  # cppling's own checks; keep this line at the end
+-- exercises/16_build_systems/09_cmake_options/CMakePresets.json --
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    }
+  ]
+}
+-- exercises/16_build_systems/09_cmake_options/check_build.cmake --
+# Configures and builds the project with the given ARGS, and runs it.
+file(REMOVE_RECURSE "${BUILD}")
+separate_arguments(ARGS)
+execute_process(COMMAND ${CMAKE_COMMAND} -S "${SOURCE}" -B "${BUILD}" -DCPPLING_INNER_BUILD=ON ${ARGS}
+  WORKING_DIRECTORY "${SOURCE}" RESULT_VARIABLE failed OUTPUT_VARIABLE out ERROR_VARIABLE out)
+if(failed)
+  message(FATAL_ERROR "cmake ${ARGS} doesn't work:\n${out}")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} --build "${BUILD}" RESULT_VARIABLE failed OUTPUT_VARIABLE out ERROR_VARIABLE out)
+if(failed)
+  message(FATAL_ERROR "building with ${ARGS} fails:\n${out}")
+endif()
+execute_process(COMMAND "${BUILD}/shop" OUTPUT_VARIABLE out OUTPUT_STRIP_TRAILING_WHITESPACE)
+string(FIND "${out}" "${EXPECTED}" at)
+if(at EQUAL -1)
+  message(FATAL_ERROR "built with: ${ARGS}\nthe program should print: ... ${EXPECTED}\nbut it prints:            ${out}")
+endif()
+-- exercises/16_build_systems/09_cmake_options/checks.cmake --
+# cppling's checks. Nothing to change here.
+if(NOT DEFINED CACHE{SHOP_LOYALTY})
+  message(SEND_ERROR "step 1: there is no option SHOP_LOYALTY yet")
+endif()
+if(NOT DEFINED CACHE{SHOP_CURRENCY})
+  message(SEND_ERROR "step 2: there is no cache setting SHOP_CURRENCY yet")
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config.hpp")
+  message(SEND_ERROR "step 2: config.hpp was written next to the sources. It belongs in the build folder")
+elseif(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/config.hpp")
+  message(SEND_ERROR "step 2: configure_file didn't create config.hpp in the build folder")
+endif()
+
+if(NOT TARGET shop_warnings)
+  message(SEND_ERROR "step 3: there is no target called 'shop_warnings' yet")
+else()
+  get_target_property(options shop_warnings INTERFACE_COMPILE_OPTIONS)
+  if(NOT options MATCHES "-Wall" OR NOT options MATCHES "-Wextra")
+    message(SEND_ERROR "step 3: 'shop_warnings' doesn't pass on -Wall and -Wextra")
+  endif()
+  get_target_property(libs shop LINK_LIBRARIES)
+  if(NOT libs MATCHES "shop_warnings")
+    message(SEND_ERROR "step 3: 'shop' doesn't link to 'shop_warnings'")
+  endif()
+endif()
+
+# The checks below build the project again with other settings. The inner
+# builds must not start inner builds themselves.
+if(NOT CPPLING_INNER_BUILD)
+  enable_testing()
+  add_test(NAME default_settings COMMAND shop)
+  set_tests_properties(default_settings PROPERTIES
+    PASS_REGULAR_EXPRESSION "shop 2\\.4, prices in EUR, loyalty points: off")
+
+  function(check_build name expected)
+    add_test(NAME ${name} COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}/inner-${name}"
+      "-DARGS=${ARGN}" "-DEXPECTED=${expected}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_build.cmake")
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  endfunction()
+  check_build(settings_from_the_command_line "prices in CHF, loyalty points: on" "-DSHOP_LOYALTY=ON -DSHOP_CURRENCY=CHF")
+  check_build(preset_dev "prices in EUR, loyalty points: on, asserts: on" "--preset dev")
+  check_build(preset_release "prices in USD, loyalty points: off, asserts: off" "--preset release")
+endif()
+-- exercises/16_build_systems/09_cmake_options/config.hpp.in --
+#pragma once
+
+// CMake fills in the values between the @ signs.
+#define SHOP_VERSION "@PROJECT_VERSION@"
+#define SHOP_CURRENCY "@SHOP_CURRENCY@"
+-- exercises/16_build_systems/09_cmake_options/main.cpp --
+#include <iostream>
+
+#include "config.hpp"
+
+int main() {
+    std::cout << "shop " << SHOP_VERSION << ", prices in " << SHOP_CURRENCY;
+#ifdef SHOP_LOYALTY
+    std::cout << ", loyalty points: on";
+#else
+    std::cout << ", loyalty points: off";
+#endif
+#ifdef NDEBUG
+    std::cout << ", asserts: off";
+#else
+    std::cout << ", asserts: on";
+#endif
+    std::cout << '\n';
+}
+-- exercises/16_build_systems/10_cmake_package/CMakeLists.txt --
+# cmake_package: A library for other people
+#
+# `find_package(fmt 11 REQUIRED)` finds an installed library, and then
+# `target_link_libraries(app PRIVATE fmt::fmt)` is all a user has to write.
+# Somebody had to prepare that. Now it's your turn. `cmake --install` creates:
+#
+#     prefix/include/units/length.hpp
+#     prefix/lib/libunits.a
+#     prefix/lib/cmake/units/unitsConfig.cmake         <- describes the target
+#     prefix/lib/cmake/units/unitsConfigVersion.cmake  <- answers "is 1.2 ok?"
+#
+# The pieces, for a library called `zip`:
+#
+#     include(GNUInstallDirs)                     # standard names for folders
+#     install(TARGETS zip EXPORT zipTargets)      # the file libzip.a
+#     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+#     install(EXPORT zipTargets NAMESPACE zip:: FILE zipConfig.cmake
+#             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/zip)
+#
+# Include paths differ: here `include` in the sources, later `prefix/include`.
+# $<BUILD_INTERFACE:...> and $<INSTALL_INTERFACE:...> say which is for when.
+#
+# YOUR TASK: make `units` installable, so that the project in consumer/ finds
+# it and links to units::units. The version file comes from
+# write_basic_package_version_file (include CMakePackageConfigHelpers), and
+# promises compatibility within the same major version. Inside this project,
+# units::units should work too: add an ALIAS.
+#
+# Check it:  ./cppling check cmake_package
+# Stuck?     ./cppling hint cmake_package
+
+cmake_minimum_required(VERSION 3.25)
+project(units VERSION 1.4.0 LANGUAGES CXX)
+
+add_library(units STATIC src/length.cpp)
+target_compile_features(units PUBLIC cxx_std_23)
+target_include_directories(units PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# TODO
+
+include(checks.cmake)  # cppling's own checks; keep this line at the end
+-- exercises/16_build_systems/10_cmake_package/check_install.cmake --
+# Installs the library, moves it somewhere else, and uses it from consumer/.
+function(run title)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE failed OUTPUT_VARIABLE out ERROR_VARIABLE out)
+  if(failed)
+    message(FATAL_ERROR "${title}\n${out}")
+  endif()
+endfunction()
+
+set(work "${BUILD}/install-check")
+file(REMOVE_RECURSE "${work}")
+run("cmake --install fails:" ${CMAKE_COMMAND} --install "${BUILD}" --prefix "${work}/first")
+
+file(GLOB_RECURSE files RELATIVE "${work}/first" "${work}/first/*")
+list(JOIN files "\n    " shown)
+message("installed files:\n    ${shown}\n")
+
+foreach(name length.hpp unitsConfig.cmake unitsConfigVersion.cmake)
+  if(NOT files MATCHES "${name}")
+    message(FATAL_ERROR "${name} was not installed")
+  endif()
+endforeach()
+if(NOT files MATCHES "include/units/length\\.hpp")
+  message(FATAL_ERROR "length.hpp is in the wrong folder. Users write #include \"units/length.hpp\"")
+endif()
+
+# An installed package has to work wherever it is unpacked.
+file(RENAME "${work}/first" "${work}/moved")
+
+run("consumer/ can't be configured with the installed library:"
+  ${CMAKE_COMMAND} -S "${SOURCE}/consumer" -B "${work}/consumer" "-DCMAKE_PREFIX_PATH=${work}/moved")
+run("consumer/ finds the library, but doesn't build:" ${CMAKE_COMMAND} --build "${work}/consumer")
+
+file(STRINGS "${work}/consumer/CMakeCache.txt" found REGEX "^units_DIR")
+if(NOT found MATCHES "install-check/moved")
+  message(FATAL_ERROR "consumer/ used another copy of units: ${found}")
+endif()
+execute_process(COMMAND "${work}/consumer/consumer${EXE}" OUTPUT_VARIABLE out)
+if(NOT out MATCHES "304\\.8 metres")
+  message(FATAL_ERROR "the consumer should print 304.8 metres, but it prints: ${out}")
+endif()
+
+# We are version 1.4. Who asks for 2.0 or 1.9 must not get us.
+foreach(wanted 2.0 1.9)
+  execute_process(COMMAND ${CMAKE_COMMAND} -S "${SOURCE}/consumer" -B "${work}/consumer-${wanted}"
+    "-DCMAKE_PREFIX_PATH=${work}/moved" -DWANTED=${wanted}
+    RESULT_VARIABLE refused OUTPUT_QUIET ERROR_QUIET)
+  if(NOT refused)
+    message(FATAL_ERROR "somebody asked for units ${wanted} and got our version 1.4. Look at the version file")
+  endif()
+endforeach()
+foreach(wanted 1.0 1.4)
+  execute_process(COMMAND ${CMAKE_COMMAND} -S "${SOURCE}/consumer" -B "${work}/consumer-${wanted}"
+    "-DCMAKE_PREFIX_PATH=${work}/moved" -DWANTED=${wanted}
+    RESULT_VARIABLE refused OUTPUT_QUIET ERROR_QUIET)
+  if(refused)
+    message(FATAL_ERROR "somebody asked for units ${wanted}. Our 1.4 is compatible, but it was refused")
+  endif()
+endforeach()
+-- exercises/16_build_systems/10_cmake_package/checks.cmake --
+# cppling's checks. Nothing to change here.
+if(NOT TARGET units::units)
+  message(SEND_ERROR "inside this project there is no target units::units yet")
+endif()
+
+enable_testing()
+add_test(NAME somebody_else_can_use_it COMMAND ${CMAKE_COMMAND}
+  "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}"
+  "-DEXE=${CMAKE_EXECUTABLE_SUFFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check_install.cmake")
+set_tests_properties(somebody_else_can_use_it PROPERTIES TIMEOUT 120)
+-- exercises/16_build_systems/10_cmake_package/consumer/CMakeLists.txt --
+# Somebody else's project. It knows nothing about our source folder.
+cmake_minimum_required(VERSION 3.25)
+project(consumer LANGUAGES CXX)
+
+set(WANTED 1.2 CACHE STRING "Which version of units?")
+find_package(units ${WANTED} REQUIRED)
+
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE units::units)
+-- exercises/16_build_systems/10_cmake_package/consumer/main.cpp --
+#include <iostream>
+
+#include "units/length.hpp"
+
+int main() { std::cout << units::from_feet(1000).value << " metres\n"; }
+-- exercises/16_build_systems/10_cmake_package/include/units/length.hpp --
+#pragma once
+
+namespace units {
+
+struct Metres {
+    double value = 0;
+};
+
+Metres from_feet(double feet);
+
+}  // namespace units
+-- exercises/16_build_systems/10_cmake_package/src/length.cpp --
+#include "units/length.hpp"
+
+namespace units {
+
+Metres from_feet(double feet) { return {feet * 0.3048}; }
+
+}  // namespace units
+-- exercises/16_build_systems/11_inventory_build/CMakeLists.txt --
+# inventory_build: Checkpoint: a project from top to bottom
+#
+# The code is ready, the build isn't. This is the usual layout of a C++
+# project, and you will meet it in many companies:
+#
+#     CMakeLists.txt
+#     include/inventory/   public headers      --> library  inventory
+#     src/                 the library                         ^   ^
+#     app/                 the program         --> inventory_cli   |
+#     tests/               unit tests          --> inventory_test -+
+#     embedded/            another project that uses ours with add_subdirectory
+#
+# YOUR TASK: write the build, and repair one header.
+# 1. A static library `inventory` (src/stock.cpp, src/report.cpp), also known as
+#    inventory::inventory. It passes its include directory and C++23 on to its
+#    users. src/ stays private.
+# 2. The program `inventory_cli` (app/main.cpp). The file it creates is called
+#    `inventory` (property OUTPUT_NAME). It gets the project's version as the
+#    definition INVENTORY_VERSION, with quotes: "3.1.0".
+# 3. An option INVENTORY_BUILD_TESTS. Its default is ON if we are the main
+#    project, and OFF if we are a part of a bigger one. CMake knows: look up
+#    PROJECT_IS_TOP_LEVEL.
+# 4. With this option ON: a program `inventory_test` (tests/stock_test.cpp),
+#    and two tests: `unit` runs it, `smoke` runs the real program and expects
+#    the output "inventory 3.1.0". doctest is in
+#    $ENV{CPPLING_ROOT}/third_party/doctest/include
+# 5. When all this works, the linker has a complaint about
+#    include/inventory/money.hpp. Repair that file.
+#
+# Check it:  ./cppling check inventory_build
+# Stuck?     ./cppling hint inventory_build
+
+cmake_minimum_required(VERSION 3.25)
+project(inventory VERSION 3.1.0 LANGUAGES CXX)
+
+# TODO
+
+if(PROJECT_IS_TOP_LEVEL)
+  include(checks.cmake)  # cppling's own checks; keep these lines at the end
+endif()
+-- exercises/16_build_systems/11_inventory_build/app/main.cpp --
+#include <iostream>
+
+#include "inventory/report.hpp"
+#include "inventory/stock.hpp"
+
+#if __has_include("layout.hpp")
+#error "the program can see layout.hpp, a private header in src/"
+#endif
+
+#ifndef INVENTORY_VERSION
+#error "the definition INVENTORY_VERSION is missing"
+#endif
+
+int main() {
+    inventory::Stock stock;
+    stock.add("lamp", 3, {1999});
+    stock.add("chair", 2, {4905});
+    std::cout << "inventory " << INVENTORY_VERSION << '\n' << inventory::report(stock);
+}
+-- exercises/16_build_systems/11_inventory_build/checks.cmake --
+# cppling's checks. Nothing to change here.
+if(NOT TARGET inventory)
+  message(FATAL_ERROR "step 1: there is no target called 'inventory' yet")
+endif()
+get_target_property(type inventory TYPE)
+if(NOT type STREQUAL "STATIC_LIBRARY")
+  message(SEND_ERROR "step 1: 'inventory' should be a static library, but it is a ${type}")
+endif()
+if(NOT TARGET inventory::inventory)
+  message(SEND_ERROR "step 1: the library has no second name inventory::inventory")
+endif()
+
+if(NOT TARGET inventory_cli)
+  message(FATAL_ERROR "step 2: there is no program called 'inventory_cli' yet")
+endif()
+get_target_property(name inventory_cli OUTPUT_NAME)
+if(NOT name STREQUAL "inventory")
+  message(SEND_ERROR "step 2: the file of 'inventory_cli' should be called 'inventory'. Look at the property OUTPUT_NAME")
+endif()
+
+if(NOT DEFINED CACHE{INVENTORY_BUILD_TESTS})
+  message(FATAL_ERROR "step 3: there is no option INVENTORY_BUILD_TESTS yet")
+endif()
+
+if(INVENTORY_BUILD_TESTS)
+  if(NOT TARGET inventory_test)
+    message(FATAL_ERROR "step 4: there is no program called 'inventory_test' yet")
+  endif()
+  get_property(names DIRECTORY PROPERTY TESTS)
+  foreach(test unit smoke)
+    if(NOT test IN_LIST names)
+      message(FATAL_ERROR "step 4: there is no test called '${test}' yet")
+    endif()
+  endforeach()
+  get_test_property(smoke PASS_REGULAR_EXPRESSION pattern)
+  if(NOT pattern OR "inventory 2.0" MATCHES "${pattern}")
+    message(SEND_ERROR "step 4: 'smoke' doesn't look for the output \"inventory 3.1.0\"")
+  endif()
+elseif(NOT CPPLING_INNER_BUILD)
+  message(FATAL_ERROR "step 3: we are the main project here, so INVENTORY_BUILD_TESTS should be ON")
+elseif(TARGET inventory_test)
+  message(FATAL_ERROR "INVENTORY_BUILD_TESTS is OFF, but 'inventory_test' exists")
+endif()
+
+if(NOT CPPLING_INNER_BUILD)
+  add_test(NAME without_tests COMMAND ${CMAKE_COMMAND} -S "${CMAKE_CURRENT_SOURCE_DIR}"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/inner-without-tests" -DCPPLING_INNER_BUILD=ON -DINVENTORY_BUILD_TESTS=OFF)
+  add_test(NAME inside_a_bigger_project COMMAND ${CMAKE_CTEST_COMMAND}
+    --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/embedded" "${CMAKE_CURRENT_BINARY_DIR}/inner-embedded"
+    --build-generator "${CMAKE_GENERATOR}" --build-options "-DINVENTORY_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+    --test-command warehouse)
+  set_tests_properties(without_tests inside_a_bigger_project PROPERTIES TIMEOUT 120)
+endif()
+-- exercises/16_build_systems/11_inventory_build/embedded/CMakeLists.txt --
+# Another project, which contains ours as one of its parts.
+cmake_minimum_required(VERSION 3.25)
+project(warehouse LANGUAGES CXX)
+
+add_subdirectory(${INVENTORY_SOURCE} inventory)
+
+add_executable(warehouse main.cpp)
+target_link_libraries(warehouse PRIVATE inventory::inventory)
+
+if(TARGET inventory_test)
+  message(FATAL_ERROR "a bigger project contains inventory, and has to build inventory's tests as well. Look at step 3")
+endif()
+-- exercises/16_build_systems/11_inventory_build/embedded/main.cpp --
+#include <iostream>
+
+#include "inventory/stock.hpp"
+
+#ifdef INVENTORY_VERSION
+#error "INVENTORY_VERSION belongs to the program inventory_cli, not to users of the library"
+#endif
+
+int main() {
+    inventory::Stock stock;
+    stock.add("crate", 1, {250});
+    std::cout << inventory::to_string(stock.value()) << '\n';
+}
+-- exercises/16_build_systems/11_inventory_build/include/inventory/money.hpp --
+#include <string>
+
+namespace inventory {
+
+struct Money {
+    long cents = 0;
+};
+
+std::string to_string(Money m) {
+    std::string rest = std::to_string(m.cents % 100);
+    return std::to_string(m.cents / 100) + (rest.size() < 2 ? ".0" : ".") + rest;
+}
+
+}  // namespace inventory
+-- exercises/16_build_systems/11_inventory_build/include/inventory/report.hpp --
+#pragma once
+
+#include <string>
+
+#include "inventory/money.hpp"
+#include "inventory/stock.hpp"
+
+namespace inventory {
+
+std::string report(const Stock& stock);
+
+}  // namespace inventory
+-- exercises/16_build_systems/11_inventory_build/include/inventory/stock.hpp --
+#pragma once
+
+#include <map>
+#include <string>
+
+#include "inventory/money.hpp"
+
+namespace inventory {
+
+struct Item {
+    int count = 0;
+    Money price;
+};
+
+class Stock {
+public:
+    void add(const std::string& name, int count, Money price);
+    bool remove(const std::string& name, int count);  // false if there aren't enough
+    Money value() const;
+    const std::map<std::string, Item>& items() const { return items_; }
+
+private:
+    std::map<std::string, Item> items_;
+};
+
+}  // namespace inventory
+-- exercises/16_build_systems/11_inventory_build/src/layout.hpp --
+#pragma once
+
+// Private to the library: how a report looks.
+namespace inventory::layout {
+inline constexpr const char* separator = " x ";
+}
+-- exercises/16_build_systems/11_inventory_build/src/report.cpp --
+#include "inventory/report.hpp"
+
+#include "layout.hpp"
+
+namespace inventory {
+
+std::string report(const Stock& stock) {
+    std::string out;
+    for (const auto& [name, item] : stock.items())
+        out += std::to_string(item.count) + layout::separator + name + " at " + to_string(item.price) + "\n";
+    return out + "total: " + to_string(stock.value()) + "\n";
+}
+
+}  // namespace inventory
+-- exercises/16_build_systems/11_inventory_build/src/stock.cpp --
+#include "inventory/stock.hpp"
+
+namespace inventory {
+
+void Stock::add(const std::string& name, int count, Money price) {
+    Item& item = items_[name];
+    item.count += count;
+    item.price = price;
+}
+
+bool Stock::remove(const std::string& name, int count) {
+    auto it = items_.find(name);
+    if (it == items_.end() || it->second.count < count) return false;
+    it->second.count -= count;
+    if (it->second.count == 0) items_.erase(it);
+    return true;
+}
+
+Money Stock::value() const {
+    Money sum;
+    for (const auto& [name, item] : items_) sum.cents += item.price.cents * item.count;
+    return sum;
+}
+
+}  // namespace inventory
+-- exercises/16_build_systems/11_inventory_build/tests/stock_test.cpp --
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest/doctest.h>
+
+#include "inventory/report.hpp"
+#include "inventory/stock.hpp"
+
+TEST_CASE("the value of the stock") {
+    inventory::Stock stock;
+    CHECK(stock.value().cents == 0);
+    stock.add("lamp", 3, {1999});
+    CHECK(inventory::to_string(stock.value()) == "59.97");
+    CHECK_FALSE(stock.remove("lamp", 4));
+    CHECK(stock.remove("lamp", 3));
+    CHECK(stock.items().empty());
+}
+
+TEST_CASE("the report") {
+    inventory::Stock stock;
+    stock.add("chair", 2, {4905});
+    CHECK(inventory::report(stock) == "2 x chair at 49.05\ntotal: 98.10\n");
+}

@@ -95,7 +95,7 @@ TEST_CASE("release gives the object up, reset replaces it") {
     UniquePtr<Base> p(new Base);
     Base* object = p.get();
     Base* released = p.release();
-    CHECK(released == object);
+    REQUIRE(released == object);
     CHECK(p.get() == nullptr);
     CHECK_MESSAGE(Base::alive == 1, "release must not delete");
     delete object;

@@ -1,0 +1,1503 @@
+-- exercises/09_polymorphism/01_virtual_functions/virtual_functions.hpp --
+// virtual_functions: Every instrument, one conductor
+//
+// A class can inherit from another one: `class Violin : public Instrument`. A
+// Violin IS an Instrument then, so a function that takes `const Instrument&`
+// accepts violins, drums, and types nobody has written yet.
+//
+// But which function runs when you call play() through that reference? By
+// default the compiler decides, and it only sees "Instrument". The keyword
+// `virtual` says: look at the REAL object while the program runs.
+//
+//     class Vehicle {
+//     public:
+//         virtual int wheels() const { return 4; }
+//     };
+//     class Bicycle : public Vehicle {
+//     public:
+//         int wheels() const override { return 2; }
+//     };
+//
+// `override` in the derived class means "this replaces a virtual function of my
+// base", and the compiler checks that it is true. Always write it.
+//
+// YOUR TASK: the whole orchestra goes "...". Repair the classes so that each
+// instrument plays its own sound. Leave the functions `solo` and `concert` as
+// they are.
+//
+// Check it:  ./cppling check virtual_functions
+// Stuck?     ./cppling hint virtual_functions
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+class Instrument {
+public:
+    std::string sound() const { return "..."; }
+    int loudness() const { return 1; }
+};
+
+class Violin : public Instrument {
+public:
+    std::string sound() const { return "fiddle"; }
+};
+
+class Drum : public Instrument {
+public:
+    std::string sound() const { return "boom"; }
+    int loudness() const { return 5; }
+};
+
+// Plays one instrument, twice.
+inline std::string solo(const Instrument& i) {
+    return i.sound() + " " + i.sound();
+}
+
+// Plays only the instruments that are at least this loud.
+inline std::string concert(const std::vector<const Instrument*>& all, int min_loudness) {
+    std::string out;
+    for (const Instrument* i : all) {
+        if (i->loudness() < min_loudness) continue;
+        if (!out.empty()) out += " ";
+        out += i->sound();
+    }
+    return out;
+}
+-- exercises/09_polymorphism/01_virtual_functions/virtual_functions_test.cpp --
+#include "virtual_functions.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("each instrument plays its own sound in a solo") {
+    CHECK_MESSAGE(solo(Violin{}) == "fiddle fiddle", "solo sees an Instrument&, but the real object is a Violin");
+    CHECK(solo(Drum{}) == "boom boom");
+}
+
+TEST_CASE("an ordinary instrument still makes its quiet sound") {
+    CHECK(solo(Instrument{}) == "... ...");
+}
+
+TEST_CASE("a concert mixes them") {
+    Violin v;
+    Drum d;
+    CHECK(concert({&v, &d, &v}, 0) == "fiddle boom fiddle");
+    CHECK(concert({}, 0) == "");
+}
+
+TEST_CASE("the loudness comes from the real object too") {
+    Violin v;
+    Drum d;
+    CHECK_MESSAGE(concert({&v, &d}, 3) == "boom", "a Drum has loudness 5, a Violin keeps the 1 of every Instrument");
+}
+
+TEST_CASE("new kinds of instruments just work") {
+    struct Triangle : Instrument {
+        std::string sound() const { return "ting"; }
+    };
+    CHECK_MESSAGE(solo(Triangle{}) == "ting ting", "solo should work with instruments it has never heard of");
+}
+-- exercises/09_polymorphism/02_abstract_interface/abstract_interface.hpp --
+// abstract_interface: A promise without a body
+//
+// What is the area of "a shape"? There is no answer until you know which shape.
+// Such a function gets no body, only `= 0`. It is "pure virtual":
+//
+//     class Animal {
+//     public:
+//         virtual ~Animal() = default;
+//         virtual std::string voice() const = 0;
+//     };
+//
+// Now Animal is abstract: nobody can create a plain Animal, and each derived
+// class must provide a voice. A class with nothing but pure virtual functions is
+// called an interface. It says WHAT something can do, and not how.
+//
+// Different shapes have different sizes, so a container can't hold them
+// directly. It holds pointers: std::vector<std::unique_ptr<Shape>>.
+//
+// YOUR TASK:
+//   1. Make Shape abstract: both functions become pure virtual.
+//   2. Finish Circle and Rectangle. Circle needs std::numbers::pi. They throw
+//      std::invalid_argument for negative sizes.
+//   3. make_shape("circle", {2}) and make_shape("rectangle", {3, 4}) create the
+//      right shape. For any other name, or a wrong count of sizes, it throws
+//      std::invalid_argument.
+//   4. total_area adds up all areas. largest returns the shape with the biggest
+//      area (the first one if several are equal), or nullptr for an empty list.
+//
+// Check it:  ./cppling check abstract_interface
+// Stuck?     ./cppling hint abstract_interface
+
+#pragma once
+
+#include <memory>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+class Shape {
+public:
+    virtual ~Shape() = default;
+    virtual double area() const { return 0; }
+    virtual std::string name() const { return ""; }
+};
+
+class Circle : public Shape {
+public:
+    explicit Circle(double radius) : radius_(radius) {}
+    double radius() const { return radius_; }
+
+    // TODO: area, and "circle" as the name
+
+private:
+    double radius_;
+};
+
+class Rectangle : public Shape {
+public:
+    Rectangle(double width, double height) : width_(width), height_(height) {}
+    double width() const { return width_; }
+    double height() const { return height_; }
+
+    // TODO: area, and "rectangle" as the name
+
+private:
+    double width_;
+    double height_;
+};
+
+using Shapes = std::vector<std::unique_ptr<Shape>>;
+
+inline std::unique_ptr<Shape> make_shape(const std::string& name, const std::vector<double>& sizes) {
+    // TODO
+    (void)name;
+    (void)sizes;
+    return nullptr;
+}
+
+inline double total_area(const Shapes& shapes) {
+    // TODO
+    (void)shapes;
+    return 0;
+}
+
+inline const Shape* largest(const Shapes& shapes) {
+    // TODO
+    (void)shapes;
+    return nullptr;
+}
+-- exercises/09_polymorphism/02_abstract_interface/abstract_interface_test.cpp --
+#include "abstract_interface.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+using doctest::Approx;
+
+namespace {
+// A shape the exercise knows nothing about.
+struct Blob : Shape {
+    double size;
+    explicit Blob(double s) : size(s) {}
+    double area() const override { return size; }
+    std::string name() const override { return "blob"; }
+};
+
+Shapes blobs(const std::vector<double>& sizes) {
+    Shapes out;
+    for (double s : sizes) out.push_back(std::make_unique<Blob>(s));
+    return out;
+}
+}  // namespace
+
+TEST_CASE("nobody can create a plain Shape") {
+    CHECK_MESSAGE(std::is_abstract_v<Shape>, "a function becomes pure virtual with `= 0` in place of its body");
+}
+
+TEST_CASE("a circle seen as a shape") {
+    const Circle c(2);
+    const Shape& s = c;
+    CHECK(s.area() == Approx(4 * std::numbers::pi));
+    CHECK(s.name() == "circle");
+}
+
+TEST_CASE("a rectangle seen as a shape") {
+    const Rectangle r(3, 4);
+    const Shape& s = r;
+    CHECK(s.area() == Approx(12));
+    CHECK(s.name() == "rectangle");
+}
+
+TEST_CASE("negative sizes are refused, zero is allowed") {
+    CHECK_THROWS_AS(Circle(-1), std::invalid_argument);
+    CHECK_THROWS_AS(Rectangle(-1, 2), std::invalid_argument);
+    CHECK_THROWS_AS(Rectangle(1, -2), std::invalid_argument);
+    CHECK_NOTHROW(Circle(0));
+    CHECK_NOTHROW(Rectangle(0, 0));
+}
+
+TEST_CASE("make_shape creates the right kind") {
+    auto c = make_shape("circle", {2});
+    REQUIRE(c != nullptr);
+    CHECK_MESSAGE(dynamic_cast<const Circle*>(c.get()) != nullptr, "the object should really be a Circle");
+    CHECK(c->area() == Approx(4 * std::numbers::pi));
+    auto r = make_shape("rectangle", {3, 4});
+    REQUIRE(r != nullptr);
+    CHECK(dynamic_cast<const Rectangle*>(r.get()) != nullptr);
+    CHECK(r->area() == Approx(12));
+}
+
+TEST_CASE("make_shape refuses what it doesn't know") {
+    CHECK_THROWS_AS(make_shape("dragon", {1}), std::invalid_argument);
+    CHECK_THROWS_AS(make_shape("", {}), std::invalid_argument);
+    CHECK_THROWS_AS(make_shape("circle", {}), std::invalid_argument);
+    CHECK_THROWS_AS(make_shape("circle", {1, 2}), std::invalid_argument);
+    CHECK_THROWS_AS(make_shape("rectangle", {1}), std::invalid_argument);
+    CHECK_THROWS_AS(make_shape("circle", {-1}), std::invalid_argument);
+}
+
+TEST_CASE("total_area works with any shapes") {
+    CHECK(total_area({}) == Approx(0));
+    CHECK(total_area(blobs({1.5, 2, 3})) == Approx(6.5));
+}
+
+TEST_CASE("largest finds the biggest shape") {
+    CHECK(largest({}) == nullptr);
+    const auto some = blobs({2, 7, 7, 1});
+    CHECK_MESSAGE(largest(some) == some[1].get(), "two have the area 7, and the first of them wins");
+    const auto flat = blobs({0});
+    CHECK_MESSAGE(largest(flat) == flat[0].get(), "a shape without area is still a shape");
+}
+-- exercises/09_polymorphism/03_dispatch_quiz/dispatch_quiz.hpp --
+// dispatch_quiz: Quiz: who answers the call?
+//
+// Choosing the function that belongs to the real object is called "dynamic
+// dispatch". It has a few corners where even experienced people guess wrong:
+//
+//   - functions that aren't virtual,
+//   - objects that are only half built,
+//   - default arguments,
+//   - and calls that name a class explicitly, like `Base::hello()`.
+//
+// Think of what the compiler knows and what only the running program knows.
+//
+// YOUR TASK: write into each answer what the function returns, or for question 5
+// what `story` contains. Change only the answers.
+//
+// Check it:  ./cppling check dispatch_quiz
+// Stuck?     ./cppling hint dispatch_quiz
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+class Animal {
+public:
+    virtual ~Animal() = default;
+    virtual std::string voice() const { return "hm"; }
+    std::string kind() const { return "animal"; }               // not virtual
+    std::string twice() const { return voice() + voice(); }     // not virtual
+    virtual std::string eat(std::string food = "grass") const { return "animal:" + food; }
+};
+
+class Cat : public Animal {
+public:
+    std::string voice() const override { return "miau"; }
+    std::string kind() const { return "cat"; }
+    std::string eat(std::string food = "fish") const override { return "cat:" + food; }
+};
+
+class Kitten : public Cat {
+public:
+    std::string voice() const override { return "mi-" + Cat::voice(); }
+};
+
+// ---------------------------------------------------------------- question 1
+inline std::string question1() {
+    Cat cat;
+    const Animal& a = cat;
+    return a.voice() + "," + a.kind();
+}
+inline constexpr std::string_view answer1 = "?";
+
+// ---------------------------------------------------------------- question 2
+inline std::string question2() {
+    Cat cat;
+    const Animal& a = cat;
+    return a.twice();
+}
+inline constexpr std::string_view answer2 = "?";
+
+// ---------------------------------------------------------------- question 3
+inline std::string question3() {
+    const std::unique_ptr<Cat> c = std::make_unique<Kitten>();
+    return c->voice() + "," + c->kind();
+}
+inline constexpr std::string_view answer3 = "?";
+
+// ---------------------------------------------------------------- question 4
+inline std::string question4() {
+    Cat cat;
+    const Animal& a = cat;
+    return a.eat();
+}
+inline constexpr std::string_view answer4 = "?";
+
+// ---------------------------------------------------------------- question 5
+inline std::string story;
+
+class Base {
+public:
+    Base() { hello(); }
+    virtual ~Base() { hello(); }
+    virtual void hello() { story += "B"; }
+};
+class Derived : public Base {
+public:
+    Derived() { hello(); }
+    ~Derived() override { hello(); }
+    void hello() override { story += "D"; }
+};
+
+inline std::string question5() {
+    story.clear();
+    {
+        Derived d;
+    }
+    return story;
+}
+inline constexpr std::string_view answer5 = "?";
+-- exercises/09_polymorphism/03_dispatch_quiz/dispatch_quiz_test.cpp --
+#include "dispatch_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+
+namespace {
+void ask(std::string_view answer, const std::string& real, const std::string& message) {
+    const bool right = answer == real;
+    CHECK_MESSAGE(right, message);
+}
+}  // namespace
+
+TEST_CASE("question 1: virtual and not virtual") {
+    ask(answer1, question1(), "question 1: wrong, one of the two functions is chosen by the type of the reference");
+}
+TEST_CASE("question 2: a virtual call inside a base function") {
+    ask(answer2, question2(), "question 2: wrong, twice() isn't virtual, but what about the function that it calls?");
+}
+TEST_CASE("question 3: three generations") {
+    ask(answer3, question3(), "question 3: wrong, the pointer says Cat, the object is a Kitten. And what does `Cat::voice()` do?");
+}
+TEST_CASE("question 4: default arguments") {
+    ask(answer4, question4(),
+        "question 4: wrong, the function is chosen while the program runs, but who fills in a missing argument, and when?");
+}
+TEST_CASE("question 5: half built objects") {
+    ask(answer5, question5(),
+        "question 5: wrong, while the constructor or destructor of Base runs, does the Derived part exist? Count four calls");
+}
+-- exercises/09_polymorphism/04_virtual_destructor/virtual_destructor.hpp --
+// virtual_destructor: Bug hunt: the last words get lost
+//
+// A program writes its log through an interface, so it can send the lines to a
+// file, to the network, or, in this exercise, into a string. BufferedSink
+// collects lines and passes them on in bigger portions, as that is faster.
+//
+// Users complain: the end of the log is always missing, just the part that would
+// explain the crash. And the memory use of the program grows and grows. The
+// author of BufferedSink swears that its destructor writes the rest. It does!
+//
+//     std::unique_ptr<Sink> ──► [ Sink part | BufferedSink part: lines_ ]
+//            │
+//            └─ on destruction: `delete` on a Sink*
+//
+// YOUR TASK: find out why the rest is lost and fix it with a small change. The
+// sanitizer's report and the tests both point at the same mistake. Don't change
+// how BufferedSink collects lines.
+//
+// Check it:  ./cppling check virtual_destructor
+// Stuck?     ./cppling hint virtual_destructor
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Sink {
+public:
+    virtual void write(const std::string& line) = 0;
+};
+
+// Writes each line into a string that belongs to somebody else.
+class StringSink : public Sink {
+public:
+    explicit StringSink(std::string& target) : target_(target) {}
+    void write(const std::string& line) override { target_ += line + "\n"; }
+
+private:
+    std::string& target_;
+};
+
+// Collects `size` lines before it passes them on, and the rest at the end.
+class BufferedSink : public Sink {
+public:
+    BufferedSink(std::unique_ptr<Sink> next, std::size_t size) : next_(std::move(next)), size_(size) {}
+    ~BufferedSink() { flush(); }
+
+    void write(const std::string& line) override {
+        lines_.push_back(line);
+        if (lines_.size() >= size_) flush();
+    }
+
+    void flush() {
+        for (const auto& l : lines_) next_->write(l);
+        lines_.clear();
+    }
+
+private:
+    std::unique_ptr<Sink> next_;
+    std::size_t size_;
+    std::vector<std::string> lines_;
+};
+-- exercises/09_polymorphism/04_virtual_destructor/virtual_destructor_test.cpp --
+#include "virtual_destructor.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+TEST_CASE("lines are passed on in portions") {
+    std::string out;
+    BufferedSink sink(std::make_unique<StringSink>(out), 3);
+    sink.write("a");
+    sink.write("b");
+    CHECK(out == "");
+    sink.write("c");
+    CHECK(out == "a\nb\nc\n");
+}
+
+TEST_CASE("a Sink can be deleted through a pointer to the interface") {
+    REQUIRE_MESSAGE(std::has_virtual_destructor_v<Sink>,
+                    "unique_ptr<Sink> only knows ~Sink(). How should it find the destructor of the real object?");
+}
+
+TEST_CASE("the rest is written at the end") {
+    std::string out;
+    {
+        std::unique_ptr<Sink> sink = std::make_unique<BufferedSink>(std::make_unique<StringSink>(out), 3);
+        for (const char* l : {"1", "2", "3", "4"}) sink->write(l);
+        CHECK(out == "1\n2\n3\n");
+    }
+    CHECK_MESSAGE(out == "1\n2\n3\n4\n", "the destructor of BufferedSink should have written the last line");
+}
+
+TEST_CASE("buffers can be stacked") {
+    std::string out;
+    {
+        std::unique_ptr<Sink> sink = std::make_unique<StringSink>(out);
+        sink = std::make_unique<BufferedSink>(std::move(sink), 2);
+        sink = std::make_unique<BufferedSink>(std::move(sink), 5);
+        for (const char* l : {"1", "2", "3"}) sink->write(l);
+        CHECK(out == "");
+    }
+    CHECK(out == "1\n2\n3\n");
+}
+-- exercises/09_polymorphism/05_slicing/slicing.hpp --
+// slicing: Bug hunt: the manager without a bonus
+//
+// A variable of type Employee has room for an Employee and for nothing more.
+// What happens if you copy a Manager into it? The Employee part is copied, and
+// the rest is cut off. This is called slicing:
+//
+//     Manager m:   [ name, salary | bonus ]
+//                        │ copy      ✂
+//     Employee e:  [ name, salary ]              it is no Manager any more
+//
+// No error, no warning. Virtual functions don't help, since the copy really is
+// a plain Employee. It happens with parameters by value, with containers of
+// base objects, and with assignments.
+//
+// To copy an object without knowing its real type, ask the object itself. The
+// usual name for such a virtual function is `clone`:
+//
+//     std::unique_ptr<Pet> clone() const override {
+//         return std::make_unique<Dog>(*this);     // written in Dog
+//     }
+//
+// YOUR TASK: managers get no bonus, and their badges are wrong. Repair it.
+//   - `badge` and `Company::hire` can still be called as before, and hire still
+//     stores a copy: later changes to the original don't matter.
+//   - Copying a whole Company isn't needed.
+//
+// Check it:  ./cppling check slicing
+// Stuck?     ./cppling hint slicing
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Employee {
+public:
+    Employee(std::string name, int salary) : name_(std::move(name)), salary_(salary) {}
+    virtual ~Employee() = default;
+
+    const std::string& name() const { return name_; }
+    void raise(int amount) { salary_ += amount; }
+
+    virtual int pay() const { return salary_; }
+    virtual std::string title() const { return "employee"; }
+
+private:
+    std::string name_;
+    int salary_;
+};
+
+class Manager : public Employee {
+public:
+    Manager(std::string name, int salary, int bonus) : Employee(std::move(name), salary), bonus_(bonus) {}
+
+    int pay() const override { return Employee::pay() + bonus_; }
+    std::string title() const override { return "manager"; }
+
+private:
+    int bonus_;
+};
+
+// "Ada (manager)"
+inline std::string badge(Employee e) {
+    return e.name() + " (" + e.title() + ")";
+}
+
+class Company {
+public:
+    // Stores a copy of the employee.
+    void hire(const Employee& e) { staff_.push_back(e); }
+
+    int total_pay() const {
+        int sum = 0;
+        for (const auto& e : staff_) sum += e.pay();
+        return sum;
+    }
+
+    std::vector<std::string> badges() const {
+        std::vector<std::string> out;
+        for (const auto& e : staff_) out.push_back(badge(e));
+        return out;
+    }
+
+private:
+    std::vector<Employee> staff_;
+};
+-- exercises/09_polymorphism/05_slicing/slicing_test.cpp --
+#include "slicing.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+TEST_CASE("a badge shows the real title") {
+    CHECK(badge(Employee("Bob", 100)) == "Bob (employee)");
+    CHECK_MESSAGE(badge(Manager("Ada", 200, 50)) == "Ada (manager)", "Ada is a manager when badge is called. What arrives inside?");
+}
+
+TEST_CASE("a manager gets the bonus") {
+    Company c;
+    CHECK(c.total_pay() == 0);
+    c.hire(Employee("Bob", 100));
+    CHECK(c.total_pay() == 100);
+    c.hire(Manager("Ada", 200, 50));
+    CHECK_MESSAGE(c.total_pay() == 350, "100 for Bob, 200 for Ada and the bonus of 50");
+}
+
+TEST_CASE("the company remembers who is a manager") {
+    Company c;
+    c.hire(Manager("Ada", 200, 50));
+    c.hire(Employee("Bob", 100));
+    REQUIRE(c.badges().size() == 2);
+    CHECK(c.badges()[0] == "Ada (manager)");
+    CHECK(c.badges()[1] == "Bob (employee)");
+}
+
+TEST_CASE("hire stores a copy") {
+    Company c;
+    {
+        Manager ada("Ada", 200, 50);
+        c.hire(ada);
+        ada.raise(1000);
+        CHECK_MESSAGE(c.total_pay() == 250, "the raise came after the copy was made");
+    }
+    CHECK_MESSAGE(c.total_pay() == 250, "the original is gone, but the company has its own copy");
+}
+
+TEST_CASE("the same person can be hired by two companies") {
+    Manager ada("Ada", 200, 50);
+    Company a, b;
+    a.hire(ada);
+    b.hire(ada);
+    b.hire(ada);
+    CHECK(a.total_pay() == 250);
+    CHECK(b.total_pay() == 500);
+}
+-- exercises/09_polymorphism/06_override_final/override_final.hpp --
+// override_final: Nearly the same function
+//
+// To replace a virtual function, name, parameters and `const` must match
+// exactly. If something differs, you have written a NEW function, and the old one
+// is still called. Nobody complains, unless you write `override`:
+//
+//     struct Clock           { virtual int hour() const; };
+//     struct Alarm : Clock   { int hour() override; };
+//                                  // error: marked 'override', but does not
+//                                  // override. The const is missing!
+//
+// The second keyword, `final`, closes a door: `class Alarm final : public Clock`
+// means that nobody may inherit from Alarm, and a function marked final can't be
+// replaced any further.
+//
+// YOUR TASK: the pricing of this shop ignores most of the special rules.
+//   1. Write `override` after every function in Student, Sale and Member that is
+//      meant to replace one of Pricing. Let the compiler show you which don't
+//      match, and correct them. The class Pricing is right.
+//   2. Sale is final. In Member, `label` is final: a member card always says
+//      "member", also in classes derived from it.
+//
+// Check it:  ./cppling check override_final
+// Stuck?     ./cppling hint override_final
+
+#pragma once
+
+#include <string>
+
+class Pricing {
+public:
+    virtual ~Pricing() = default;
+
+    // All prices are in cents.
+    virtual long price(long base, int count) const { return base * count; }
+    virtual long shipping(long total) const { return total >= 5000 ? 0 : 490; }
+    virtual std::string label() const { return "normal"; }
+};
+
+// Students pay 20 % less.
+class Student : public Pricing {
+public:
+    long price(long base, int count) { return base * count * 80 / 100; }
+    std::string label() const { return "student"; }
+};
+
+// Buy three, pay two. Shipping is always free.
+class Sale : public Pricing {
+public:
+    long price(long base, long count) const { return base * (count - count / 3); }
+    long shiping(long) const { return 0; }
+    std::string label() const { return "sale"; }
+};
+
+// Members get free shipping from 2000 cents.
+class Member : public Pricing {
+public:
+    long shipping(int total) const { return total >= 2000 ? 0 : 490; }
+    std::string label() { return "member"; }
+};
+
+// What the shop does with a price rule.
+inline long checkout(const Pricing& rule, long base, int count) {
+    const long total = rule.price(base, count);
+    return total + rule.shipping(total);
+}
+-- exercises/09_polymorphism/06_override_final/override_final_test.cpp --
+#include "override_final.hpp"
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <string>
+#include <type_traits>
+
+namespace {
+std::string code() {
+    std::ifstream in("override_final.hpp");
+    std::string all;
+    for (std::string line; std::getline(in, line);) all += line.substr(0, line.find("//")) + "\n";
+    return all;
+}
+}  // namespace
+
+TEST_CASE("normal customers") {
+    CHECK(checkout(Pricing{}, 1000, 2) == 2490);
+    CHECK(checkout(Pricing{}, 1000, 5) == 5000);
+}
+
+TEST_CASE("students pay 20 % less") {
+    CHECK_MESSAGE(checkout(Student{}, 1000, 2) == 2090, "1600 for the goods and 490 for shipping");
+    const Student s;
+    const Pricing& p = s;
+    CHECK(p.label() == "student");
+}
+
+TEST_CASE("sale: buy three, pay two, free shipping") {
+    CHECK_MESSAGE(checkout(Sale{}, 1000, 3) == 2000, "two are paid, one is free, and so is the shipping");
+    CHECK(checkout(Sale{}, 100, 1) == 100);
+    CHECK(checkout(Sale{}, 100, 7) == 500);
+    const Sale s;
+    const Pricing& p = s;
+    CHECK(p.label() == "sale");
+}
+
+TEST_CASE("members get free shipping from 2000 cents") {
+    CHECK(checkout(Member{}, 1000, 1) == 1490);
+    CHECK_MESSAGE(checkout(Member{}, 1000, 2) == 2000, "2000 is enough for a member");
+    const Member m;
+    const Pricing& p = m;
+    CHECK(p.label() == "member");
+}
+
+TEST_CASE("the doors are closed") {
+    CHECK_MESSAGE(std::is_final_v<Sale>, "nobody should be able to derive from Sale");
+    CHECK_FALSE_MESSAGE(std::is_final_v<Member>, "only one function of Member is final, not the whole class");
+    CHECK_MESSAGE(std::regex_search(code(), std::regex(R"(label\s*\(\s*\)\s*const\s+(override\s+final|final\s+override|final)\b)")),
+                  "Member::label should be final");
+}
+
+TEST_CASE("every replacement says so") {
+    const std::string text = code();
+    const std::regex word(R"(\boverride\b)");
+    const auto n = std::distance(std::sregex_iterator(text.begin(), text.end(), word), std::sregex_iterator());
+    CHECK_MESSAGE(n >= 6, "Student has 2 functions, Sale 3 and Member 2. (`final` alone may stand in for one.) Found: " << n);
+}
+-- exercises/09_polymorphism/07_variant_visit/variant_visit.hpp --
+// variant_visit: One of these, and nothing else
+//
+// Virtual functions are great when new TYPES keep coming. Often it is the other
+// way round: the list of types is fixed, and new OPERATIONS keep coming. For
+// that there is std::variant. It holds exactly one of its types, and it knows
+// which one:
+//
+//     std::variant<int, std::string> v = 42;
+//     v = "hello";                     // now it holds a string
+//
+// No base class, no pointers, no heap: it is a plain value that you can copy.
+// std::visit calls a function with whatever is inside. The helper `overloaded`
+// (below, ready to use) builds that function from several lambdas:
+//
+//     std::visit(overloaded{
+//         [](int n)                { std::cout << "number " << n; },
+//         [](const std::string& s) { std::cout << "text " << s; },
+//     }, v);
+//
+// The best part: if you forget a type, the program doesn't compile.
+//
+// YOUR TASK: a small drawing program gets events.
+//   1. describe returns: "key a", "click at 3,4", "resize to 800x600", "quit".
+//   2. apply changes the state:
+//        KeyPress   adds the letter to `text`, but '<' deletes the last letter
+//                   (if there is one)
+//        Click      is added to `clicks`, but only inside the window:
+//                   0 <= x < width, and the same for y with height
+//        Resize     sets width and height, and forgets the clicks that are
+//                   outside now
+//        Quit       sets running to false
+//      Once running is false, all events are ignored.
+//   3. count_clicks counts the clicks in a list of events, with
+//      std::holds_alternative<Click>(e).
+//
+// Check it:  ./cppling check variant_visit
+// Stuck?     ./cppling hint variant_visit
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <variant>
+#include <vector>
+
+struct KeyPress {
+    char letter;
+};
+struct Click {
+    int x;
+    int y;
+    bool operator==(const Click&) const = default;
+};
+struct Resize {
+    int width;
+    int height;
+};
+struct Quit {};
+
+using Event = std::variant<KeyPress, Click, Resize, Quit>;
+
+struct State {
+    int width = 640;
+    int height = 480;
+    std::string text;
+    std::vector<Click> clicks;
+    bool running = true;
+};
+
+// Puts several lambdas together into one object. Take it as it is for now: it
+// inherits from all of them and so has all their call operators.
+template <class... Fs>
+struct overloaded : Fs... {
+    using Fs::operator()...;
+};
+
+inline std::string describe(const Event& event) {
+    // TODO
+    (void)event;
+    return "";
+}
+
+inline void apply(State& state, const Event& event) {
+    // TODO
+    (void)state;
+    (void)event;
+}
+
+inline std::size_t count_clicks(const std::vector<Event>& events) {
+    // TODO
+    (void)events;
+    return 0;
+}
+-- exercises/09_polymorphism/07_variant_visit/variant_visit_test.cpp --
+#include "variant_visit.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+TEST_CASE("each event has its own description") {
+    CHECK(describe(KeyPress{'a'}) == "key a");
+    CHECK(describe(Click{3, 4}) == "click at 3,4");
+    CHECK(describe(Resize{800, 600}) == "resize to 800x600");
+    CHECK(describe(Quit{}) == "quit");
+}
+
+TEST_CASE("keys write text, and < deletes") {
+    State s;
+    apply(s, KeyPress{'<'});
+    CHECK_MESSAGE(s.text == "", "there was nothing to delete, and that is fine");
+    for (char c : {'h', 'i', 'x', '<', '!'}) apply(s, KeyPress{c});
+    CHECK(s.text == "hi!");
+}
+
+TEST_CASE("only clicks inside the window count") {
+    State s;
+    s.width = 10;
+    s.height = 5;
+    for (Click c : {Click{0, 0}, Click{9, 4}, Click{10, 4}, Click{9, 5}, Click{-1, 0}, Click{0, -1}}) apply(s, c);
+    REQUIRE_MESSAGE(s.clicks.size() == 2, "a window of width 10 has the columns 0 to 9");
+    CHECK(s.clicks[0] == Click{0, 0});
+    CHECK(s.clicks[1] == Click{9, 4});
+}
+
+TEST_CASE("resizing forgets the clicks that are outside now") {
+    State s;
+    for (Click c : {Click{1, 1}, Click{100, 1}, Click{1, 100}, Click{49, 49}, Click{50, 1}}) apply(s, c);
+    apply(s, Resize{50, 50});
+    CHECK(s.width == 50);
+    CHECK(s.height == 50);
+    REQUIRE(s.clicks.size() == 2);
+    CHECK(s.clicks[0] == Click{1, 1});
+    CHECK(s.clicks[1] == Click{49, 49});
+    apply(s, Click{60, 1});
+    CHECK_MESSAGE(s.clicks.size() == 2, "new clicks must respect the new size");
+}
+
+TEST_CASE("after quit nothing happens any more") {
+    State s;
+    apply(s, KeyPress{'a'});
+    apply(s, Quit{});
+    CHECK_FALSE(s.running);
+    apply(s, KeyPress{'b'});
+    apply(s, Click{1, 1});
+    apply(s, Resize{1, 1});
+    CHECK(s.text == "a");
+    CHECK(s.clicks.empty());
+    CHECK(s.width == 640);
+}
+
+TEST_CASE("count_clicks counts only clicks") {
+    CHECK(count_clicks({}) == 0);
+    CHECK(count_clicks({Click{1, 1}, Quit{}, Click{-5, 0}, KeyPress{'c'}, Resize{1, 1}}) == 2);
+}
+-- exercises/09_polymorphism/08_type_erasure/type_erasure.hpp --
+// type_erasure: Anything that can draw itself
+//
+// With virtual functions every type must inherit from your base class. An `int`
+// can't, and neither can a class from somebody else's library. And you have to
+// juggle with pointers, since base objects can't be stored by value.
+//
+// Type erasure combines the best of both. std::function is the famous example:
+// it stores a lambda, a function pointer, or any object that can be called, and
+// yet it is one ordinary type that you can copy. Inside there is a small class
+// hierarchy, which nobody outside ever sees:
+//
+//     Drawable ──unique_ptr──► Concept       abstract: draw(), clone()
+//                                 ▲
+//                        ┌────────┴────────┐
+//                   Model<Smiley>     Model<int>     made by the compiler for
+//                   [ a Smiley ]      [ an int ]     each type that you put in
+//
+// Model<T> holds a T and forwards each virtual call to it.
+//
+// YOUR TASK: finish Drawable, so it can hold any copyable type T for which a
+// function `std::string draw_to_text(const T&)` exists.
+//   - draw() returns the text of the object inside.
+//   - Copying a Drawable copies the object inside (use clone).
+//   - Moving is cheap: it copies nothing.
+//   - The constructor moves its argument into the Model.
+// The structs Concept and Model are prepared. Their bodies are missing.
+//
+// Check it:  ./cppling check type_erasure
+// Stuck?     ./cppling hint type_erasure
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Drawable {
+public:
+    template <class T>
+    Drawable(T object) {
+        // TODO: create a Model<T> that takes over the object
+        (void)object;
+    }
+
+    Drawable(const Drawable& other) {
+        // TODO
+        (void)other;
+    }
+    Drawable& operator=(const Drawable& other) {
+        // TODO
+        (void)other;
+        return *this;
+    }
+    Drawable(Drawable&&) noexcept = default;
+    Drawable& operator=(Drawable&&) noexcept = default;
+
+    std::string draw() const {
+        // TODO
+        return "";
+    }
+
+private:
+    struct Concept {
+        virtual ~Concept() = default;
+        virtual std::string draw() const = 0;
+        virtual std::unique_ptr<Concept> clone() const = 0;
+    };
+
+    template <class T>
+    struct Model final : Concept {
+        T object;
+
+        explicit Model(T o) : object(std::move(o)) {}
+
+        std::string draw() const override {
+            // TODO: call draw_to_text for the object
+            return "";
+        }
+        std::unique_ptr<Concept> clone() const override {
+            // TODO
+            return nullptr;
+        }
+    };
+
+    std::unique_ptr<Concept> self_;
+};
+
+// Draws everything, one line each.
+inline std::string draw_all(const std::vector<Drawable>& picture) {
+    std::string out;
+    for (const auto& d : picture) out += d.draw() + "\n";
+    return out;
+}
+-- exercises/09_polymorphism/08_type_erasure/type_erasure_test.cpp --
+#include "type_erasure.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+// These types have no common base class.
+namespace zoo {
+struct Smiley {};
+std::string draw_to_text(const Smiley&) { return ":-)"; }
+
+struct Line {
+    int length;
+};
+std::string draw_to_text(const Line& l) { return std::string(static_cast<std::size_t>(l.length), '-'); }
+
+struct Counting {
+    int id = 0;
+    static inline int copies = 0;
+    static inline int alive = 0;
+    explicit Counting(int i) : id(i) { ++alive; }
+    Counting(const Counting& o) : id(o.id) {
+        ++copies;
+        ++alive;
+    }
+    Counting(Counting&& o) noexcept : id(o.id) {
+        o.id = -1;
+        ++alive;
+    }
+    Counting& operator=(const Counting&) = default;
+    ~Counting() { --alive; }
+};
+std::string draw_to_text(const Counting& c) { return "#" + std::to_string(c.id); }
+}  // namespace zoo
+
+TEST_CASE("different types in one vector") {
+    std::vector<Drawable> picture;
+    picture.push_back(zoo::Smiley{});
+    picture.push_back(zoo::Line{4});
+    picture.push_back(zoo::Counting{7});
+    CHECK_MESSAGE(draw_all(picture) == ":-)\n----\n#7\n", "each object should be drawn by its own draw_to_text");
+}
+
+TEST_CASE("a copy is independent of the original") {
+    Drawable a = zoo::Line{3};
+    Drawable b = a;
+    CHECK(b.draw() == "---");
+    a = Drawable(zoo::Smiley{});
+    CHECK(a.draw() == ":-)");
+    CHECK_MESSAGE(b.draw() == "---", "b has its own object, whatever happens to a");
+    a = b;
+    CHECK(a.draw() == "---");
+    CHECK(b.draw() == "---");
+    const Drawable& same = a;
+    a = same;
+    CHECK_MESSAGE(a.draw() == "---", "assigning a Drawable to itself should change nothing");
+}
+
+TEST_CASE("the object is moved in, and copied only when the Drawable is copied") {
+    zoo::Counting::copies = 0;
+    Drawable a = zoo::Counting{1};
+    CHECK(a.draw() == "#1");
+    CHECK_MESSAGE(zoo::Counting::copies == 0, "a temporary needs no copy on its way into the Model");
+    Drawable b = std::move(a);
+    CHECK(b.draw() == "#1");
+    CHECK_MESSAGE(zoo::Counting::copies == 0, "moving a Drawable only hands the pointer over");
+    Drawable c = b;
+    CHECK(c.draw() == "#1");
+    CHECK_MESSAGE(zoo::Counting::copies == 1, "a copy of the Drawable is one copy of the object");
+}
+
+TEST_CASE("everything is cleaned up") {
+    zoo::Counting::alive = 0;
+    {
+        std::vector<Drawable> v;
+        for (int i = 0; i < 5; ++i) v.push_back(zoo::Counting{i});
+        auto w = v;
+        CHECK_MESSAGE(zoo::Counting::alive == 10, "five objects in each of the two vectors");
+        v[0] = w[1];
+        CHECK(v[0].draw() == "#1");
+    }
+    CHECK(zoo::Counting::alive == 0);
+}
+-- exercises/09_polymorphism/09_contract_tests/contract_tests_test.cpp --
+// contract_tests: One test suite, many implementations
+//
+// An interface is a promise, and every class behind it must keep the promise.
+// Do you have to write the same tests again for each implementation? No: write
+// them once, against the interface, and run them for all.
+//
+//     void check_door(Door& door) {            // knows only the interface
+//         door.open();
+//         CHECK(door.is_open());
+//     }
+//     TEST_CASE("wooden door") { WoodenDoor d; check_door(d); }
+//     TEST_CASE("glass door")  { GlassDoor d;  check_door(d); }
+//
+// Teams do this for databases, caches and file systems: a fast fake for daily
+// tests and the real thing must behave the same. It is called a contract test.
+//
+// YOUR TASK: extend check_store until it covers the whole contract that is
+// written above the class Store in store.hpp (read it). Both implementations are
+// right, so your tests must pass for them. Then cppling plants one bug after the
+// other, some in MapStore and some in LogStore, and your tests must notice each.
+//   - The store is empty when check_store begins.
+//   - CHECK(a == b) goes on after a failure, REQUIRE(a == b) stops the test.
+//
+// Check it:  ./cppling check contract_tests
+// Stuck?     ./cppling hint contract_tests
+
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <string>
+
+#include "store.hpp"
+
+namespace {
+
+void check_store(Store& store) {
+    store.set("ada", "maths");
+    CHECK(store.get("ada") == "maths");
+
+    // TODO: more checks. What does the contract say about unknown keys, about
+    // replacing, removing, counting?
+}
+
+}  // namespace
+
+TEST_CASE("MapStore keeps the contract") {
+    MapStore store;
+    check_store(store);
+}
+
+// TODO: LogStore has to keep it too
+-- exercises/09_polymorphism/09_contract_tests/store.hpp --
+// A key-value store as an interface, with two implementations. Don't change it.
+
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The contract:
+//   - get returns the last value that was set for the key, or std::nullopt.
+//   - set adds the key, or replaces its value.
+//   - remove returns true if the key was there, and it is gone afterwards.
+//   - size is the number of different keys. An empty value counts like any other.
+class Store {
+public:
+    virtual ~Store() = default;
+    virtual std::optional<std::string> get(const std::string& key) const = 0;
+    virtual void set(const std::string& key, const std::string& value) = 0;
+    virtual bool remove(const std::string& key) = 0;
+    virtual std::size_t size() const = 0;
+};
+
+class MapStore : public Store {
+public:
+    std::optional<std::string> get(const std::string& key) const override {
+        auto it = data_.find(key);
+        if (it == data_.end()) return std::nullopt;
+        return it->second;
+    }
+    void set(const std::string& key, const std::string& value) override { data_.insert_or_assign(key, value); }
+    bool remove(const std::string& key) override { return data_.erase(key) > 0; }
+    std::size_t size() const override { return data_.size(); }
+
+private:
+    std::map<std::string, std::string> data_;
+};
+
+// Only ever appends, like a log file. The newest entry for a key wins, and an
+// entry without a value marks the key as removed.
+class LogStore : public Store {
+public:
+    std::optional<std::string> get(const std::string& key) const override {
+        for (auto it = log_.rbegin(); it != log_.rend(); ++it)
+            if (it->first == key) return it->second;
+        return std::nullopt;
+    }
+    void set(const std::string& key, const std::string& value) override {
+        if (!get(key)) ++size_;
+        log_.emplace_back(key, value);
+    }
+    bool remove(const std::string& key) override {
+        if (!get(key)) return false;
+        log_.emplace_back(key, std::nullopt);
+        --size_;
+        return true;
+    }
+    std::size_t size() const override { return size_; }
+
+private:
+    std::vector<std::pair<std::string, std::optional<std::string>>> log_;
+    std::size_t size_ = 0;
+};
+-- exercises/09_polymorphism/10_polymorphism_checkpoint/polymorphism_checkpoint.hpp --
+// polymorphism_checkpoint: Checkpoint: the smart home
+//
+// Checkpoint! A house full of devices reacts to events. Both kinds of
+// polymorphism have their place in it:
+//
+//   - The kinds of EVENTS are fixed, so they are a std::variant.
+//   - New kinds of DEVICES appear all the time, so they share an interface.
+//
+//     Event ──► Home ──► Lamp
+//                   ├──► Heater
+//                   └──► Group ──► Lamp        a Group is a Device that
+//                             └──► Heater      contains other devices
+//
+// YOUR TASK:
+//   1. Lamp: is off at first. Motion in its own room switches it on, but only
+//      at night: from 20:00 (hour >= 20) or before 6:00 (hour < 6). The lamp
+//      learns the hour from Tick events. Until the first Tick it is 12. A Tick
+//      with a daytime hour switches it off. Status: "lamp kitchen: on" / "off".
+//   2. Heater: a Temperature in its own room below `target` switches it on. At
+//      or above `target` switches it off. Status: "heater bath: on" / "off".
+//   3. Group passes each event on to all its devices, in order. Its status is
+//      "name [status, status]", and "name []" if it is empty.
+//   4. Home owns devices. `add` creates a device in place and returns a
+//      reference to it. `report` returns one status per line. `count_on` counts
+//      all lamps and heaters that are on, also those inside groups, using the
+//      virtual function count_on of Device.
+// You may add members and helper types. Use override wherever it fits.
+//
+// Check it:  ./cppling check polymorphism_checkpoint
+// Stuck?     ./cppling hint polymorphism_checkpoint
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+struct Motion {
+    std::string room;
+};
+struct Temperature {
+    std::string room;
+    double degrees;
+};
+struct Tick {
+    int hour;  // 0 to 23
+};
+using Event = std::variant<Motion, Temperature, Tick>;
+
+template <class... Fs>
+struct overloaded : Fs... {
+    using Fs::operator()...;
+};
+
+class Device {
+public:
+    virtual ~Device() = default;
+    virtual void handle(const Event& event) = 0;
+    virtual std::string status() const = 0;
+    virtual int count_on() const = 0;
+};
+
+class Lamp : public Device {
+public:
+    explicit Lamp(std::string room) : room_(std::move(room)) {}
+
+    void handle(const Event& event) override { (void)event; }  // TODO
+    std::string status() const override { return room_; }      // TODO
+    int count_on() const override { return 0; }                // TODO
+
+private:
+    std::string room_;
+};
+
+class Heater : public Device {
+public:
+    Heater(std::string room, double target) : room_(std::move(room)), target_(target) {}
+
+    void handle(const Event& event) override { (void)event; }  // TODO
+    std::string status() const override { return room_; }      // TODO
+    int count_on() const override { return 0; }                // TODO
+
+private:
+    std::string room_;
+    [[maybe_unused]] double target_;
+};
+
+class Group : public Device {
+public:
+    explicit Group(std::string name) : name_(std::move(name)) {}
+
+    // Puts the device into the group and returns the group, for chains like
+    // group.with(...).with(...).
+    Group& with(std::unique_ptr<Device> device) {
+        // TODO
+        (void)device;
+        return *this;
+    }
+
+    void handle(const Event& event) override { (void)event; }  // TODO
+    std::string status() const override { return name_; }      // TODO
+    int count_on() const override { return 0; }                // TODO
+
+private:
+    std::string name_;
+};
+
+class Home {
+public:
+    // home.add<Lamp>("kitchen") creates a Lamp with these arguments, stores it
+    // and returns it.
+    template <class D, class... Args>
+    D& add(Args&&... args) {
+        // TODO: the home should own the device. This version only leaks it.
+        return *new D(std::forward<Args>(args)...);
+    }
+
+    void send(const Event& event) {
+        // TODO
+        (void)event;
+    }
+
+    std::string report() const { return ""; }  // TODO
+    int count_on() const { return 0; }         // TODO
+};
+-- exercises/09_polymorphism/10_polymorphism_checkpoint/polymorphism_checkpoint_test.cpp --
+#include "polymorphism_checkpoint.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <variant>
+
+TEST_CASE("part 1: a lamp reacts to motion in its room at night") {
+    Lamp lamp("kitchen");
+    CHECK(lamp.status() == "lamp kitchen: off");
+    lamp.handle(Motion{"kitchen"});
+    CHECK_MESSAGE(lamp.status() == "lamp kitchen: off", "before the first Tick it is 12 o'clock");
+    lamp.handle(Tick{20});
+    CHECK_MESSAGE(lamp.status() == "lamp kitchen: off", "the night alone doesn't switch the lamp on");
+    lamp.handle(Motion{"bath"});
+    CHECK_MESSAGE(lamp.status() == "lamp kitchen: off", "the motion was in another room");
+    lamp.handle(Motion{"kitchen"});
+    CHECK(lamp.status() == "lamp kitchen: on");
+    CHECK(lamp.count_on() == 1);
+    lamp.handle(Temperature{"kitchen", 5});
+    CHECK(lamp.status() == "lamp kitchen: on");
+}
+
+TEST_CASE("part 1: the borders of the night") {
+    for (int hour : {0, 5, 6, 12, 19, 20, 23}) {
+        CAPTURE(hour);
+        Lamp lamp("hall");
+        lamp.handle(Tick{hour});
+        lamp.handle(Motion{"hall"});
+        const bool night = hour == 0 || hour == 5 || hour == 20 || hour == 23;
+        CHECK(lamp.count_on() == (night ? 1 : 0));
+    }
+}
+
+TEST_CASE("part 1: the morning switches the lamp off") {
+    Lamp lamp("hall");
+    lamp.handle(Tick{23});
+    lamp.handle(Motion{"hall"});
+    lamp.handle(Tick{2});
+    CHECK_MESSAGE(lamp.count_on() == 1, "it is still night");
+    lamp.handle(Tick{6});
+    CHECK(lamp.status() == "lamp hall: off");
+}
+
+TEST_CASE("part 2: a heater keeps its room warm") {
+    Heater h("bath", 22);
+    CHECK(h.status() == "heater bath: off");
+    h.handle(Temperature{"kitchen", 5});
+    CHECK_MESSAGE(h.count_on() == 0, "the kitchen is cold, not the bath");
+    h.handle(Temperature{"bath", 21.9});
+    CHECK(h.status() == "heater bath: on");
+    CHECK(h.count_on() == 1);
+    h.handle(Tick{12});
+    h.handle(Motion{"bath"});
+    CHECK(h.count_on() == 1);
+    h.handle(Temperature{"bath", 22});
+    CHECK_MESSAGE(h.status() == "heater bath: off", "exactly the target is warm enough");
+}
+
+TEST_CASE("part 3: a group passes events on") {
+    Group empty("nothing");
+    CHECK(empty.status() == "nothing []");
+    CHECK(empty.count_on() == 0);
+
+    Group g("upstairs");
+    g.with(std::make_unique<Lamp>("bed")).with(std::make_unique<Heater>("bed", 18));
+    CHECK(g.status() == "upstairs [lamp bed: off, heater bed: off]");
+    g.handle(Tick{22});
+    g.handle(Motion{"bed"});
+    CHECK(g.status() == "upstairs [lamp bed: on, heater bed: off]");
+    g.handle(Temperature{"bed", 10});
+    CHECK(g.count_on() == 2);
+}
+
+TEST_CASE("part 4: the home owns its devices") {
+    static int alive;
+    alive = 0;
+    struct Robot : Device {
+        int seen = 0;
+        Robot() { ++alive; }
+        ~Robot() override { --alive; }
+        void handle(const Event&) override { ++seen; }
+        std::string status() const override { return "robot: " + std::to_string(seen); }
+        int count_on() const override { return 3; }
+    };
+    {
+        Home home;
+        CHECK(home.report() == "");
+        CHECK(home.count_on() == 0);
+        Robot& first = home.add<Robot>();
+        for (int i = 0; i < 20; ++i) home.add<Robot>();
+        home.send(Tick{1});
+        CHECK_MESSAGE(first.seen == 1, "the reference should still show the robot inside the home");
+        CHECK_MESSAGE(home.count_on() == 63, "count_on should ask each device, also kinds it doesn't know");
+        CHECK(alive == 21);
+    }
+    CHECK_MESSAGE(alive == 0, "the devices should be gone together with their home");
+}
+
+TEST_CASE("all together: an evening at home") {
+    Home home;
+    home.add<Lamp>("kitchen");
+    home.add<Heater>("kitchen", 20.0);
+    Group& up = home.add<Group>("upstairs");
+    up.with(std::make_unique<Lamp>("bath"));
+    auto inner = std::make_unique<Group>("closet");
+    inner->with(std::make_unique<Lamp>("closet"));
+    up.with(std::move(inner));
+
+    home.send(Tick{21});
+    home.send(Motion{"kitchen"});
+    home.send(Motion{"closet"});
+    home.send(Temperature{"kitchen", 17.5});
+    CHECK(home.report() ==
+          "lamp kitchen: on\n"
+          "heater kitchen: on\n"
+          "upstairs [lamp bath: off, closet [lamp closet: on]]\n");
+    CHECK(home.count_on() == 3);
+    home.send(Tick{7});
+    CHECK_MESSAGE(home.count_on() == 1, "in the morning only the heater is still on");
+}

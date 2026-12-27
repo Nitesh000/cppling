@@ -1,0 +1,1578 @@
+-- exercises/15_stdlib/01_durations/durations.hpp --
+// durations: Time has units
+//
+// `sleep(30)`: seconds or milliseconds? A Mars probe was lost because two teams
+// used different units. In <chrono> the unit is part of the type:
+//
+//     using namespace std::chrono_literals;
+//     std::chrono::seconds wait = 2min;            // 120 seconds. Exact, so automatic
+//     auto all = 1h + 30min;                       // units can be mixed
+//     wait.count()                                 // the bare number, 120
+//
+// If something would be lost, the compiler wants to hear from you what to do:
+//
+//     std::chrono::duration_cast<std::chrono::minutes>(119s)    // 1min, cuts off
+//     std::chrono::floor / round / ceil<std::chrono::minutes>(119s)    // 1, 2, 2min
+//
+// A duration may also hold a double. `std::chrono::duration<double>` is seconds with
+// a fraction, `std::chrono::duration<double, std::ratio<60>>` minutes with a fraction.
+// Nothing is lost there, so no cast is needed.
+//
+// A duration is a length of time, a time_point is a moment. moment - moment = duration.
+//
+// YOUR TASK: write the five functions. Calculate with durations as long as you can,
+// and call count() only at the very end.
+//
+// Check it:  ./cppling check durations
+// Stuck?     ./cppling hint durations
+
+#pragma once
+
+#include <chrono>
+#include <format>
+#include <ratio>
+#include <string>
+#include <vector>
+
+// All laps together.
+inline std::chrono::milliseconds total(const std::vector<std::chrono::milliseconds>& laps) {
+    return {};  // TODO
+}
+
+// 3725 seconds are "1:02:05", 59 seconds are "0:00:59". Never negative. More than
+// a day is possible: "30:00:00".
+inline std::string clock_text(std::chrono::seconds time) {
+    return "";  // TODO
+}
+
+// Phone calls are billed by the minute, and a minute that has begun counts.
+inline long long billed_minutes(std::chrono::milliseconds call) {
+    return -1;  // TODO
+}
+
+// The average speed in kilometres per hour.
+inline double kmh(double kilometres, std::chrono::seconds time) {
+    return -1;  // TODO
+}
+
+// Has `limit` passed since `start`? Exactly at the limit: yes.
+inline bool timed_out(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point now,
+                      std::chrono::milliseconds limit) {
+    return false;  // TODO
+}
+-- exercises/15_stdlib/01_durations/durations_test.cpp --
+#include "durations.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+
+using namespace std::chrono_literals;
+
+TEST_CASE("laps are added up") {
+    CHECK(total({61'200ms, 59'900ms, 1ms}).count() == 121'101);
+    CHECK(total({}).count() == 0);
+    CHECK_MESSAGE(total({500h, 500h}) == 1000h, "1000 hours are more milliseconds than an int can hold");
+}
+
+TEST_CASE("a clock shows hours, minutes and seconds") {
+    CHECK(clock_text(3725s) == "1:02:05");
+    CHECK(clock_text(59s) == "0:00:59");
+    CHECK(clock_text(0s) == "0:00:00");
+    CHECK(clock_text(1h - 1s) == "0:59:59");
+    CHECK_MESSAGE(clock_text(30h) == "30:00:00", "the hours don't stop at 24");
+}
+
+TEST_CASE("a minute that has begun is billed") {
+    CHECK(billed_minutes(0ms) == 0);
+    CHECK(billed_minutes(1ms) == 1);
+    CHECK(billed_minutes(60s) == 1);
+    CHECK(billed_minutes(60s + 1ms) == 2);
+    CHECK(billed_minutes(1h) == 60);
+}
+
+TEST_CASE("speed is distance divided by time") {
+    CHECK(kmh(100, 1h) == doctest::Approx(100));
+    CHECK_MESSAGE(kmh(42.195, 2h + 30min) == doctest::Approx(16.878), "two and a half hours, not two");
+    CHECK(kmh(0.1, 10s) == doctest::Approx(36));
+}
+
+TEST_CASE("a timeout") {
+    const auto start = std::chrono::steady_clock::time_point{} + 5h;
+    CHECK_FALSE(timed_out(start, start, 200ms));
+    CHECK_FALSE(timed_out(start, start + 199ms, 200ms));
+    CHECK_MESSAGE(!timed_out(start, start + 200ms - 1ns, 200ms), "one nanosecond is missing");
+    CHECK(timed_out(start, start + 200ms, 200ms));
+    CHECK(timed_out(start, start + 1h, 200ms));
+}
+-- exercises/15_stdlib/02_calendar/calendar.hpp --
+// calendar: Thirty days hath September
+//
+// Leap years, months of different lengths, weekdays: calendars are full of traps.
+// <chrono> knows them all. There are two ways to look at a day:
+//
+//     year_month_day   three fields, as people write it. Can be nonsense: check .ok()
+//     sys_days         days since 1 January 1970, one number. Good for calculating
+//
+//     using namespace std::chrono;
+//     year_month_day birthday = year{2000} / 2 / 29;
+//     sys_days day = birthday;                         // to a number ...
+//     year_month_day party{day + days(100)};           // ... and back to fields
+//     weekday{day} == Tuesday
+//     (year{2030} / 2 / last).day()                    // the last day of February
+//
+// Adding *days* is done with sys_days. Adding *months* is done with the fields:
+// `birthday + months(1)` changes only the month. So 31 January plus one month gives
+// "31 February", which isn't ok(), and you have to decide what that should mean.
+//
+// YOUR TASK: write the five functions. All dates you get are ok().
+//
+// Check it:  ./cppling check calendar
+// Stuck?     ./cppling hint calendar
+
+#pragma once
+
+#include <chrono>
+#include <optional>
+#include <string>
+
+using Date = std::chrono::year_month_day;
+
+// A date from three numbers, or nothing if there is no such day.
+inline std::optional<Date> make_date(int year, unsigned month, unsigned day) {
+    return std::nullopt;  // TODO
+}
+
+// How many days from `from` until `to`? Negative if `to` is earlier.
+inline int days_between(Date from, Date to) {
+    return -9999;  // TODO
+}
+
+// The same day `count` months later. If that month is too short: its last day.
+inline Date add_months(Date date, int count) {
+    return date;  // TODO
+}
+
+// The next day after `date` that isn't a Saturday or a Sunday.
+inline Date next_working_day(Date date) {
+    return date;  // TODO
+}
+
+// Salaries are paid on the last working day (Monday to Friday) of the month.
+inline Date payday(std::chrono::year_month month) {
+    return {};  // TODO
+}
+-- exercises/15_stdlib/02_calendar/calendar_test.cpp --
+#include "calendar.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <optional>
+#include <string>
+
+using namespace std::chrono;
+
+namespace {
+std::string text(Date d) {
+    return std::to_string(static_cast<int>(d.year())) + "-" + std::to_string(static_cast<unsigned>(d.month())) + "-" +
+           std::to_string(static_cast<unsigned>(d.day()));
+}
+std::string text(const std::optional<Date>& d) { return d ? text(*d) : "nothing"; }
+Date date(int y, unsigned m, unsigned d) { return year{y} / month{m} / day{d}; }
+}  // namespace
+
+TEST_CASE("only days that exist become a date") {
+    CHECK(text(make_date(2030, 12, 31)) == "2030-12-31");
+    CHECK(text(make_date(2028, 2, 29)) == "2028-2-29");
+    CHECK(text(make_date(2030, 2, 29)) == "nothing");
+    CHECK_MESSAGE(text(make_date(2100, 2, 29)) == "nothing", "2100 isn't a leap year");
+    CHECK(text(make_date(2030, 4, 31)) == "nothing");
+    CHECK(text(make_date(2030, 0, 1)) == "nothing");
+    CHECK(text(make_date(2030, 13, 1)) == "nothing");
+    CHECK(text(make_date(2030, 1, 0)) == "nothing");
+}
+
+TEST_CASE("days between two dates") {
+    CHECK(days_between(date(2030, 1, 1), date(2030, 1, 1)) == 0);
+    CHECK(days_between(date(2030, 1, 31), date(2030, 2, 1)) == 1);
+    CHECK(days_between(date(2028, 1, 1), date(2029, 1, 1)) == 366);
+    CHECK(days_between(date(2030, 1, 1), date(2031, 1, 1)) == 365);
+    CHECK(days_between(date(2030, 3, 1), date(2030, 2, 1)) == -28);
+    CHECK(days_between(date(1969, 12, 31), date(1970, 1, 2)) == 2);
+}
+
+TEST_CASE("adding months") {
+    CHECK(text(add_months(date(2030, 5, 15), 1)) == "2030-6-15");
+    CHECK(text(add_months(date(2030, 11, 5), 3)) == "2031-2-5");
+    CHECK(text(add_months(date(2030, 1, 5), -1)) == "2029-12-5");
+    CHECK(text(add_months(date(2030, 5, 15), 0)) == "2030-5-15");
+}
+
+TEST_CASE("a month that is too short gives its last day") {
+    CHECK(text(add_months(date(2030, 1, 31), 1)) == "2030-2-28");
+    CHECK(text(add_months(date(2028, 1, 31), 1)) == "2028-2-29");
+    CHECK(text(add_months(date(2030, 3, 31), 1)) == "2030-4-30");
+    CHECK(text(add_months(date(2028, 2, 29), 12)) == "2029-2-28");
+    CHECK_MESSAGE(text(add_months(date(2030, 2, 28), 1)) == "2030-3-28", "the same day, not the last day");
+}
+
+TEST_CASE("the next working day") {
+    // 4 January 2030 is a Friday.
+    CHECK(text(next_working_day(date(2030, 1, 3))) == "2030-1-4");
+    CHECK(text(next_working_day(date(2030, 1, 4))) == "2030-1-7");
+    CHECK(text(next_working_day(date(2030, 1, 5))) == "2030-1-7");
+    CHECK(text(next_working_day(date(2030, 1, 6))) == "2030-1-7");
+    CHECK(text(next_working_day(date(2027, 12, 31))) == "2028-1-3");
+}
+
+TEST_CASE("payday is the last working day of the month") {
+    CHECK_MESSAGE(text(payday(year{2030} / January)) == "2030-1-31", "a Thursday");
+    CHECK_MESSAGE(text(payday(year{2030} / March)) == "2030-3-29", "31 March 2030 is a Sunday");
+    CHECK_MESSAGE(text(payday(year{2030} / August)) == "2030-8-30", "31 August 2030 is a Saturday");
+    CHECK(text(payday(year{2028} / February)) == "2028-2-29");
+}
+-- exercises/15_stdlib/03_random_hunt/random_tools.hpp --
+// random_hunt: Bug hunt: The predictable dice
+//
+// Random numbers in C++ come from two parts. An *engine* produces raw random bits,
+// and a *distribution* forms them into what you need:
+//
+//     std::mt19937 gen(12345);                          // 12345 is the seed
+//     std::uniform_real_distribution<double> height(1.5, 2.1);
+//     double h = height(gen);
+//
+// An engine isn't really random. It is a long, fixed list of numbers, and the seed
+// says where to start. The same seed always gives the same list, which is great for
+// tests and games. It also means: an engine has a *memory* of how far it has got.
+// Create one, keep it, and hand it around.
+//
+// YOUR TASK: a small casino has four functions, and its guests complain about each
+// of them. Each function has one mistake. The tests try them many thousand times and
+// look at the numbers. Find the mistakes. The comments say how it should be.
+//
+// Check it:  ./cppling check random_hunt
+// Stuck?     ./cppling hint random_hunt
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Rolls 1 to 6. The same seed gives the same series of rolls.
+class Dice {
+public:
+    explicit Dice(unsigned seed) : seed_(seed) {}
+
+    int roll() {
+        std::mt19937 gen(seed_);
+        return std::uniform_int_distribution<int>(1, 6)(gen);
+    }
+
+private:
+    unsigned seed_;
+};
+
+// Picks one of the prizes, all with the same chance. There is at least one.
+inline const std::string& pick(const std::vector<std::string>& prizes, std::mt19937 gen) {
+    std::uniform_int_distribution<std::size_t> position(0, prizes.size() - 1);
+    return prizes[position(gen)];
+}
+
+// Mixes the cards. Every possible order has the same chance.
+inline void shuffle_cards(std::vector<int>& cards, std::mt19937& gen) {
+    if (cards.empty()) return;
+    std::uniform_int_distribution<std::size_t> position(0, cards.size() - 1);
+    for (std::size_t i = 0; i < cards.size(); ++i) std::swap(cards[i], cards[position(gen)]);
+}
+
+// Six different lottery numbers between 1 and 49, sorted.
+inline std::vector<int> lottery(std::mt19937& gen) {
+    std::uniform_int_distribution<int> number(1, 49);
+    std::vector<int> numbers(6);
+    for (int& n : numbers) n = number(gen);
+    std::ranges::sort(numbers);
+    return numbers;
+}
+-- exercises/15_stdlib/03_random_hunt/random_tools_test.cpp --
+#include "random_tools.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+TEST_CASE("a dice shows every side about equally often") {
+    Dice dice(7);
+    std::map<int, int> seen;
+    for (int i = 0; i < 60'000; ++i) ++seen[dice.roll()];
+    for (int side = 1; side <= 6; ++side) {
+        CAPTURE(side);
+        const int times = seen[side];
+        CHECK_MESSAGE(times > 9'000, "of 60 000 rolls, about 10 000 should show this side");
+        CHECK(times < 11'000);
+    }
+    CHECK_MESSAGE(seen.size() == 6, "a dice has the sides 1 to 6");
+}
+
+TEST_CASE("the same seed gives the same rolls, another seed gives others") {
+    Dice a(1), b(1), c(2);
+    std::vector<int> as, bs, cs;
+    for (int i = 0; i < 50; ++i) as.push_back(a.roll()), bs.push_back(b.roll()), cs.push_back(c.roll());
+    CHECK_MESSAGE(as == bs, "tests need dice that can be repeated");
+    CHECK(as != cs);
+}
+
+TEST_CASE("everybody has the same chance of winning a car") {
+    const std::vector<std::string> prizes{"car", "goat", "pen"};
+    std::mt19937 gen(99);
+    std::map<std::string, int> won;
+    for (int i = 0; i < 30'000; ++i) ++won[pick(prizes, gen)];
+    for (const auto& prize : prizes) {
+        CAPTURE(prize);
+        const int times = won[prize];
+        CHECK_MESSAGE(times > 9'000, "30 000 guests, three prizes: about 10 000 for each");
+        CHECK(times < 11'000);
+    }
+}
+
+TEST_CASE("mixing keeps all cards") {
+    std::mt19937 gen(5);
+    std::vector<int> cards{1, 2, 3, 4, 5, 6, 7, 8};
+    shuffle_cards(cards, gen);
+    std::ranges::sort(cards);
+    CHECK(cards == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+    std::vector<int> none;
+    CHECK_NOTHROW(shuffle_cards(none, gen));
+}
+
+TEST_CASE("every order of the cards is equally likely") {
+    std::mt19937 gen(31);
+    std::map<std::string, int> orders;
+    for (int i = 0; i < 60'000; ++i) {
+        std::vector<int> cards{1, 2, 3};
+        shuffle_cards(cards, gen);
+        std::string order;
+        for (int c : cards) order += std::to_string(c);
+        ++orders[order];
+    }
+    for (const std::string order : {"123", "132", "213", "231", "312", "321"}) {
+        CAPTURE(order);
+        const int times = orders[order];
+        CHECK_MESSAGE(times > 9'400, "three cards have 6 orders, so each should appear about 10 000 times");
+        CHECK_MESSAGE(times < 10'600, "three cards have 6 orders, so each should appear about 10 000 times");
+    }
+}
+
+TEST_CASE("lottery numbers are different, sorted, and all of them can win") {
+    std::mt19937 gen(8);
+    std::map<int, int> drawn;
+    int wrong_size = 0, repeated = 0, unsorted = 0;
+    for (int i = 0; i < 10'000; ++i) {
+        const auto numbers = lottery(gen);
+        wrong_size += numbers.size() != 6;
+        unsorted += !std::ranges::is_sorted(numbers);
+        repeated += std::ranges::adjacent_find(numbers) != numbers.end();
+        for (int n : numbers) ++drawn[n];
+    }
+    CHECK(wrong_size == 0);
+    CHECK(unsorted == 0);
+    CHECK_MESSAGE(repeated == 0, "so many of 10 000 tickets had the same number twice");
+    CHECK(drawn.size() == 49);
+    CHECK(drawn.begin()->first == 1);
+    for (const auto& [number, times] : drawn) {
+        CAPTURE(number);
+        CHECK_MESSAGE(times > 900, "each number should be drawn about 1224 times");
+        CHECK_MESSAGE(times < 1'600, "each number should be drawn about 1224 times");
+    }
+}
+-- exercises/15_stdlib/04_file_tools/file_tools.hpp --
+// file_tools: Files and folders
+//
+// std::filesystem works with paths and folders in the same way on every system. A
+// path isn't just text. It knows its parts, and `/` joins them:
+//
+//     namespace fs = std::filesystem;
+//     fs::path p = fs::path("music") / "live" / "song.old.mp3";
+//     p.parent_path()  music/live      p.filename()   song.old.mp3
+//     p.stem()         song.old        p.extension()  .mp3
+//
+//     for (const fs::directory_entry& entry : fs::directory_iterator("music"))
+//         if (entry.is_regular_file()) use(entry.path(), entry.file_size());
+//
+// recursive_directory_iterator also visits the folders inside. Neither promises any
+// order!
+//
+// Programs crash and batteries run empty, also in the middle of saving. Then half a
+// file is left, and the old version is gone. Careful programs write the new text into
+// another file *in the same folder* and then rename it. Renaming happens completely
+// or not at all, so there is always one good version.
+//
+// YOUR TASK: write the four functions.
+//
+// Check it:  ./cppling check file_tools
+// Stuck?     ./cppling hint file_tools
+
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+// All regular files in `folder` and the folders inside it, as paths relative to
+// `folder` with / between the parts ("live/song.mp3"), from A to Z.
+inline std::vector<std::string> list_files(const fs::path& folder) {
+    return {};  // TODO
+}
+
+// How many bytes do the files with each extension use, inside folders too?
+// Files without an extension are counted under "".
+inline std::map<std::string, std::uintmax_t> bytes_by_extension(const fs::path& folder) {
+    return {};  // TODO
+}
+
+// A name that is still free, in the same folder. If photo.jpg exists: "photo (1).jpg",
+// then "photo (2).jpg", and so on. If it doesn't exist: the path itself.
+inline fs::path free_name(const fs::path& wanted) {
+    return {};  // TODO
+}
+
+// Replaces the content of `file` safely, as described above. The other file is called
+// like the real one, with ".tmp" at the end. Throws std::runtime_error if it can't be
+// written.
+inline void save_safely(const fs::path& file, const std::string& text) {
+    // TODO
+}
+-- exercises/15_stdlib/04_file_tools/file_tools_test.cpp --
+#include "file_tools.hpp"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace {
+struct TempDir {
+    fs::path path = fs::temp_directory_path() / ("cppling-files-" + std::to_string(std::random_device{}()));
+    TempDir() { fs::create_directories(path); }
+    ~TempDir() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    fs::path file(const std::string& name, const std::string& content = "") const {
+        const fs::path p = path / name;
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary) << content;
+        return p;
+    }
+};
+std::string read(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+std::string join(const std::vector<std::string>& v) {
+    std::string out;
+    for (const auto& s : v) out += (out.empty() ? "" : " ") + s;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("files are listed from A to Z, folders aren't files") {
+    TempDir dir;
+    for (const std::string name : {"z.txt", "b/two.txt", "a.txt", "b/c/deep.txt", "b/one.txt"}) dir.file(name);
+    fs::create_directories(dir.path / "empty.txt");
+    CHECK(join(list_files(dir.path)) == "a.txt b/c/deep.txt b/one.txt b/two.txt z.txt");
+}
+
+TEST_CASE("an empty folder has no files") {
+    TempDir dir;
+    CHECK(list_files(dir.path).empty());
+    CHECK(bytes_by_extension(dir.path).empty());
+}
+
+TEST_CASE("bytes are added up for each extension") {
+    TempDir dir;
+    dir.file("a.txt", "12345");
+    dir.file("sub/b.txt", "123");
+    dir.file("sub/archive.tar.gz", "1234567");
+    dir.file("README", "12");
+    auto bytes = bytes_by_extension(dir.path);
+    CHECK(bytes[".txt"] == 8);
+    CHECK(bytes[".gz"] == 7);
+    CHECK(bytes[""] == 2);
+    CHECK(bytes.size() == 3);
+}
+
+TEST_CASE("a free name is used as it is") {
+    TempDir dir;
+    CHECK(free_name(dir.path / "photo.jpg") == dir.path / "photo.jpg");
+}
+
+TEST_CASE("a name in use gets a number before the extension") {
+    TempDir dir;
+    const auto photo = dir.file("photo.jpg");
+    CHECK(free_name(photo).filename().string() == "photo (1).jpg");
+    dir.file("photo (1).jpg");
+    dir.file("photo (2).jpg");
+    CHECK(free_name(photo).filename().string() == "photo (3).jpg");
+    CHECK_MESSAGE(free_name(photo).parent_path() == dir.path, "the new name must be in the same folder");
+    CHECK(free_name(dir.file("notes")).filename().string() == "notes (1)");
+}
+
+TEST_CASE("saving replaces the content and leaves nothing else behind") {
+    TempDir dir;
+    const auto file = dir.path / "data.txt";
+    save_safely(file, "first version");
+    CHECK(read(file) == "first version");
+    save_safely(file, "v2");
+    CHECK(read(file) == "v2");
+    CHECK_MESSAGE(join(list_files(dir.path)) == "data.txt", "the other file should be gone after saving");
+}
+
+TEST_CASE("saving never writes into the old file") {
+    // The second name (a hard link) lets us look at the old file after saving.
+    TempDir dir;
+    const auto file = dir.file("data.txt", "old");
+    fs::create_hard_link(file, dir.path / "old-file");
+    save_safely(file, "new");
+    CHECK(read(file) == "new");
+    CHECK_MESSAGE(read(dir.path / "old-file") == "old", "the old file was overwritten. A crash would have destroyed it");
+}
+
+TEST_CASE("a folder that doesn't exist is reported") {
+    TempDir dir;
+    CHECK_THROWS_AS(save_safely(dir.path / "nowhere" / "data.txt", "x"), std::runtime_error);
+}
+-- exercises/15_stdlib/05_stream_hunt/stream_tools.hpp --
+// stream_hunt: Bug hunt: The last number twice
+//
+// std::cin, files and std::istringstream are all streams, and one function can read
+// from each of them. A stream remembers things between two calls:
+//
+//   - its state. When reading fails, it says "no" from then on. Nobody knows in advance
+//     that the end has come: a stream finds out by *trying to read*. That's why reading
+//     returns the stream, which can be used as a condition:
+//
+//         while (in >> word) use(word);           // try, check, use
+//         while (std::getline(in, line)) ...
+//
+//   - its position. `in >> n` stops right behind the number. The line break after it is
+//     still there, waiting for whoever reads next.
+//
+//   - its format. std::hex and std::setfill stay switched on for everybody who uses the
+//     stream later. Only std::setw is over after one output.
+//
+// YOUR TASK: three functions, and each has forgotten one of these. Repair them.
+//
+// Check it:  ./cppling check stream_hunt
+// Stuck?     ./cppling hint stream_hunt
+
+#pragma once
+
+#include <iomanip>
+#include <istream>
+#include <ostream>
+#include <string>
+#include <vector>
+
+// Reads whole numbers until the end, or until something that isn't a number.
+inline std::vector<int> read_numbers(std::istream& in) {
+    std::vector<int> numbers;
+    int n = 0;
+    while (in.good()) {
+        in >> n;
+        numbers.push_back(n);
+    }
+    return numbers;
+}
+
+// The first line says how many names follow, one per line. Names can contain spaces,
+// and an empty line is an empty name. If there are fewer lines: just those.
+inline std::vector<std::string> read_names(std::istream& in) {
+    int count = 0;
+    in >> count;
+    std::vector<std::string> names;
+    std::string name;
+    for (int i = 0; i < count && std::getline(in, name); ++i) names.push_back(name);
+    return names;
+}
+
+// Writes a colour as in web pages: 255, 10, 0 is #ff0a00.
+inline void write_color(std::ostream& out, int red, int green, int blue) {
+    out << '#' << std::hex << std::setfill('0');
+    for (int part : {red, green, blue}) out << std::setw(2) << part;
+}
+-- exercises/15_stdlib/05_stream_hunt/stream_tools_test.cpp --
+#include "stream_tools.hpp"
+
+#include <doctest/doctest.h>
+
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+std::string numbers_in(const std::string& text) {
+    std::istringstream in(text);
+    std::string out;
+    for (int n : read_numbers(in)) out += (out.empty() ? "" : " ") + std::to_string(n);
+    return out;
+}
+std::string names_in(const std::string& text) {
+    std::istringstream in(text);
+    std::string out;
+    for (const auto& n : read_names(in)) out += "[" + n + "]";
+    return out;
+}
+}  // namespace
+
+TEST_CASE("every number is read once") {
+    CHECK(numbers_in("1 2 3") == "1 2 3");
+    CHECK_MESSAGE(numbers_in("1 2 3\n") == "1 2 3", "most files end with a line break");
+    CHECK(numbers_in("  7\n\n8  ") == "7 8");
+}
+
+TEST_CASE("without numbers there is nothing to read") {
+    CHECK(numbers_in("") == "");
+    CHECK(numbers_in("\n") == "");
+}
+
+TEST_CASE("reading stops at something that isn't a number") {
+    CHECK(numbers_in("1 2 three 4") == "1 2");
+}
+
+TEST_CASE("names are read line by line") {
+    CHECK(names_in("2\nAda Lovelace\nAlan Turing\n") == "[Ada Lovelace][Alan Turing]");
+    CHECK(names_in("1\nAda\nnot a name\n") == "[Ada]");
+    CHECK(names_in("0\n") == "");
+}
+
+TEST_CASE("an empty line is an empty name") {
+    CHECK(names_in("3\n\nAda\n\n") == "[][Ada][]");
+}
+
+TEST_CASE("spaces behind the count don't matter, spaces in names do") {
+    CHECK(names_in("2  \nAda\n  Alan\n") == "[Ada][  Alan]");
+}
+
+TEST_CASE("fewer names than promised") {
+    CHECK(names_in("5\nAda\n") == "[Ada]");
+    CHECK(names_in("") == "");
+}
+
+TEST_CASE("a colour has two digits for each part") {
+    std::ostringstream out;
+    write_color(out, 255, 10, 0);
+    CHECK(out.str() == "#ff0a00");
+}
+
+TEST_CASE("the stream is as before after writing a colour") {
+    std::ostringstream out;
+    write_color(out, 1, 2, 3);
+    out << ' ' << 255 << std::setw(5) << 42;
+    CHECK(out.str() == "#010203 255   42");
+}
+
+TEST_CASE("the settings of the caller survive") {
+    std::ostringstream out;
+    out << std::setfill('*') << std::showpos;
+    write_color(out, 1, 2, 3);
+    out << std::setw(5) << 42;
+    CHECK(out.str() == "#010203**+42");
+}
+-- exercises/15_stdlib/06_regex_captures/text_patterns.hpp --
+// regex_captures: Patterns in text
+//
+// A regular expression describes what a text looks like:
+//
+//     \d digit    \w letter, digit or _    \s space    . any character    [A-Z] one of these
+//     + one or more    * any number    {3} exactly three    {2,4} two to four    ? maybe
+//     ( ) a group, whose text you can ask for afterwards    ^ start    $ end    \. a real dot
+//
+// Write patterns as raw strings, R"(...)", in which a backslash is just a backslash.
+//
+//     static const std::regex time(R"((\d+):(\d\d))");
+//     std::smatch m;
+//     if (std::regex_match(text, m, time)) hours = m[1], minutes = m[2];   // m[0] is all
+//
+//     regex_match      the *whole* text has to fit
+//     regex_search     is it somewhere in the text?
+//     sregex_iterator  one match after the other
+//     regex_replace    $1, $2 ... in the new text stand for the groups
+//
+// Building a std::regex is slow, so make it once (static const). std::regex isn't fast
+// in general, and a long text can use up the stack. For big data there are RE2 and CTRE.
+//
+// YOUR TASK: write the four functions with regular expressions.
+//
+// Check it:  ./cppling check regex_captures
+// Stuck?     ./cppling hint regex_captures
+
+#pragma once
+
+#include <iterator>
+#include <optional>
+#include <regex>
+#include <string>
+#include <vector>
+
+// Two capital letters, a dash, 4 to 6 digits: "AB-12345". Nothing before or after it.
+inline bool is_order_number(const std::string& text) {
+    return false;  // TODO
+}
+
+struct LogLine {
+    std::string level;
+    std::string module;
+    std::string message;
+};
+
+// "[WARN] disk: 93% full: act now" has the level WARN, the module disk, and the message
+// "93% full: act now". The level has only capital letters. The module has letters,
+// digits and _. One space after ] and after the first colon. The message isn't empty.
+inline std::optional<LogLine> parse_log_line(const std::string& line) {
+    return std::nullopt;  // TODO
+}
+
+// All hashtags of a text, without the #: "I #love #cpp23!" gives love and cpp23.
+inline std::vector<std::string> hashtags(const std::string& text) {
+    return {};  // TODO
+}
+
+// Turns all dates like 31.12.2030 into 2030-12-31, and leaves the rest as it is.
+inline std::string iso_dates(const std::string& text) {
+    return "";  // TODO
+}
+-- exercises/15_stdlib/06_regex_captures/text_patterns_test.cpp --
+#include "text_patterns.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+TEST_CASE("order numbers") {
+    for (const std::string good : {"AB-1234", "XY-12345", "ZZ-000000"}) {
+        CAPTURE(good);
+        CHECK(is_order_number(good));
+    }
+}
+
+TEST_CASE("other texts aren't order numbers") {
+    for (const std::string bad : {"", "AB-123", "AB-1234567", "ab-1234", "A-1234", "ABC-1234", "AB1234", "AB-12x4", " AB-1234",
+                            "AB-1234 ", "order AB-1234 please"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(is_order_number(bad));
+    }
+}
+
+TEST_CASE("a log line is taken apart") {
+    const auto line = parse_log_line("[WARN] disk: 93% full: act now");
+    REQUIRE(line.has_value());
+    CHECK(line->level == "WARN");
+    CHECK_MESSAGE(line->module == "disk", "the module ends at the first colon");
+    CHECK(line->message == "93% full: act now");
+
+    const auto other = parse_log_line("[INFO] user_2: [x] logged in");
+    REQUIRE(other.has_value());
+    CHECK(other->module == "user_2");
+    CHECK(other->message == "[x] logged in");
+}
+
+TEST_CASE("lines of another shape give nothing") {
+    for (const std::string bad : {"", "WARN disk: full", "[warn] disk: full", "[] disk: full", "[WARN] disk full", "[WARN]disk: full",
+                            "[WARN] my disk: full", "[WARN] : full", "[WARN] disk: ", "> [WARN] disk: full"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_log_line(bad).has_value());
+    }
+}
+
+TEST_CASE("hashtags are collected in order") {
+    CHECK(hashtags("I #love #cpp23!") == std::vector<std::string>{"love", "cpp23"});
+    CHECK(hashtags("#a#b # #c_d.") == std::vector<std::string>{"a", "b", "c_d"});
+    CHECK(hashtags("nothing here").empty());
+}
+
+TEST_CASE("dates are turned around") {
+    CHECK(iso_dates("from 31.12.2030 to 01.02.2031.") == "from 2030-12-31 to 2031-02-01.");
+    CHECK(iso_dates("no date") == "no date");
+    CHECK_MESSAGE(iso_dates("version 1.2.2030") == "version 1.2.2030", "a date has two digits for day and month");
+    CHECK_MESSAGE(iso_dates("31x12y2030") == "31x12y2030", "only real dots count");
+}
+-- exercises/15_stdlib/07_custom_formatter/money_format.hpp --
+// custom_formatter: Teach std::format your types
+//
+// std::format can print your own types, once you tell it how. You specialise
+// std::formatter and write two functions:
+//
+//     template <>
+//     struct std::formatter<Point> {
+//         constexpr auto parse(std::format_parse_context& ctx) {
+//             return ctx.begin();                 // nothing between : and }
+//         }
+//         auto format(const Point& p, std::format_context& ctx) const {
+//             return std::format_to(ctx.out(), "({}, {})", p.x, p.y);
+//         }
+//     };
+//
+// `parse` reads what stands behind the colon. For "{:x}" ctx.begin() points to the x.
+// It stores what it learned in members, and returns an iterator to the closing }. If
+// there is no colon, ctx.begin() may already be the end, or point to the }. For things
+// it doesn't know, it throws std::format_error. For a normal std::format call `parse`
+// runs in the *compiler*, so a wrong format is a compile error!
+//
+// If you only turn your type into a text, there is a shortcut. Inherit from
+// std::formatter<std::string_view>: its `parse` understands {:>10} and all the others.
+//
+// YOUR TASK:
+//   Money   "{}" gives 12.34 and "{:c}" gives 12.34 EUR. Always two digits for the cents,
+//           a minus in front of negative amounts. Everything else behind the colon is an
+//           error.
+//   Level   prints debug, info or error, and supports width and alignment as text does.
+//
+// Check it:  ./cppling check custom_formatter
+// Stuck?     ./cppling hint custom_formatter
+
+#pragma once
+
+#include <cstdlib>
+#include <format>
+#include <string_view>
+
+struct Money {
+    long long cents = 0;
+};
+
+enum class Level { debug, info, error };
+
+template <>
+struct std::formatter<Money> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        return ctx.begin();  // TODO
+    }
+
+    auto format(const Money& money, std::format_context& ctx) const {
+        return std::format_to(ctx.out(), "{}", money.cents);  // TODO
+    }
+};
+
+template <>
+struct std::formatter<Level> {
+    constexpr auto parse(std::format_parse_context& ctx) {
+        return ctx.begin();  // TODO
+    }
+
+    auto format(Level level, std::format_context& ctx) const {
+        return std::format_to(ctx.out(), "{}", static_cast<int>(level));  // TODO
+    }
+};
+-- exercises/15_stdlib/07_custom_formatter/money_format_test.cpp --
+#include "money_format.hpp"
+
+#include <doctest/doctest.h>
+
+#include <format>
+#include <string>
+#include <string_view>
+
+namespace {
+// vformat reads the format while the program runs. So a mistake is an exception that a
+// test can show, and not a compile error.
+std::string text(std::string_view format, const auto&... values) {
+    try {
+        return std::vformat(format, std::make_format_args(values...));
+    } catch (const std::format_error& e) {
+        return "format_error";
+    }
+}
+}  // namespace
+
+TEST_CASE("money has two digits behind the point") {
+    CHECK(text("{}", Money{1234}) == "12.34");
+    CHECK(text("{}", Money{1200}) == "12.00");
+    CHECK(text("{}", Money{5}) == "0.05");
+    CHECK(text("{}", Money{0}) == "0.00");
+}
+
+TEST_CASE("a negative amount has one minus, in front") {
+    CHECK(text("{}", Money{-1234}) == "-12.34");
+    CHECK_MESSAGE(text("{}", Money{-5}) == "-0.05", "the minus must not get lost when there are no whole euros");
+}
+
+TEST_CASE("c adds the currency") {
+    CHECK(text("{:c}", Money{1234}) == "12.34 EUR");
+    CHECK(text("{:c}", Money{-5}) == "-0.05 EUR");
+}
+
+TEST_CASE("money works in the middle of a text, several times") {
+    CHECK(text("pay {} now, {:c} later.", Money{100}, Money{250}) == "pay 1.00 now, 2.50 EUR later.");
+    CHECK(text("{1:c} {0:}", Money{1}, Money{2}) == "0.02 EUR 0.01");
+}
+
+TEST_CASE("unknown formats are refused") {
+    CHECK(text("{:x}", Money{1}) == "format_error");
+    CHECK(text("{:cc}", Money{1}) == "format_error");
+    CHECK(text("{:10}", Money{1}) == "format_error");
+}
+
+TEST_CASE("a level is a word") {
+    CHECK(text("{}", Level::debug) == "debug");
+    CHECK(text("{}", Level::info) == "info");
+    CHECK(text("{}", Level::error) == "error");
+}
+
+TEST_CASE("a level can be aligned like text") {
+    CHECK(text("[{:>6}]", Level::info) == "[  info]");
+    CHECK(text("[{:<6}]", Level::error) == "[error ]");
+    CHECK(text("[{:*^7}]", Level::debug) == "[*debug*]");
+}
+
+TEST_CASE("both also work with a format that the compiler checks") {
+    CHECK(std::format("{}: {}", Level::info, Money{995}) == "info: 9.95");
+}
+-- exercises/15_stdlib/08_charconv_speed/number_text.hpp --
+// charconv_speed: Numbers without the baggage
+//
+// There are many ways to turn text into a number. Most do more than you want: they
+// allocate memory, respect the language settings of the computer, or throw exceptions.
+// std::stoi("12abc") is even happy, and returns 12.
+//
+// <charconv> has the bare tools. They work on characters that are already there, and
+// allocate nothing. JSON parsers and databases use them.
+//
+//     int value = 0;
+//     auto [end, error] = std::from_chars(first, last, value);
+//     // error == std::errc{}                      it worked
+//     // error == std::errc::invalid_argument      no number at the start
+//     // error == std::errc::result_out_of_range   too big
+//     // `end` points behind the last character it used. Is that where you expected it?
+//
+//     char buffer[16];
+//     auto [end, error] = std::to_chars(buffer, buffer + 16, 255);     // not ended by '\0'!
+//
+// YOUR TASK: both functions work with string streams, and allocate again and again.
+// Rewrite them so that they allocate nothing. The tests count. Also, sum_csv accepts text
+// that its comment forbids: correct that as well.
+//
+// Check it:  ./cppling check charconv_speed
+// Stuck?     ./cppling hint charconv_speed
+
+#pragma once
+
+#include <charconv>
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+// The sum of whole numbers with commas between them: "10,-20,30" is 20. Returns nothing
+// if one of the parts isn't exactly an int: no spaces, no plus, no other characters, not
+// empty, not too big. An empty text is a sum without numbers: 0.
+inline std::optional<long long> sum_csv(std::string_view text) {
+    std::stringstream in{std::string(text)};
+    long long sum = 0;
+    for (std::string part; std::getline(in, part, ',');) {
+        try {
+            sum += std::stoi(part);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+    return sum;
+}
+
+// Appends the numbers to `out`, with commas between them. When `out` has enough room
+// already, nothing is allocated.
+inline void append_csv(std::string& out, std::span<const int> numbers) {
+    std::ostringstream text;
+    for (std::size_t i = 0; i < numbers.size(); ++i) text << (i ? "," : "") << numbers[i];
+    out += text.str();
+}
+-- exercises/15_stdlib/08_charconv_speed/number_text_test.cpp --
+#include "number_text.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdlib>
+#include <limits>
+#include <new>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+long allocations = 0;
+}
+
+// Every `new` in this program comes through here, so we can count.
+void* operator new(std::size_t size) {
+    ++allocations;
+    if (void* p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+TEST_CASE("numbers are added up") {
+    CHECK(sum_csv("10,-20,30") == 20);
+    CHECK(sum_csv("7") == 7);
+    CHECK(sum_csv("0,0") == 0);
+    CHECK_MESSAGE(sum_csv("") == 0, "an empty text has no numbers");
+    CHECK_MESSAGE(sum_csv("2147483647,2147483647") == 4294967294, "each fits into an int, the sum doesn't have to");
+    CHECK(sum_csv("-2147483648") == -2147483648LL);
+}
+
+TEST_CASE("parts that aren't exactly a number are refused") {
+    for (const std::string bad : {"x", "1,x,2", "12abc", "1,2 ", " 1", "1, 2", "+5", "1.5", "0x10", "-", "--1"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(sum_csv(bad).has_value());
+    }
+}
+
+TEST_CASE("empty parts are refused") {
+    for (const std::string bad : {",", "1,", ",1", "1,,2"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(sum_csv(bad).has_value());
+    }
+}
+
+TEST_CASE("numbers that don't fit into an int are refused") {
+    CHECK_FALSE(sum_csv("2147483648").has_value());
+    CHECK_FALSE(sum_csv("1,99999999999999999999999").has_value());
+}
+
+TEST_CASE("only the given characters are read") {
+    const std::string text = "1,2,345";
+    CHECK_MESSAGE(sum_csv(std::string_view(text).substr(0, 5)) == 6, "a string_view of 1,2,3 without the 45");
+}
+
+TEST_CASE("numbers are appended") {
+    std::string out = "row:";
+    append_csv(out, std::vector<int>{1, -22, 333});
+    CHECK(out == "row:1,-22,333");
+    append_csv(out, {});
+    CHECK(out == "row:1,-22,333");
+    std::string extremes;
+    append_csv(extremes, std::vector<int>{std::numeric_limits<int>::min(), std::numeric_limits<int>::max()});
+    CHECK(extremes == "-2147483648,2147483647");
+}
+
+TEST_CASE("reading allocates nothing") {
+    std::string text = "1";
+    for (int i = 2; i <= 1000; ++i) text += "," + std::to_string(i);
+    const long before = allocations;
+    const auto sum = sum_csv(text);
+    const long used = allocations - before;
+    CHECK(sum == 500'500);
+    CHECK_MESSAGE(used == 0, "allocations while reading 1000 numbers. Can you work on the original characters?");
+}
+
+TEST_CASE("writing allocates nothing when there is room") {
+    const std::vector<int> numbers(1000, -123456);
+    std::string out;
+    out.reserve(20'000);
+    const long before = allocations;
+    append_csv(out, numbers);
+    const long used = allocations - before;
+    CHECK(out.size() == 7999);
+    CHECK_MESSAGE(used == 0, "allocations while writing 1000 numbers into a string with enough room");
+}
+-- exercises/15_stdlib/09_bits_quiz/bits_quiz.hpp --
+// bits_quiz: Quiz: Bits and pieces
+//
+// Every whole number is stored as bits. The bit on the right is worth 1, the next 2,
+// then 4, 8, 16 ... So 13 is 8 + 4 + 1:
+//
+//     0 0 0 0 1 1 0 1
+//     128 ...  8 4 2 1          written in C++: 0b0000'1101
+//
+// Programs use single bits as switches, in file formats, in hardware and in fast data
+// structures. The header <bit> has names for the usual questions, and most of them are a
+// single instruction for the processor:
+//
+//     std::popcount(x)        how many bits are 1?
+//     std::countr_zero(x)     how many zeros on the right, before the first 1?
+//     std::countl_zero(x)     how many zeros on the left? Depends on the size of the type!
+//     std::bit_width(x)       how many bits are needed to write x?
+//     std::bit_ceil(x)        the next power of two (or x itself, if it is one)
+//     std::rotl(x, n)         moves to the left; what falls out comes back on the right
+//
+// They want *unsigned* types.
+//
+// YOUR TASK: here x is 44, that is 0b0010'1100. Work out the answers with paper and pencil,
+// and replace the -1. The tests run the real code and compare.
+//
+// Check it:  ./cppling check bits_quiz
+// Stuck?     ./cppling hint bits_quiz
+
+#pragma once
+
+// 1.  std::popcount(44u)
+inline constexpr int answer1 = -1;
+
+// 2.  std::countr_zero(44u)
+inline constexpr int answer2 = -1;
+
+// 3.  std::countl_zero(std::uint32_t{44})
+inline constexpr int answer3 = -1;
+
+// 4.  std::bit_width(44u)
+inline constexpr int answer4 = -1;
+
+// 5.  std::bit_ceil(44u)
+inline constexpr int answer5 = -1;
+
+// 6.  44u & (44u - 1)       (a famous trick. What did it do to the bits?)
+inline constexpr int answer6 = -1;
+
+// 7.  std::rotl(std::uint8_t{0b1000'0001}, 1)       (as a normal number)
+inline constexpr int answer7 = -1;
+
+// 8.  std::uint8_t one = 1;
+//     int result = ~one;       (~ turns every bit around. But bits of which type?)
+inline constexpr int answer8 = -1;
+-- exercises/15_stdlib/09_bits_quiz/bits_quiz_test.cpp --
+#include "bits_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <bit>
+#include <cstdint>
+#include <string>
+
+namespace {
+void compare(int question, long long answer, long long real, const std::string& think) {
+    const bool right = answer == real;
+    CAPTURE(question);
+    CHECK_MESSAGE(right, think);
+}
+}  // namespace
+
+TEST_CASE("question 1: popcount") { compare(1, answer1, std::popcount(44u), "not yet. Count the ones"); }
+
+TEST_CASE("question 2: countr_zero") {
+    compare(2, answer2, std::countr_zero(44u), "not yet. Start at the right end, and stop at the first 1");
+}
+
+TEST_CASE("question 3: countl_zero") {
+    compare(3, answer3, std::countl_zero(std::uint32_t{44}), "not yet. How many bits does the type have in total?");
+}
+
+TEST_CASE("question 4: bit_width") {
+    compare(4, answer4, std::bit_width(44u), "not yet. Zeros in front don't have to be written");
+}
+
+TEST_CASE("question 5: bit_ceil") {
+    compare(5, answer5, std::bit_ceil(44u), "not yet. Powers of two are 1, 2, 4, 8, ... Which is the first that isn't smaller?");
+}
+
+TEST_CASE("question 6: x & (x - 1)") {
+    compare(6, answer6, 44u & (44u - 1), "not yet. Write 44 and 43 below each other in bits");
+}
+
+TEST_CASE("question 7: rotl") {
+    compare(7, answer7, std::rotl(std::uint8_t{0b1000'0001}, 1), "not yet. Where does the bit on the left end go?");
+}
+
+TEST_CASE("question 8: ~ of a small type") {
+    const std::uint8_t one = 1;
+    const int result = ~one;
+    compare(8, answer8, result, "not yet. Small types become int before anything is calculated");
+}
+-- exercises/15_stdlib/10_bitset_tuple/rights.hpp --
+// bitset_tuple: Small helpers: bitset and tuple
+//
+// std::bitset<N> is a row of N switches. It packs them tightly and does operations on
+// all of them at once:
+//
+//     std::bitset<7> open;            // 0000000, one for each weekday
+//     open.set(0);  open.set(4);      // also: reset(i), flip(i), test(i)
+//     open.count()                    // 2. Also: any(), none(), all()
+//     open & holidays                 // both; | either; ~ turned around
+//
+// std::tuple holds a fixed number of values of different types. It is good for short
+// jobs. For anything that lives longer, a struct with names is easier to read.
+//
+//     std::tie(a.year, a.month) < std::tie(b.year, b.month)     // compare in this order
+//     std::apply(f, std::tuple{1, "x"})                         // calls f(1, "x")
+//
+// YOUR TASK: write the functions. `Rights` manages what a user may do.
+//
+// Check it:  ./cppling check bitset_tuple
+// Stuck?     ./cppling hint bitset_tuple
+
+#pragma once
+
+#include <bitset>
+#include <cstddef>
+#include <initializer_list>
+#include <sstream>
+#include <string>
+#include <tuple>
+
+enum class Right { read, write, share, remove };
+
+class Rights {
+public:
+    Rights() = default;
+    Rights(std::initializer_list<Right> rights) {
+        // TODO
+    }
+
+    void allow(Right r) {
+        // TODO
+    }
+
+    void forbid(Right r) {
+        // TODO
+    }
+
+    bool has(Right r) const {
+        return false;  // TODO
+    }
+
+    int count() const {
+        return -1;  // TODO
+    }
+
+    // Are all of the needed rights there? More than needed is fine.
+    bool covers(const Rights& needed) const {
+        return false;  // TODO
+    }
+
+    // Everything that a or b has.
+    friend Rights operator|(const Rights& a, const Rights& b) {
+        return {};  // TODO
+    }
+
+private:
+    std::bitset<4> bits_;
+};
+
+struct Version {
+    int big = 0;
+    int small = 0;
+    int fix = 0;
+};
+
+// 1.9.0 is older than 1.10.0. No version is older than itself.
+inline bool older(const Version& a, const Version& b) {
+    return false;  // TODO
+}
+
+// The values of any tuple with ", " between them: (1, "x", 2.5) gives "1, x, 2.5". Every
+// value can be written with <<.
+template <class... Ts>
+std::string join(const std::tuple<Ts...>& values) {
+    return "";  // TODO
+}
+-- exercises/15_stdlib/10_bitset_tuple/rights_test.cpp --
+#include "rights.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <tuple>
+
+TEST_CASE("without rights nothing is allowed") {
+    const Rights none;
+    CHECK(none.count() == 0);
+    for (Right r : {Right::read, Right::write, Right::share, Right::remove}) CHECK_FALSE(none.has(r));
+}
+
+TEST_CASE("rights can be given and taken away") {
+    Rights rights{Right::read, Right::remove};
+    CHECK(rights.count() == 2);
+    CHECK(rights.has(Right::read));
+    CHECK(rights.has(Right::remove));
+    CHECK_FALSE(rights.has(Right::write));
+
+    rights.allow(Right::share);
+    CHECK(rights.has(Right::share));
+    rights.allow(Right::share);
+    CHECK_MESSAGE(rights.count() == 3, "allowing something twice changes nothing");
+
+    rights.forbid(Right::read);
+    CHECK_FALSE(rights.has(Right::read));
+    rights.forbid(Right::read);
+    CHECK_MESSAGE(!rights.has(Right::read), "forbidding something twice changes nothing");
+    CHECK(rights.count() == 2);
+}
+
+TEST_CASE("rights cover what is needed") {
+    const Rights editor{Right::read, Right::write};
+    CHECK(editor.covers({Right::write}));
+    CHECK(editor.covers({Right::read, Right::write}));
+    CHECK_MESSAGE(!editor.covers({Right::write, Right::share}), "one of two isn't enough");
+    CHECK_MESSAGE(editor.covers({}), "if nothing is needed, everybody may do it");
+    CHECK_FALSE(Rights{}.covers({Right::read}));
+}
+
+TEST_CASE("rights of two groups are combined") {
+    const Rights a{Right::read}, b{Right::read, Right::share};
+    const Rights both = a | b;
+    CHECK(both.count() == 2);
+    CHECK(both.has(Right::read));
+    CHECK(both.has(Right::share));
+    CHECK_MESSAGE(a.count() == 1, "the groups themselves stay as they are");
+}
+
+TEST_CASE("versions are compared part by part") {
+    CHECK(older({1, 9, 0}, {1, 10, 0}));
+    CHECK_FALSE(older({1, 10, 0}, {1, 9, 0}));
+    CHECK(older({1, 9, 9}, {2, 0, 0}));
+    CHECK_FALSE(older({2, 0, 0}, {1, 9, 9}));
+    CHECK(older({1, 2, 3}, {1, 2, 4}));
+    CHECK_FALSE(older({1, 3, 0}, {1, 2, 9}));
+    CHECK_FALSE(older({1, 2, 3}, {1, 2, 3}));
+}
+
+TEST_CASE("tuples are joined") {
+    CHECK(join(std::tuple{1, std::string("x"), 2.5}) == "1, x, 2.5");
+    CHECK(join(std::tuple{"alone"}) == "alone");
+    CHECK(join(std::tuple{}) == "");
+    CHECK_MESSAGE(join(std::tuple{std::string(), 7}) == ", 7", "an empty text is a value too");
+}
+-- exercises/15_stdlib/11_checkpoint_stdlib/backups.hpp --
+// checkpoint_stdlib: Checkpoint: Room for new backups
+//
+// Every night a computer writes a backup, such as photos-2030-01-31.bak. After a year the
+// disk is full. So somebody has to delete old ones, but wisely: yesterday's are needed
+// most, and from time to time you want to go far back. A common rule keeps
+//
+//     - all backups of the last 7 days (today and the 6 days before)
+//     - and of every month the earliest backup that exists, for ever
+//     - and backups from the future. The clock may be wrong, so better touch nothing
+//
+//     Jan 1 .. 2 .. 3 ..... 31 | Feb 1 .. 2 ........ 18 .. 19 .. 20 ... 24 (today)
+//     keep                       keep                [ last 7 days       ]
+//
+// This program deletes files. Such programs deserve extra care: it looks only at names
+// that fit exactly, it never touches folders, and it can say what it *would* do (a dry
+// run) without doing it.
+//
+// YOUR TASK: write the five functions, with <chrono>, <filesystem>, <charconv> or <regex>,
+// and <format>.
+//
+// Check it:  ./cppling check checkpoint_stdlib
+// Stuck?     ./cppling hint checkpoint_stdlib
+
+#pragma once
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using Day = std::chrono::sys_days;
+
+struct Report {
+    std::vector<std::string> deleted;  // file names, oldest backup first
+    std::uintmax_t bytes = 0;          // how much room they used
+
+    bool operator==(const Report&) const = default;
+};
+
+// backup_name("photos", 31 January 2030) is "photos-2030-01-31.bak". Years have 4 digits.
+inline std::string backup_name(const std::string& prefix, Day day) {
+    return "";  // TODO
+}
+
+// The way back. Nothing if the name has another form or prefix, or if there is no such day.
+inline std::optional<Day> backup_day(const std::string& prefix, std::string_view name) {
+    return std::nullopt;  // TODO
+}
+
+// Which of these days may be deleted, by the rule above? From old to new.
+inline std::vector<Day> expired(const std::vector<Day>& days, Day today) {
+    return {};  // TODO
+}
+
+// Deletes the expired backups with this prefix, directly in `folder` (not in folders
+// inside). With dry_run nothing is deleted, but the report is the same.
+inline Report clean_up(const std::filesystem::path& folder, const std::string& prefix, Day today, bool dry_run) {
+    return {};  // TODO
+}
+
+// "3 backups deleted, 1.5 KiB freed". Below 1024 bytes: "512 B". Then KiB, and from
+// 1024 KiB on MiB, both with one digit behind the point. One is "1 backup deleted".
+inline std::string summary(const Report& report) {
+    return "";  // TODO
+}
+-- exercises/15_stdlib/11_checkpoint_stdlib/backups_test.cpp --
+#include "backups.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+Day day(int y, unsigned m, unsigned d) { return std::chrono::year{y} / std::chrono::month{m} / std::chrono::day{d}; }
+
+std::string text(Day d) {
+    const std::chrono::year_month_day date{d};
+    return std::to_string(static_cast<int>(date.year())) + "-" + std::to_string(static_cast<unsigned>(date.month())) + "-" +
+           std::to_string(static_cast<unsigned>(date.day()));
+}
+std::string text(const std::optional<Day>& d) { return d ? text(*d) : "nothing"; }
+std::string text(const std::vector<Day>& days) {
+    std::string out;
+    for (Day d : days) out += (out.empty() ? "" : " ") + text(d);
+    return out;
+}
+std::string text(const std::vector<std::string>& names) {
+    std::string out;
+    for (const auto& n : names) out += (out.empty() ? "" : " ") + n;
+    return out;
+}
+
+struct TempDir {
+    fs::path path = fs::temp_directory_path() / ("cppling-backups-" + std::to_string(std::random_device{}()));
+    TempDir() { fs::create_directories(path); }
+    ~TempDir() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    void file(const std::string& name, std::size_t size = 10) const {
+        fs::create_directories((path / name).parent_path());
+        std::ofstream(path / name) << std::string(size, 'x');
+    }
+    bool has(const std::string& name) const { return fs::exists(path / name); }
+};
+}  // namespace
+
+TEST_CASE("a backup is named after its day") {
+    CHECK(backup_name("photos", day(2030, 1, 31)) == "photos-2030-01-31.bak");
+    CHECK(backup_name("my-mail", day(2030, 12, 5)) == "my-mail-2030-12-05.bak");
+}
+
+TEST_CASE("the day is read from the name") {
+    CHECK(text(backup_day("photos", "photos-2030-01-31.bak")) == "2030-1-31");
+    CHECK(text(backup_day("my-mail", "my-mail-2028-02-29.bak")) == "2028-2-29");
+}
+
+TEST_CASE("names of another form are left alone") {
+    for (const std::string bad : {"", "photos", "photos-2030-01-31", "photos-2030-01-31.zip", "photos-2030-1-31.bak",
+                            "photos-2030-02-30.bak", "photos-2030-13-01.bak", "photos-2030-01-31.bak.old", "mail-2030-01-31.bak",
+                            "photos-2030-01-3x.bak", "photos-2030_01_31.bak", "photos--203-01-31.bak", "xphotos-2030-01-31.bak",
+                            "photos-old-2030-01-31.bak", "photos-2030-01- 1.bak", "photos-2030-01-+1.bak"}) {
+        CAPTURE(bad);
+        CHECK(text(backup_day("photos", bad)) == "nothing");
+    }
+}
+
+TEST_CASE("a prefix is plain text, whatever it contains") {
+    CHECK(text(backup_day("c++", "c++-2030-01-31.bak")) == "2030-1-31");
+    CHECK(text(backup_day("a.b", "axb-2030-01-31.bak")) == "nothing");
+}
+
+TEST_CASE("the last seven days stay") {
+    std::vector<Day> days;
+    for (unsigned d = 1; d <= 24; ++d) days.push_back(day(2030, 2, d));
+    const auto gone = expired(days, day(2030, 2, 24));
+    REQUIRE_FALSE(gone.empty());
+    CHECK_MESSAGE(text(gone.front()) == "2030-2-2", "the 1st is the earliest of its month, so the 2nd goes first");
+    CHECK_MESSAGE(text(gone.back()) == "2030-2-17", "the 18th is one of the last 7 days, the 17th isn't");
+    CHECK(gone.size() == 16);
+}
+
+TEST_CASE("the earliest backup of each month stays, whatever its day is") {
+    const std::vector<Day> days{day(2029, 3, 20), day(2030, 3, 9), day(2029, 3, 21), day(2030, 3, 5), day(2029, 4, 30)};
+    CHECK_MESSAGE(text(expired(days, day(2031, 1, 1))) == "2029-3-21 2030-3-9", "March 2029 and March 2030 are different months");
+}
+
+TEST_CASE("the future isn't touched") {
+    CHECK(text(expired({day(2040, 1, 1), day(2040, 1, 2), day(2040, 1, 3)}, day(2030, 1, 1))) == "");
+    CHECK(text(expired({}, day(2030, 1, 1))) == "");
+}
+
+TEST_CASE("cleaning up deletes expired backups and nothing else") {
+    TempDir dir;
+    dir.file("photos-2030-01-05.bak");
+    dir.file("photos-2030-01-07.bak", 200);
+    dir.file("photos-2030-01-06.bak", 100);
+    dir.file("photos-2030-02-20.bak");
+    dir.file("mail-2030-01-01.bak");
+    dir.file("mail-2030-01-02.bak");
+    dir.file("photos-2030-01-08.bak.txt");
+    dir.file("notes.txt");
+    dir.file("old/photos-2030-01-09.bak");
+    fs::create_directories(dir.path / "photos-2030-01-10.bak");
+
+    const auto plan = clean_up(dir.path, "photos", day(2030, 2, 21), true);
+    CHECK(text(plan.deleted) == "photos-2030-01-06.bak photos-2030-01-07.bak");
+    CHECK(plan.bytes == 300);
+    CHECK_MESSAGE(dir.has("photos-2030-01-06.bak"), "a dry run must not delete anything");
+
+    const auto report = clean_up(dir.path, "photos", day(2030, 2, 21), false);
+    CHECK_MESSAGE((report == plan), "the dry run and the real run should report the same");
+    CHECK_FALSE(dir.has("photos-2030-01-06.bak"));
+    CHECK_FALSE(dir.has("photos-2030-01-07.bak"));
+    for (const std::string name : {"photos-2030-01-05.bak", "photos-2030-02-20.bak", "mail-2030-01-01.bak", "mail-2030-01-02.bak",
+                             "photos-2030-01-08.bak.txt", "notes.txt", "old/photos-2030-01-09.bak", "photos-2030-01-10.bak"}) {
+        CAPTURE(name);
+        CHECK(dir.has(name));
+    }
+    CHECK_MESSAGE(clean_up(dir.path, "photos", day(2030, 2, 21), false).deleted.empty(), "nothing is left for a second run");
+}
+
+TEST_CASE("a folder with a backup's name doesn't count as the earliest backup") {
+    TempDir dir;
+    fs::create_directories(dir.path / "photos-2030-01-01.bak");
+    dir.file("photos-2030-01-02.bak");
+    dir.file("photos-2030-01-03.bak");
+    CHECK(text(clean_up(dir.path, "photos", day(2030, 6, 1), true).deleted) == "photos-2030-01-03.bak");
+}
+
+TEST_CASE("the summary is easy to read") {
+    CHECK(summary({{"a", "b", "c"}, 1536}) == "3 backups deleted, 1.5 KiB freed");
+    CHECK(summary({{"a"}, 512}) == "1 backup deleted, 512 B freed");
+    CHECK(summary({{}, 0}) == "0 backups deleted, 0 B freed");
+    CHECK(summary({{"a"}, 1023}) == "1 backup deleted, 1023 B freed");
+    CHECK(summary({{"a"}, 1024}) == "1 backup deleted, 1.0 KiB freed");
+    CHECK(summary({{"a"}, 1024 * 1024}) == "1 backup deleted, 1.0 MiB freed");
+    CHECK(summary({{"a"}, 5'000'000'000}) == "1 backup deleted, 4768.4 MiB freed");
+}

@@ -26,7 +26,7 @@ auto safely(F f) -> decltype(f()) {
     try {
         return f();
     } catch (const SqlError& e) {
-        FAIL_CHECK("the input was understood as SQL: " << e.what());
+        FAIL_CHECK("the input was understood as SQL: " << std::string(e.what()));
         return {};
     }
 }

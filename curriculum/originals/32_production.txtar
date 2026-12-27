@@ -1,0 +1,2286 @@
+-- exercises/32_production/01_graceful_shutdown/graceful_shutdown.hpp --
+// graceful_shutdown: Leaving without breaking things
+//
+// Your server is stopped all the time: at every deployment, when a machine is
+// replaced, when there are fewer users at night. The system sends SIGTERM, waits
+// a while (30 seconds in Kubernetes), and then kills the process. If the program
+// just disappears, customers see errors for work that was already accepted.
+//
+// A GRACEFUL SHUTDOWN has a fixed order:
+//     1. accept nothing new            submit() returns false
+//     2. finish what was accepted      the workers empty the queue
+//     3. clean up                      join threads, close files, the logger last
+//
+// If that takes too long, there is plan B: throw away what hasn't started yet,
+// and say how much it was, so that somebody can repeat it.
+//
+// Remember how a worker sleeps until there is something to do:
+//
+//     std::unique_lock lock(m);
+//     cv.wait(lock, [&] { return door_open || !letters.empty(); });
+//
+// YOUR TASK: complete the class. It runs jobs on `workers` threads.
+//   submit(job)  false after a shutdown has begun, and then the job never runs
+//   drain()      stops accepting, runs everything that was accepted, and returns
+//                when all of it is done
+//   abort()      stops accepting, drops the jobs that haven't started, waits for
+//                the running ones, and returns the number of dropped jobs
+//   destructor   the same as drain()
+//   Both may be called several times, also from two threads at once, and each
+//   call returns only when all jobs are done. abort() while another thread is
+//   draining must shorten that drain. Jobs don't throw, and they never call drain
+//   or abort. They may call submit.
+//
+// Check it:  ./cppling check graceful_shutdown
+// Stuck?     ./cppling hint graceful_shutdown
+
+#pragma once
+
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+
+class JobServer {
+public:
+    explicit JobServer(int workers) {
+        // TODO
+        (void)workers;
+    }
+    ~JobServer() { drain(); }
+    JobServer(const JobServer&) = delete;
+    JobServer& operator=(const JobServer&) = delete;
+
+    bool submit(std::function<void()> job) {
+        // TODO: this runs the job in the thread of the caller, who has to wait
+        job();
+        return true;
+    }
+
+    void drain() {
+        // TODO
+    }
+
+    std::size_t abort() {
+        // TODO
+        return 0;
+    }
+
+private:
+    // TODO
+};
+-- exercises/32_production/01_graceful_shutdown/graceful_shutdown_test.cpp --
+#include "graceful_shutdown.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <latch>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
+TEST_CASE("jobs run on other threads") {
+    std::mutex m;
+    std::set<std::thread::id> ids;
+    {
+        JobServer s(3);
+        for (int i = 0; i < 30; ++i)
+            CHECK(s.submit([&] { std::scoped_lock l(m); ids.insert(std::this_thread::get_id()); }));
+    }
+    CHECK_FALSE_MESSAGE(ids.contains(std::this_thread::get_id()), "submit must not run the job itself");
+    CHECK(ids.size() >= 1);
+    // Without workers in the background, the following tests would wait for ever.
+}
+
+TEST_CASE("drain finishes everything that was accepted, then refuses") {
+    std::atomic<int> done = 0;
+    JobServer s(2);
+    for (int i = 0; i < 200; ++i) s.submit([&] { ++done; });
+    s.drain();
+    CHECK(done == 200);
+    CHECK_FALSE(s.submit([&] { ++done; }));
+    s.drain();
+    CHECK_MESSAGE(done == 200, "a refused job must never run");
+}
+
+TEST_CASE("the destructor drains as well") {
+    std::atomic<int> done = 0;
+    {
+        JobServer s(2);
+        for (int i = 0; i < 100; ++i) s.submit([&] { ++done; });
+    }
+    CHECK(done == 100);
+}
+
+namespace {
+// One worker that is busy with a job until `open` is called.
+struct BusyServer {
+    std::latch started{1}, release{1};
+    std::atomic<int> done = 0;
+    JobServer s{1};
+    bool background = false;
+
+    BusyServer() {
+        const auto me = std::this_thread::get_id();
+        s.submit([this, me] {
+            if (std::this_thread::get_id() == me) return;  // a wrong submit must not hang the tests
+            started.count_down();
+            release.wait();
+            ++done;
+        });
+        std::atomic<bool> other = false;
+        {
+            JobServer probe(1);
+            probe.submit([&] { other = std::this_thread::get_id() != me; });
+        }
+        background = other;
+        if (background) started.wait();
+    }
+    ~BusyServer() { if (!opened) release.count_down(); }
+    void open() { opened = true; release.count_down(); }
+    bool opened = false;
+};
+}  // namespace
+
+TEST_CASE("abort drops what hasn't started, but waits for the running job") {
+    BusyServer b;
+    REQUIRE_MESSAGE(b.background, "jobs need a thread of their own");
+    for (int i = 0; i < 4; ++i) b.s.submit([&] { ++b.done; });
+    std::atomic<bool> returned = false;
+    std::size_t dropped = 0;
+    std::thread stopper([&] { dropped = b.s.abort(); returned = true; });
+    std::size_t extra = 0;
+    while (b.s.submit([&] { ++b.done; })) { ++extra; std::this_thread::yield(); }  // until the shutdown has begun
+    CHECK_MESSAGE(!returned, "abort must wait for the job that is running");
+    b.open();
+    stopper.join();
+    CHECK_MESSAGE(b.done == 1, "only the running job was finished");
+    CHECK(dropped == 4 + extra);
+    CHECK(b.s.abort() == 0);
+}
+
+TEST_CASE("abort shortens a drain that is already running") {
+    BusyServer b;
+    REQUIRE_MESSAGE(b.background, "jobs need a thread of their own");
+    // The first queued job lets us stop in the middle of the drain.
+    std::latch second(1), go(1);
+    b.s.submit([&] { second.count_down(); go.wait(); });
+    for (int i = 0; i < 10; ++i) b.s.submit([&] { ++b.done; });
+    std::size_t extra = 0;
+    std::thread drainer([&] { b.s.drain(); });
+    while (b.s.submit([&] { ++b.done; })) { ++extra; std::this_thread::yield(); }
+    b.open();
+    second.wait();  // the drain is running, 10 jobs are left
+    std::size_t dropped = 0;
+    std::thread stopper([&] { dropped = b.s.abort(); });
+    go.count_down();
+    drainer.join();
+    stopper.join();
+    CHECK_MESSAGE(static_cast<std::size_t>(b.done) + dropped == 11 + extra, "every accepted job was either run or counted as dropped");
+}
+
+TEST_CASE("a job may submit another one, and drain waits for it if it was accepted") {
+    std::atomic<int> accepted = 0, done = 0;
+    for (int round = 0; round < 50; ++round) {
+        JobServer s(2);
+        for (int i = 0; i < 5; ++i)
+            s.submit([&] {
+                if (s.submit([&] { ++done; })) ++accepted;
+            });
+        s.drain();
+    }
+    CHECK(done == accepted);
+}
+
+TEST_CASE("two threads may shut down at the same time") {
+    for (int round = 0; round < 50; ++round) {
+        std::atomic<int> done = 0;
+        JobServer s(3);
+        for (int i = 0; i < 20; ++i) s.submit([&] { ++done; });
+        std::thread a([&] { s.drain(); CHECK(done == 20); });
+        std::thread b([&] { s.drain(); CHECK(done == 20); });
+        a.join();
+        b.join();
+    }
+}
+-- exercises/32_production/02_retry_backoff/retry_backoff.hpp --
+// retry_backoff: Try again, but politely
+//
+// Networks lose packets, servers restart. Many errors are gone a moment later, so
+// trying again is a good idea. But if a server is overloaded, and 1000 clients
+// all try again at once, they keep it on the ground. Three rules make retries safe:
+//
+//   EXPONENTIAL BACKOFF  wait longer each time:  100 ms, 200 ms, 400 ms, ...
+//                        but never longer than a maximum
+//   JITTER               choose a random time between 0 and that value, so that the
+//                        clients spread out instead of coming back together
+//   A LIMIT              give up after some attempts, or when time is up
+//
+// Waiting and random numbers come from outside. So the tests never really wait:
+//
+//     Env env;
+//     env.sleep = [&](milliseconds t) { fake_time += t; };
+//
+// YOUR TASK: write `retry(policy, env, action)`. It returns what action returns.
+//   - before attempt n + 1 (n = 1, 2, ...) wait env.random() * min(max, base * 2^(n-1)),
+//     rounded down to whole milliseconds. env.random() gives a number in [0, 1)
+//   - an exception of type Permanent goes on at once: "wrong password" doesn't get
+//     better. Every other exception is tried again, up to `attempts` attempts in
+//     total. Then the LAST exception goes to the caller, with its own type
+//   - if the time since the start plus the next wait would be more than `budget`,
+//     give up immediately, without that wait
+//   - attempts can be 1000, and base * 2^999 must not overflow
+//
+// Check it:  ./cppling check retry_backoff
+// Stuck?     ./cppling hint retry_backoff
+
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <stdexcept>
+
+using std::chrono::milliseconds;
+
+struct Permanent : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct RetryPolicy {
+    int attempts = 5;
+    milliseconds base{100};
+    milliseconds max{10'000};
+    milliseconds budget{60'000};
+};
+
+struct Env {
+    std::function<milliseconds()> now;
+    std::function<void(milliseconds)> sleep;
+    std::function<double()> random;
+};
+
+template <class Action>
+auto retry(const RetryPolicy& policy, const Env& env, Action action) -> decltype(action()) {
+    // TODO
+    (void)policy;
+    (void)env;
+    return action();
+}
+-- exercises/32_production/02_retry_backoff/retry_backoff_test.cpp --
+#include "retry_backoff.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct Fake {
+    milliseconds t{5'000};
+    double r = 0.999999;
+    std::vector<long> waits;
+    Env env{[this] { return t; }, [this](milliseconds d) { waits.push_back(static_cast<long>(d.count())); t += d; }, [this] { return r; }};
+};
+std::string list(const std::vector<long>& v) {
+    std::string s;
+    for (long x : v) s += std::to_string(x) + " ";
+    return s;
+}
+// Fails n times, then returns "ok".
+auto fails(int n, int& calls) {
+    return [n, &calls]() -> std::string {
+        if (++calls <= n) throw std::runtime_error("error " + std::to_string(calls));
+        return "ok";
+    };
+}
+}  // namespace
+
+TEST_CASE("success at once needs no waiting") {
+    Fake f;
+    int calls = 0;
+    CHECK(retry({}, f.env, fails(0, calls)) == "ok");
+    CHECK(calls == 1);
+    CHECK(f.waits.empty());
+}
+
+TEST_CASE("the wait doubles up to the maximum") {
+    Fake f;
+    int calls = 0;
+    CHECK(retry({.attempts = 7, .base = 100ms, .max = 1000ms}, f.env, fails(6, calls)) == "ok");
+    CHECK(list(f.waits) == "99 199 399 799 999 999 ");
+}
+
+TEST_CASE("jitter uses the whole range from zero") {
+    Fake f;
+    int calls = 0;
+    f.r = 0.25;
+    CHECK(retry({.base = 100ms}, f.env, fails(2, calls)) == "ok");
+    CHECK(list(f.waits) == "25 50 ");
+    f.waits.clear();
+    calls = 0;
+    f.r = 0;
+    CHECK(retry({}, f.env, fails(1, calls)) == "ok");
+    CHECK(list(f.waits) == "0 ");
+}
+
+TEST_CASE("after the last attempt the last error is thrown, without another wait") {
+    Fake f;
+    int calls = 0;
+    CHECK_THROWS_WITH_AS(retry({.attempts = 3}, f.env, fails(99, calls)), "error 3", std::runtime_error);
+    CHECK(calls == 3);
+    CHECK(f.waits.size() == 2);
+}
+
+TEST_CASE("the exception keeps its type") {
+    Fake f;
+    CHECK_THROWS_AS(retry({.attempts = 2}, f.env, []() -> int { throw std::out_of_range("x"); }), std::out_of_range);
+    int calls = 0;
+    CHECK_THROWS_AS(retry({.attempts = 2}, f.env, [&]() -> int { ++calls; throw 42; }), int);
+    CHECK_MESSAGE(calls == 2, "every exception except Permanent is tried again");
+}
+
+TEST_CASE("a permanent error is not tried again") {
+    Fake f;
+    int calls = 0;
+    CHECK_THROWS_AS(retry({}, f.env, [&]() -> int { ++calls; throw Permanent("wrong password"); }), Permanent);
+    CHECK(calls == 1);
+    CHECK(f.waits.empty());
+}
+
+TEST_CASE("the budget includes the time that the attempts take") {
+    Fake f;
+    int calls = 0;
+    auto slow = [&]() -> int { ++calls; f.t += 400ms; throw std::runtime_error("timeout"); };
+    // 400 | wait 99 | 899 | wait 199 | 1498 | a wait of 399 would be too much
+    CHECK_THROWS_AS(retry({.attempts = 50, .base = 100ms, .budget = 1800ms}, f.env, slow), std::runtime_error);
+    CHECK(calls == 3);
+    CHECK_MESSAGE(list(f.waits) == "99 199 ", "don't wait if there is no time for another attempt afterwards");
+}
+
+TEST_CASE("a thousand attempts don't overflow") {
+    Fake f;
+    int calls = 0;
+    CHECK(retry({.attempts = 1000, .base = 1ms, .max = 50ms, .budget = 1h}, f.env, fails(999, calls)) == "ok");
+    CHECK(calls == 1000);
+    CHECK(f.waits.back() == 49);
+}
+
+TEST_CASE("results that can only be moved, and no result at all") {
+    Fake f;
+    CHECK(*retry({}, f.env, [] { return std::make_unique<int>(3); }) == 3);
+    int calls = 0;
+    retry({}, f.env, [&] { ++calls; });
+    CHECK(calls == 1);
+}
+-- exercises/32_production/03_circuit_breaker/circuit_breaker.hpp --
+// circuit_breaker: Stop calling a dead server
+//
+// If another service is down, each request waits for its timeout. Your threads
+// all end up waiting, and now your service is down, too. That is how small
+// failures become big ones. A CIRCUIT BREAKER works like the fuse at home:
+//
+//                  too many failures
+//        CLOSED ----------------------> OPEN
+//          ^                             |
+//          | the trial call works        | after the cooldown
+//          |                             v
+//          +------------------------ HALF-OPEN
+//                                        |  the trial call fails: OPEN again
+//
+//   closed     all calls go through. `limit` failures in a row open it, and a
+//              success sets the count back to zero
+//   open       all calls fail at once, without touching the other server
+//   half-open  exactly ONE call may try. The others are refused meanwhile
+//
+// YOUR TASK: write `call`. It runs the action and returns its result.
+//   - a failure is any exception. It goes on to the caller
+//   - a refused call throws CircuitOpen, and the action doesn't run
+//   - the cooldown starts when the breaker opens; when exactly `cooldown` has
+//     passed, a trial is allowed
+//   - calls that began while it was closed may end later, when it's open or
+//     half-open. Their result must not change the state any more
+//   - it is used by many threads. The mutex must not be locked while the action
+//     runs, otherwise only one call at a time is possible
+//
+// Check it:  ./cppling check circuit_breaker
+// Stuck?     ./cppling hint circuit_breaker
+
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+struct CircuitOpen : std::runtime_error {
+    CircuitOpen() : std::runtime_error("the circuit breaker is open") {}
+};
+
+class CircuitBreaker {
+public:
+    using Duration = std::chrono::milliseconds;
+    using Now = std::function<Duration()>;
+
+    CircuitBreaker(int limit, Duration cooldown, Now now) : limit_(limit), cooldown_(cooldown), now_(std::move(now)) {}
+
+    template <class Action>
+    auto call(Action action) -> decltype(action()) {
+        // TODO
+        return action();
+    }
+
+private:
+    int limit_;
+    Duration cooldown_;
+    Now now_;
+    std::mutex m_;
+};
+-- exercises/32_production/03_circuit_breaker/circuit_breaker_test.cpp --
+#include "circuit_breaker.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <latch>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct Fixture {
+    std::atomic<long> t{1000};
+    CircuitBreaker b{3, 100ms, [this] { return std::chrono::milliseconds(t.load()); }};
+    std::atomic<int> calls = 0;
+
+    std::string good() { return run([] { return 1; }); }
+    std::string bad() { return run([]() -> int { throw std::runtime_error("down"); }); }
+    template <class F>
+    std::string run(F f) {
+        try {
+            b.call([&] { ++calls; return f(); });
+            return "ok";
+        } catch (const CircuitOpen&) {
+            return "refused";
+        } catch (const std::runtime_error& e) {
+            return e.what();
+        }
+    }
+    void open() { for (int i = 0; i < 3; ++i) bad(); }
+};
+}  // namespace
+
+TEST_CASE("results and errors go through while it's closed") {
+    Fixture f;
+    CHECK(f.b.call([] { return std::string("hi"); }) == "hi");
+    CHECK(f.bad() == "down");
+    int n = 0;
+    f.b.call([&] { ++n; });
+    CHECK(n == 1);
+}
+
+TEST_CASE("it opens after 3 failures in a row") {
+    Fixture f;
+    f.open();
+    CHECK(f.calls == 3);
+    CHECK(f.good() == "refused");
+    CHECK_MESSAGE(f.calls == 3, "a refused call must not reach the server");
+}
+
+TEST_CASE("a success in between resets the count") {
+    Fixture f;
+    for (int i = 0; i < 5; ++i) {
+        f.bad();
+        f.bad();
+        CHECK(f.good() == "ok");
+    }
+}
+
+TEST_CASE("after the cooldown a good trial closes it again") {
+    Fixture f;
+    f.open();
+    f.t += 99;
+    CHECK(f.good() == "refused");
+    f.t += 1;
+    CHECK(f.good() == "ok");
+    f.bad();
+    f.bad();
+    CHECK_MESSAGE(f.good() == "ok", "closed means that it counts from zero again");
+}
+
+TEST_CASE("a failed trial opens it for another cooldown") {
+    Fixture f;
+    f.open();
+    f.t += 100;
+    CHECK(f.bad() == "down");
+    CHECK(f.good() == "refused");
+    f.t += 99;
+    CHECK(f.good() == "refused");
+    f.t += 1;
+    CHECK(f.good() == "ok");
+}
+
+TEST_CASE("only one trial at a time") {
+    Fixture f;
+    f.open();
+    f.t += 500;
+    std::string inner;
+    CHECK(f.run([&] { inner = f.good(); return 0; }) == "ok");
+    CHECK_MESSAGE(inner == "refused", "while the trial is running, all other calls are refused");
+}
+
+TEST_CASE("calls run at the same time") {
+    Fixture f;
+    std::latch both(2);
+    // Each call waits for the other one. With a lock around the action, that would hang.
+    std::thread other([&] { f.run([&] { both.arrive_and_wait(); return 0; }); });
+    CHECK(f.run([&] { both.arrive_and_wait(); return 0; }) == "ok");
+    other.join();
+}
+
+TEST_CASE("a late success from before doesn't close an open breaker") {
+    Fixture f;
+    CHECK(f.run([&] { f.open(); return 0; }) == "ok");
+    CHECK_MESSAGE(f.good() == "refused", "that call began before the breaker opened");
+}
+
+TEST_CASE("a late failure from before doesn't disturb") {
+    Fixture f;
+    f.run([&]() -> int {
+        f.open();
+        f.t += 60;
+        throw std::runtime_error("late");
+    });
+    f.t += 40;
+    CHECK_MESSAGE(f.good() == "ok", "the cooldown began when the breaker opened, not at the late failure");
+
+    f.run([&]() -> int {
+        f.open();
+        f.t += 100;
+        CHECK(f.good() == "ok");  // closed again
+        throw std::runtime_error("late");
+    });
+    f.bad();
+    f.bad();
+    CHECK_MESSAGE(f.good() == "ok", "a failure from an earlier closed phase doesn't count in this one");
+}
+
+TEST_CASE("many threads") {
+    Fixture f;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&f, i] {
+            for (int n = 0; n < 500; ++n) (n + i) % 3 ? f.bad() : f.good();
+        });
+    for (auto& t : threads) t.join();
+    f.t += 1000;
+    CHECK(f.good() == "ok");
+}
+-- exercises/32_production/04_rate_limiter_hunt/rate_limiter_hunt.hpp --
+// rate_limiter_hunt: Bug hunt: the leaky token bucket
+//
+// A RATE LIMITER protects a service from clients that ask too often. The usual
+// algorithm is the TOKEN BUCKET. Every client has a bucket that holds up to
+// `burst` tokens. A request costs one token. New tokens drip in all the time,
+// `per_second` of them each second, but a full bucket doesn't get fuller:
+//
+//          drip, drip      burst = 5, per_second = 2
+//        |   o o   |       after a pause: 5 requests at once are fine
+//        |  o o o  |       after that: 2 each second
+//        +----v----+
+//          a request takes one
+//
+// Nobody has to fill buckets in the background. It is enough to calculate, at the
+// next request, how many tokens came in since the last one.
+//
+// The limiter below is in production. The complaints:
+//   - "after a quiet weekend, one client sent 100000 requests in a second"
+//   - "a client that asks every 100 ms with 5 per second is refused for ever"
+//   - "then the clock was corrected by a second, and everybody was locked out"
+//   - "the memory of the process grows a little every day"
+//   - "retry_after says 0, and if I try again immediately, I'm refused"
+//
+// YOUR TASK: find and repair the bugs. The rules:
+//   - a new client starts with a full bucket
+//   - if the time goes backwards, no tokens come in and none are lost
+//   - retry_after(client) is the shortest whole number of milliseconds after which
+//     a request will be allowed, 0 if it would be allowed now
+//   - cleanup() removes every client whose bucket is full: it's the same as a new
+//     one. allow() calls cleanup() by itself at every 1000th call
+//
+// Check it:  ./cppling check rate_limiter_hunt
+// Stuck?     ./cppling hint rate_limiter_hunt
+
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <string>
+#include <utility>
+
+class RateLimiter {
+public:
+    using Ms = std::chrono::milliseconds;
+
+    RateLimiter(int per_second, int burst, std::function<Ms()> now) : per_second_(per_second), burst_(burst), now_(std::move(now)) {}
+
+    bool allow(const std::string& client) {
+        Bucket& b = refill(client);
+        if (b.tokens < 1) return false;
+        b.tokens -= 1;
+        return true;
+    }
+
+    Ms retry_after(const std::string& client) {
+        const Bucket& b = refill(client);
+        if (b.tokens >= 1) return Ms(0);
+        return Ms((1 - b.tokens) / per_second_ * 1000);
+    }
+
+    void cleanup() {
+        for (auto it = buckets_.begin(); it != buckets_.end(); ++it)
+            if (it->second.tokens == burst_) buckets_.erase(it);
+    }
+
+    std::size_t clients() const { return buckets_.size(); }
+
+private:
+    struct Bucket {
+        long tokens;
+        Ms last;
+    };
+
+    Bucket& refill(const std::string& client) {
+        const Ms now = now_();
+        auto [it, is_new] = buckets_.try_emplace(client, Bucket{burst_, now});
+        Bucket& b = it->second;
+        b.tokens += (now - b.last).count() * per_second_ / 1000;
+        b.last = now;
+        return b;
+    }
+
+    int per_second_;
+    int burst_;
+    std::function<Ms()> now_;
+    std::map<std::string, Bucket> buckets_;
+};
+-- exercises/32_production/04_rate_limiter_hunt/rate_limiter_hunt_test.cpp --
+#include "rate_limiter_hunt.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <string>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct Fixture {
+    std::chrono::milliseconds t{1'000'000};
+    RateLimiter r;
+    Fixture(int per_second, int burst) : r(per_second, burst, [this] { return t; }) {}
+    int allowed(const std::string& c, int tries) {
+        int n = 0;
+        for (int i = 0; i < tries; ++i) n += r.allow(c);
+        return n;
+    }
+};
+}  // namespace
+
+TEST_CASE("a new client may use its whole burst, each client has its own") {
+    Fixture f(2, 5);
+    CHECK(f.allowed("ada", 10) == 5);
+    CHECK(f.allowed("bob", 10) == 5);
+    f.t += 1s;
+    CHECK(f.allowed("ada", 10) == 2);
+}
+
+TEST_CASE("a bucket never holds more than the burst") {
+    Fixture f(2, 5);
+    f.allowed("ada", 5);
+    f.t += 48h;
+    CHECK(f.allowed("ada", 1000) == 5);
+}
+
+TEST_CASE("frequent questions don't lose parts of a token") {
+    Fixture f(5, 1);
+    CHECK(f.allowed("ada", 1) == 1);
+    int n = 0;
+    for (int i = 0; i < 100; ++i) {  // 10 seconds
+        f.t += 100ms;
+        n += f.allowed("ada", 1);
+    }
+    CHECK_MESSAGE(n == 50, "5 per second in 10 seconds");
+}
+
+TEST_CASE("a clock that goes back takes nothing away") {
+    Fixture f(2, 5);
+    f.allowed("ada", 2);
+    f.t -= 10s;
+    CHECK(f.allowed("ada", 10) == 3);
+    f.t += 1s;
+    CHECK_MESSAGE(f.allowed("ada", 10) == 2, "from the new time on, tokens drip in as usual");
+}
+
+TEST_CASE("retry_after is exact") {
+    Fixture f(3, 2);
+    CHECK(f.r.retry_after("ada") == 0ms);
+    f.allowed("ada", 2);
+    const auto wait = f.r.retry_after("ada");
+    CHECK_MESSAGE(wait == 334ms, "one token needs 333.33 ms, so after 333 ms it isn't there yet");
+    f.t += wait - 1ms;
+    CHECK(f.r.retry_after("ada") == 1ms);
+    CHECK_FALSE(f.r.allow("ada"));
+    f.t += 1ms;
+    CHECK(f.r.allow("ada"));
+}
+
+TEST_CASE("cleanup forgets clients that have a full bucket by now") {
+    Fixture f(1, 3);
+    for (int i = 0; i < 20; ++i) f.r.allow("c" + std::to_string(i));
+    CHECK(f.r.clients() == 20);
+    f.r.cleanup();
+    CHECK_MESSAGE(f.r.clients() == 20, "their buckets aren't full, they must not be forgotten");
+    f.t += 1s;
+    f.allowed("busy", 3);
+    f.r.cleanup();
+    CHECK_MESSAGE(f.r.clients() == 1, "after a second the 20 buckets are full, although nobody asked for them");
+    CHECK(f.allowed("busy", 3) == 0);
+}
+
+TEST_CASE("the limiter cleans up by itself") {
+    Fixture f(1000, 1);
+    for (int i = 0; i < 20'000; ++i) {
+        f.t += 10ms;
+        f.r.allow("client " + std::to_string(i));
+    }
+    CHECK_MESSAGE(f.r.clients() <= 1001, "20000 different clients must not stay in memory");
+}
+-- exercises/32_production/05_metrics_prometheus/metrics_prometheus.hpp --
+// metrics_prometheus: Numbers for the night shift
+//
+// Is the service healthy? Logs tell stories about single requests. METRICS tell
+// you about all of them: how many, how many failed, how slow. Prometheus is the
+// standard tool. Every few seconds it asks your program for /metrics, which is
+// plain text:
+//
+//     # HELP jobs_total Finished jobs.
+//     # TYPE jobs_total counter
+//     jobs_total{queue="mail"} 17
+//
+// A COUNTER only goes up. Prometheus itself calculates "per second" from it.
+// A HISTOGRAM sorts values into buckets. `le` means "less than or equal", and the
+// buckets are CUMULATIVE: each one includes all smaller ones.
+//
+//     # TYPE size_kb histogram
+//     size_kb_bucket{le="1"} 2          values: 0.5  1  3  90
+//     size_kb_bucket{le="10"} 3
+//     size_kb_bucket{le="+Inf"} 4       always there, all values
+//     size_kb_sum 94.5
+//     size_kb_count 4
+//
+// YOUR TASK: write Metrics.
+//   count(name, labels, by)            adds to a counter. A negative `by` throws
+//                                      std::invalid_argument
+//   observe(name, labels, value)       adds a value to a histogram
+//   text()                             all metrics, sorted by name, then by labels.
+//                                      HELP and TYPE appear once for each metric
+//   - a metric has to be declared first, with the right type, otherwise count and
+//     observe throw std::logic_error. A declared metric without values prints only
+//     its HELP and TYPE lines
+//   - labels are written sorted by name: {code="200",method="GET"}. `le` comes
+//     last. Without labels there are no braces
+//   - in label values, a backslash, a quote and a line break are written as \\ \" \n
+//   - numbers are printed with `number` below. Every line ends with '\n'
+//   - all functions may be called from several threads
+//
+// Check it:  ./cppling check metrics_prometheus
+// Stuck?     ./cppling hint metrics_prometheus
+
+#pragma once
+
+#include <cstddef>
+#include <format>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using Labels = std::map<std::string, std::string>;
+
+inline std::string number(double v) { return std::format("{}", v); }
+
+class Metrics {
+public:
+    void declare_counter(const std::string& name, const std::string& help) {
+        // TODO
+    }
+
+    // The bounds are sorted, for example {0.1, 0.5, 1}. +Inf isn't included.
+    void declare_histogram(const std::string& name, const std::string& help, std::vector<double> bounds) {
+        // TODO
+    }
+
+    void count(const std::string& name, const Labels& labels = {}, double by = 1) {
+        // TODO
+    }
+
+    void observe(const std::string& name, const Labels& labels, double value) {
+        // TODO
+    }
+
+    std::string text() const {
+        // TODO
+        return "";
+    }
+
+private:
+    // TODO
+};
+-- exercises/32_production/05_metrics_prometheus/metrics_prometheus_test.cpp --
+#include "metrics_prometheus.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+TEST_CASE("counters with labels, sorted") {
+    Metrics m;
+    m.declare_counter("requests_total", "All requests.");
+    m.count("requests_total", {{"method", "GET"}, {"code", "500"}});
+    m.count("requests_total", {{"method", "GET"}, {"code", "200"}}, 2);
+    m.count("requests_total", {{"code", "200"}, {"method", "GET"}}, 0.5);
+    CHECK(m.text() ==
+          "# HELP requests_total All requests.\n"
+          "# TYPE requests_total counter\n"
+          "requests_total{code=\"200\",method=\"GET\"} 2.5\n"
+          "requests_total{code=\"500\",method=\"GET\"} 1\n");
+}
+
+TEST_CASE("no labels, no braces, and metrics are sorted by name") {
+    Metrics m;
+    m.declare_counter("b_total", "B.");
+    m.declare_counter("a_total", "A.");
+    m.count("b_total");
+    CHECK(m.text() ==
+          "# HELP a_total A.\n# TYPE a_total counter\n"
+          "# HELP b_total B.\n# TYPE b_total counter\nb_total 1\n");
+}
+
+TEST_CASE("histogram buckets include all smaller ones") {
+    Metrics m;
+    m.declare_histogram("latency_seconds", "Time.", {0.1, 0.5, 1});
+    for (double v : {0.05, 0.1, 0.25, 4.0}) m.observe("latency_seconds", {}, v);
+    CHECK(m.text() ==
+          "# HELP latency_seconds Time.\n"
+          "# TYPE latency_seconds histogram\n"
+          "latency_seconds_bucket{le=\"0.1\"} 2\n"
+          "latency_seconds_bucket{le=\"0.5\"} 3\n"
+          "latency_seconds_bucket{le=\"1\"} 3\n"
+          "latency_seconds_bucket{le=\"+Inf\"} 4\n"
+          "latency_seconds_sum 4.4\n"
+          "latency_seconds_count 4\n");
+}
+
+TEST_CASE("histograms have labels too, and le comes last") {
+    Metrics m;
+    m.declare_histogram("t", "T.", {1});
+    m.observe("t", {{"path", "/a"}}, 2);
+    m.observe("t", {{"path", "/b"}}, 1);
+    CHECK(m.text() ==
+          "# HELP t T.\n# TYPE t histogram\n"
+          "t_bucket{path=\"/a\",le=\"1\"} 0\nt_bucket{path=\"/a\",le=\"+Inf\"} 1\nt_sum{path=\"/a\"} 2\nt_count{path=\"/a\"} 1\n"
+          "t_bucket{path=\"/b\",le=\"1\"} 1\nt_bucket{path=\"/b\",le=\"+Inf\"} 1\nt_sum{path=\"/b\"} 1\nt_count{path=\"/b\"} 1\n");
+}
+
+TEST_CASE("special characters in label values can't break the format") {
+    Metrics m;
+    m.declare_counter("c", "C.");
+    m.count("c", {{"path", "a\"b\\c\nd"}});
+    const std::string t = m.text();
+    CAPTURE(t);
+    CHECK(t.find("c{path=\"a\\\"b\\\\c\\nd\"} 1\n") != std::string::npos);
+}
+
+TEST_CASE("mistakes are found at once") {
+    Metrics m;
+    m.declare_counter("c", "C.");
+    m.declare_histogram("h", "H.", {1});
+    CHECK_THROWS_AS(m.count("unknown"), std::logic_error);
+    CHECK_THROWS_AS(m.count("h"), std::logic_error);
+    CHECK_THROWS_AS(m.observe("c", {}, 1), std::logic_error);
+    CHECK_THROWS_AS(m.count("c", {}, -1), std::invalid_argument);
+    CHECK_MESSAGE(m.text() == "# HELP c C.\n# TYPE c counter\n# HELP h H.\n# TYPE h histogram\n", "a refused call leaves no trace; got ", m.text());
+}
+
+TEST_CASE("many threads count correctly") {
+    Metrics m;
+    m.declare_counter("c", "C.");
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&m] {
+            for (int n = 0; n < 1000; ++n) {
+                m.count("c");
+                if (n % 100 == 0) (void)m.text();
+            }
+        });
+    for (auto& t : threads) t.join();
+    CHECK(m.text().find("c 4000\n") != std::string::npos);
+}
+-- exercises/32_production/06_logs_correlation/logs_correlation.hpp --
+// logs_correlation: One request, a hundred lines
+//
+// At three in the morning you search the logs of a server that handles 500
+// requests at the same time. Their lines are all mixed up. Two habits save you:
+//
+//   STRUCTURED LOGS   each line is a JSON object, so a machine can filter it:
+//       {"level":"info","msg":"paid","request":"r-17","cents":1200}
+//   CORRELATION ID    every line of one request carries the same id. It is also
+//                     sent on to other services, so that you can follow a request
+//                     through the whole system
+//
+// Nobody wants to pass that id through every function. So we keep it in a
+// `thread_local` variable, which every thread has a copy of, and an RAII object
+// adds a field at the start of a scope and takes it away at the end:
+//
+//     LogContext ctx("request", "r-17");
+//     log.info("paid", {{"cents", 1200}});      // the request is added by itself
+//
+// YOUR TASK:
+//   - write json_text: the text in quotes, with \" \\ \n \r \t, and \u00XX (four
+//     hex digits, lower case) for the other characters below 32
+//   - Logger writes one line for each call into the sink: level, msg, then the
+//     fields of the context (outermost first), then the fields of the call
+//   - if a name appears twice, the inner value wins, and it appears once, at the
+//     position of the first one. "level" and "msg" can't be replaced: such fields
+//     are left out
+//   - lines below the minimum level are not written, and cost nothing: their fields
+//     aren't turned into text
+//   - when a thread is started, its context is empty. LogContext::capture() takes a
+//     copy of the fields, and LogContext(captured) puts them back in another thread
+//
+// Check it:  ./cppling check logs_correlation
+// Stuck?     ./cppling hint logs_correlation
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <initializer_list>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+inline std::string json_text(std::string_view s) {
+    // TODO
+    return "\"" + std::string(s) + "\"";
+}
+
+using Value = std::variant<bool, long, double, std::string>;
+
+struct Field {
+    std::string name;
+    Value value;
+    Field(std::string n, bool v) : name(std::move(n)), value(v) {}
+    Field(std::string n, int v) : name(std::move(n)), value(static_cast<long>(v)) {}
+    Field(std::string n, long v) : name(std::move(n)), value(v) {}
+    Field(std::string n, double v) : name(std::move(n)), value(v) {}
+    Field(std::string n, const char* v) : name(std::move(n)), value(std::string(v)) {}
+    Field(std::string n, std::string v) : name(std::move(n)), value(std::move(v)) {}
+    Field(std::string n, Value v) : name(std::move(n)), value(std::move(v)) {}
+};
+using Fields = std::vector<Field>;
+
+// Turns a value into JSON. Doubles are never "nan" here.
+inline std::string json_value(const Value& v) {
+    // TODO
+    return "null";
+}
+
+class LogContext {
+public:
+    LogContext(std::string name, Value value) {
+        // TODO
+    }
+    explicit LogContext(const Fields& captured) {
+        // TODO
+    }
+    ~LogContext() {
+        // TODO
+    }
+    LogContext(const LogContext&) = delete;
+    LogContext& operator=(const LogContext&) = delete;
+
+    static Fields capture() {
+        // TODO
+        return {};
+    }
+};
+
+enum class Level { Debug, Info, Warn, Error };
+
+class Logger {
+public:
+    using Sink = std::function<void(const std::string& line)>;
+
+    Logger(Level minimum, Sink sink) : minimum_(minimum), sink_(std::move(sink)) {}
+
+    void debug(std::string_view msg, std::initializer_list<Field> f = {}) { write(Level::Debug, "debug", msg, f); }
+    void info(std::string_view msg, std::initializer_list<Field> f = {}) { write(Level::Info, "info", msg, f); }
+    void warn(std::string_view msg, std::initializer_list<Field> f = {}) { write(Level::Warn, "warn", msg, f); }
+    void error(std::string_view msg, std::initializer_list<Field> f = {}) { write(Level::Error, "error", msg, f); }
+
+private:
+    void write(Level level, std::string_view name, std::string_view msg, std::initializer_list<Field> fields) {
+        // TODO. The sink is called by one thread at a time.
+    }
+
+    Level minimum_;
+    Sink sink_;
+};
+-- exercises/32_production/06_logs_correlation/logs_correlation_test.cpp --
+#include "logs_correlation.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+struct Out {
+    std::vector<std::string> lines;
+    Logger log{Level::Info, [this](const std::string& l) { lines.push_back(l); }};
+    std::string last() const { return lines.empty() ? "(nothing was written)" : lines.back(); }
+};
+}  // namespace
+
+TEST_CASE("json_text escapes what JSON doesn't allow") {
+    CHECK(json_text("hi") == R"("hi")");
+    CHECK(json_text("a\"b\\c") == R"("a\"b\\c")");
+    CHECK(json_text("1\n2\r3\t4") == R"("1\n2\r3\t4")");
+    CHECK(json_text(std::string("\x01\x1f\0", 3)) == R"("\u0001\u001f\u0000")");
+    CHECK_MESSAGE(json_text("gr\xc3\xbc\xc3\x9f") == "\"gr\xc3\xbc\xc3\x9f\"", "UTF-8 text stays as it is");
+}
+
+TEST_CASE("one line with level, message and fields") {
+    Out o;
+    o.log.info("paid", {{"cents", 1200}, {"by", "ada"}, {"new", true}, {"rate", 0.5}});
+    CHECK(o.last() == R"({"level":"info","msg":"paid","cents":1200,"by":"ada","new":true,"rate":0.5})");
+    o.log.error("oh \"no\"");
+    CHECK(o.last() == R"({"level":"error","msg":"oh \"no\""})");
+}
+
+TEST_CASE("nobody can forge a second log line") {
+    Out o;
+    o.log.warn("login failed", {{"user", "eve\n{\"level\":\"info\",\"msg\":\"login ok\"}"}});
+    REQUIRE(o.lines.size() == 1);
+    CHECK(o.last().find('\n') == std::string::npos);
+    CHECK(nlohmann::json::accept(o.last()));
+}
+
+TEST_CASE("the context is added while its scope lives") {
+    Out o;
+    {
+        LogContext a("request", std::string("r-17"));
+        {
+            LogContext b("step", 2L);
+            o.log.info("x", {{"n", 1}});
+            CHECK(o.last() == R"({"level":"info","msg":"x","request":"r-17","step":2,"n":1})");
+        }
+        o.log.info("y");
+        CHECK(o.last() == R"({"level":"info","msg":"y","request":"r-17"})");
+    }
+    o.log.info("z");
+    CHECK(o.last() == R"({"level":"info","msg":"z"})");
+}
+
+TEST_CASE("the inner value wins, and names are never doubled") {
+    Out o;
+    LogContext a("user", std::string("ada"));
+    LogContext b("step", 1L);
+    {
+        LogContext c("user", std::string("bob"));
+        o.log.info("x", {{"step", 9}, {"level", "fake"}, {"msg", "fake"}});
+        CHECK(o.last() == R"({"level":"info","msg":"x","user":"bob","step":9})");
+    }
+    o.log.info("y");
+    CHECK_MESSAGE(o.last() == R"({"level":"info","msg":"y","user":"ada","step":1})", "after the inner scope, the old value is back");
+}
+
+TEST_CASE("lines below the minimum are not written") {
+    Out o;
+    o.log.debug("noise");
+    CHECK(o.lines.empty());
+}
+
+TEST_CASE("each thread has its own context, unless it is handed over") {
+    Out o;
+    LogContext a("request", std::string("r-1"));
+    const Fields fields = LogContext::capture();
+    std::thread([&] {
+        o.log.info("alone");
+        LogContext handed_over(fields);
+        o.log.info("together");
+        LogContext more("part", 1L);
+        o.log.info("more");
+    }).join();
+    REQUIRE(o.lines.size() == 3);
+    CHECK(o.lines[0] == R"({"level":"info","msg":"alone"})");
+    CHECK(o.lines[1] == R"({"level":"info","msg":"together","request":"r-1"})");
+    CHECK(o.lines[2] == R"({"level":"info","msg":"more","request":"r-1","part":1})");
+}
+
+TEST_CASE("many threads share one logger") {
+    Out o;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&o, i] {
+            LogContext c("thread", static_cast<long>(i));
+            for (int n = 0; n < 100; ++n) o.log.info("tick", {{"n", n}});
+        });
+    for (auto& t : threads) t.join();
+    REQUIRE(o.lines.size() == 400);
+    for (auto& l : o.lines) REQUIRE(nlohmann::json::parse(l).contains("thread"));
+}
+-- exercises/32_production/07_idempotency_keys/idempotency_keys.hpp --
+// idempotency_keys: Pay once, even if you ask twice
+//
+// The customer clicks "Pay". The server charges the card, and then the connection
+// breaks before the answer arrives. The app tries again. Is the card charged twice?
+//
+// With an IDEMPOTENCY KEY it isn't. The client invents a random key for each
+// action, and sends the SAME key with each repetition. The server remembers the
+// key and the answer:
+//
+//     POST /payments  key 7f3a   -->  charge the card, answer "receipt 1"
+//     POST /payments  key 7f3a   -->  don't charge, answer "receipt 1" again
+//
+// The hard case: the repetition arrives while the first request is still being
+// processed. It must not start a second time, and it must not fail either. It has
+// to WAIT for the result of the first. A std::shared_future can do that: any
+// number of threads may wait for it.
+//
+//     std::promise<int> p;
+//     std::shared_future<int> f = p.get_future().share();
+//     p.set_value(42);           // all threads in f.get() wake up with 42
+//
+// YOUR TASK: write `run(key, request, action)`.
+//   - the first call with a key runs the action, and returns its result
+//   - further calls return the stored result, waiting for it if necessary
+//   - if the action throws, everybody who is waiting gets the exception, but the key
+//     is forgotten: the next call may try again
+//   - the same key with a DIFFERENT request is a bug of the client: throw KeyReused,
+//     without waiting
+//   - results are forgotten when they are `lifetime` old, counted from the moment
+//     they were finished. Remove old ones whenever run is called, or memory would
+//     grow for ever. An action that is still running is never removed
+//   - actions with different keys run at the same time
+//
+// Check it:  ./cppling check idempotency_keys
+// Stuck?     ./cppling hint idempotency_keys
+
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <future>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+struct KeyReused : std::logic_error {
+    KeyReused() : std::logic_error("this key was used for another request") {}
+};
+
+class IdempotentRunner {
+public:
+    using Seconds = std::chrono::seconds;
+
+    IdempotentRunner(Seconds lifetime, std::function<Seconds()> now) : lifetime_(lifetime), now_(std::move(now)) {}
+
+    std::string run(const std::string& key, const std::string& request, const std::function<std::string()>& action) {
+        // TODO
+        return action();
+    }
+
+    // How many keys are remembered, including the running ones.
+    std::size_t size() const {
+        // TODO
+        return 0;
+    }
+
+private:
+    Seconds lifetime_;
+    std::function<Seconds()> now_;
+    mutable std::mutex m_;
+};
+-- exercises/32_production/07_idempotency_keys/idempotency_keys_test.cpp --
+#include "idempotency_keys.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <latch>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct Fixture {
+    std::atomic<long> t{0};
+    IdempotentRunner r{60s, [this] { return std::chrono::seconds(t.load()); }};
+    std::atomic<int> charges = 0;
+
+    std::string pay(const std::string& key, const std::string& request = "10 euros") {
+        return r.run(key, request, [this] { return "receipt " + std::to_string(++charges); });
+    }
+};
+}  // namespace
+
+TEST_CASE("the second request gets the first answer") {
+    Fixture f;
+    CHECK(f.pay("k1") == "receipt 1");
+    CHECK(f.pay("k1") == "receipt 1");
+    CHECK_MESSAGE(f.charges == 1, "the card was charged more than once");
+    CHECK(f.pay("k2") == "receipt 2");
+    CHECK(f.r.size() == 2);
+}
+
+TEST_CASE("a key belongs to one request") {
+    Fixture f;
+    f.pay("k1", "10 euros");
+    CHECK_THROWS_AS(f.pay("k1", "9999 euros"), KeyReused);
+    CHECK(f.charges == 1);
+}
+
+TEST_CASE("old results are forgotten") {
+    Fixture f;
+    f.pay("k1");
+    f.pay("k2");
+    f.t = 59;
+    CHECK(f.pay("k1") == "receipt 1");
+    f.t = 60;
+    CHECK_MESSAGE(f.pay("k3") == "receipt 3", "a new key");
+    CHECK_MESSAGE(f.r.size() == 1, "k1 and k2 are 60 seconds old, so they must be gone");
+    CHECK(f.pay("k1") == "receipt 4");
+}
+
+TEST_CASE("after an error the client may try again") {
+    Fixture f;
+    CHECK_THROWS_WITH_AS(f.r.run("k", "x", []() -> std::string { throw std::runtime_error("bank is down"); }), "bank is down", std::runtime_error);
+    CHECK(f.r.size() == 0);
+    CHECK(f.pay("k", "another request") == "receipt 1");
+}
+
+TEST_CASE("the lifetime begins when the action has finished") {
+    Fixture f;
+    f.r.run("slow", "x", [&] {
+        f.t += 100;
+        CHECK_MESSAGE(f.pay("other") == "receipt 1", "an action may use other keys");
+        CHECK_MESSAGE(f.r.size() == 2, "a running action must not be forgotten");
+        return std::string("done");
+    });
+    f.t += 59;
+    CHECK(f.r.run("slow", "x", [] { return std::string("again"); }) == "done");
+}
+
+TEST_CASE("eight threads with the same key charge once") {
+    for (int round = 0; round < 100; ++round) {
+        Fixture f;
+        std::latch start(8);
+        std::vector<std::string> answers(8);
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 8; ++i)
+            threads.emplace_back([&, i] {
+                start.arrive_and_wait();
+                answers[static_cast<std::size_t>(i)] = f.pay("k");
+            });
+        for (auto& t : threads) t.join();
+        REQUIRE_MESSAGE(f.charges == 1, "a repetition came while the first request was running");
+        for (auto& a : answers) CHECK(a == "receipt 1");
+    }
+}
+
+TEST_CASE("while an action is running") {
+    Fixture f;
+    std::latch running(1), finish(1);
+    std::thread first([&] {
+        CHECK_THROWS_AS(f.r.run("k", "x",
+                                [&]() -> std::string {
+                                    running.count_down();
+                                    finish.wait();
+                                    throw std::runtime_error("no");
+                                }),
+                        std::runtime_error);
+    });
+    running.wait();
+    CHECK_MESSAGE(f.pay("other") == "receipt 1", "other keys must not wait");
+    CHECK_THROWS_AS(f.r.run("k", "y", [] { return std::string(); }), KeyReused);
+    finish.count_down();
+    first.join();
+}
+-- exercises/32_production/08_health_probes_quiz/cluster.hpp --
+// A tiny model of what Kubernetes does with the answers of the probes. Read it,
+// but don't change it.
+#pragma once
+
+#include <vector>
+
+struct Pod {
+    bool process_hangs = false;  // a deadlock: only a restart helps
+    bool database_ok = true;     // the database is somewhere else, shared by all pods
+    int warmup = 0;              // seconds until its cache is loaded
+    int restarts = 0;
+    int failed_live = 0, failed_ready = 0;
+    bool gets_traffic = false;
+};
+
+struct Probes {
+    bool live_checks_database = false;
+    bool ready_checks_database = false;
+    int startup_grace = 0;  // seconds without liveness checks after a start
+};
+
+class Cluster {
+public:
+    static constexpr int allowed_failures = 3, restart_warmup = 5;
+
+    std::vector<Pod> pods;
+    Probes probes;
+
+    // One second. Each probe is asked once each second.
+    void tick() {
+        for (auto& p : pods) {
+            const bool warm = p.warmup == 0;
+            // While it warms up, this program answers no request at all.
+            const bool live = !p.process_hangs && warm && (!probes.live_checks_database || p.database_ok);
+            const bool ready = !p.process_hangs && warm && (!probes.ready_checks_database || p.database_ok);
+
+            p.failed_ready = ready ? 0 : p.failed_ready + 1;
+            if (ready) p.gets_traffic = true;
+            if (p.failed_ready >= allowed_failures) p.gets_traffic = false;
+
+            ++age_[&p - pods.data()];
+            if (live || age_[&p - pods.data()] <= probes.startup_grace) p.failed_live = 0;
+            else ++p.failed_live;
+
+            if (p.warmup > 0) --p.warmup;
+            if (p.failed_live >= allowed_failures) {  // kill it and start again
+                p.process_hangs = false;
+                p.warmup = restart_warmup;
+                p.failed_live = p.failed_ready = 0;
+                p.gets_traffic = false;
+                ++p.restarts;
+                age_[&p - pods.data()] = 0;
+            }
+        }
+    }
+    void run(int seconds) {
+        for (int i = 0; i < seconds; ++i) tick();
+    }
+
+private:
+    int age_[16] = {};
+};
+-- exercises/32_production/08_health_probes_quiz/health_probes_quiz.hpp --
+// health_probes_quiz: Quiz: are you alive?
+//
+// A platform such as Kubernetes asks each copy of your program ("pod") two
+// different questions, again and again:
+//
+//   LIVENESS   "are you alive?"      three times no  -->  the pod is KILLED and
+//                                                         started again
+//   READINESS  "can you work now?"   three times no  -->  no more requests are
+//                                                         sent to it, but it lives
+//
+// The question to ask yourself: would a restart help? Against a deadlock, yes.
+// Against a database that is down, no. Mixing the two up has turned many small
+// problems into big ones.
+//
+// cluster.hpp is a small model of it. A fresh pod needs 5 seconds to warm up, and
+// answers nothing during that time. `startup_grace` is a time after each start in
+// which the liveness probe doesn't count. In all questions, there are 3 pods that
+// have been running and warm for a long time, unless it says something else.
+// Yes is 1, no is 0.
+//
+// YOUR TASK: think first, then replace every -1 with your answer.
+//
+// Check it:  ./cppling check health_probes_quiz
+// Stuck?     ./cppling hint health_probes_quiz
+
+#pragma once
+
+// 1. Pod 0 has a deadlock. Liveness and readiness don't check the database.
+//    startup_grace is 10. After 60 seconds: how often was pod 0 restarted?
+constexpr int answer1 = -1;
+
+// 2. The database is down for 60 seconds. LIVENESS checks the database, with a
+//    startup_grace of 10. Were the healthy pods killed in that time?
+constexpr int answer2 = -1;
+
+// 3. The same, but only READINESS checks the database. How many restarts are
+//    there in these 60 seconds, all pods together?
+constexpr int answer3 = -1;
+
+// 4. Still only readiness checks the database, which is down for 60 seconds.
+//    How many of the 3 pods get requests at the end? (Think about a page that
+//    doesn't even need the database.)
+constexpr int answer4 = -1;
+
+// 5. No probe checks the database. It is down for ONE pod only, because of a
+//    network problem. Does this pod still get requests after 60 seconds?
+constexpr int answer5 = -1;
+
+// 6. One pod is started and needs 5 seconds to warm up. startup_grace is 0. Has it
+//    ever become ready within the first 60 seconds?
+constexpr int answer6 = -1;
+
+// 7. The same with a startup_grace of 10. How many restarts are there?
+constexpr int answer7 = -1;
+
+// 8. The database is gone for only 2 seconds, and readiness checks it. Does any
+//    pod lose its requests?
+constexpr int answer8 = -1;
+-- exercises/32_production/08_health_probes_quiz/health_probes_quiz_test.cpp --
+#include "health_probes_quiz.hpp"
+
+#include "cluster.hpp"
+
+#include <doctest/doctest.h>
+
+static Cluster three(Probes probes) {
+    Cluster c;
+    c.probes = probes;
+    c.pods.resize(3);
+    c.run(100);
+    return c;
+}
+static int restarts(const Cluster& c) {
+    int n = 0;
+    for (auto& p : c.pods) n += p.restarts;
+    return n;
+}
+static int serving(const Cluster& c) {
+    int n = 0;
+    for (auto& p : c.pods) n += p.gets_traffic;
+    return n;
+}
+static void database(Cluster& c, bool ok) {
+    for (auto& p : c.pods) p.database_ok = ok;
+}
+
+// The extra parentheses hide the right answer in the failure message.
+TEST_CASE("question 1") {
+    auto c = three({.startup_grace = 10});
+    c.pods[0].process_hangs = true;
+    c.run(60);
+    CHECK_MESSAGE((answer1 == c.pods[0].restarts), "wrong: what happens to the deadlock when the process is started again?");
+}
+TEST_CASE("question 2") {
+    auto c = three({.live_checks_database = true, .startup_grace = 10});
+    database(c, false);
+    c.run(60);
+    CHECK_MESSAGE((answer2 == static_cast<int>(restarts(c) > 0)), "wrong: what does the platform do after three times no?");
+}
+TEST_CASE("question 3") {
+    auto c = three({.ready_checks_database = true, .startup_grace = 10});
+    database(c, false);
+    c.run(60);
+    CHECK_MESSAGE((answer3 == restarts(c)), "wrong: which of the two probes can kill?");
+}
+TEST_CASE("question 4") {
+    auto c = three({.ready_checks_database = true, .startup_grace = 10});
+    database(c, false);
+    c.run(60);
+    CHECK_MESSAGE((answer4 == serving(c)), "wrong: all pods share the same database, so they all give the same answer");
+}
+TEST_CASE("question 5") {
+    auto c = three({.startup_grace = 10});
+    c.pods[1].database_ok = false;
+    c.run(60);
+    CHECK_MESSAGE((answer5 == static_cast<int>(c.pods[1].gets_traffic)), "wrong: how should the platform know about the problem?");
+}
+static Cluster fresh(int grace) {
+    Cluster c;
+    c.probes.startup_grace = grace;
+    c.pods.push_back({.warmup = Cluster::restart_warmup});
+    return c;
+}
+TEST_CASE("question 6") {
+    auto c = fresh(0);
+    bool ever = false;
+    for (int i = 0; i < 60; ++i) {
+        c.tick();
+        ever = ever || c.pods[0].gets_traffic;
+    }
+    CHECK_MESSAGE((answer6 == static_cast<int>(ever)), "wrong: compare the 5 seconds with the three failures that are allowed");
+}
+TEST_CASE("question 7") {
+    auto c = fresh(10);
+    c.run(60);
+    CHECK_MESSAGE((answer7 == restarts(c)), "wrong: does the pod finish its warm-up within the grace time?");
+}
+TEST_CASE("question 8") {
+    auto c = three({.ready_checks_database = true, .startup_grace = 10});
+    bool lost = false;
+    for (int i = 0; i < 20; ++i) {
+        database(c, i >= 2);
+        c.tick();
+        lost = lost || serving(c) < 3;
+    }
+    CHECK_MESSAGE((answer8 == static_cast<int>(lost)), "wrong: how many failures in a row does it take?");
+}
+-- exercises/32_production/09_config_validation/config_validation.hpp --
+// config_validation: All mistakes at once, at the start
+//
+// Programs in containers get their settings from environment variables. They are
+// only text, and text can be wrong: PORT=808O, with a letter O. The worst answer is
+// to start anyway and to fail at night, when the setting is used for the first
+// time. The second worst is to report one mistake, wait for the next deployment,
+// and then report the next one.
+//
+//     read the text --> turn it into real types --> check the rules
+//            all problems are collected, then: a valid Config, or a full list
+//
+// After that, no other part of the program reads the environment. It gets a
+// Config with proper types, which is known to be valid: "parse, don't validate".
+//
+// std::from_chars reads numbers strictly. Look at both parts of the result:
+//
+//     int n = 0;
+//     auto [end, error] = std::from_chars(first, last, n);
+//     // error == std::errc{} and end == last: all of it was a number
+//
+// YOUR TASK: write load_config. It throws ConfigError with all problems, in the
+// order of this list. Texts are compared exactly.
+//   PORT          a whole number, 1 to 65535, default 8080
+//                     PORT: "808O" is not a number
+//                     PORT: 70000 is not between 1 and 65535
+//   DATABASE_URL  required, and not empty    DATABASE_URL: is missing
+//   LOG_LEVEL     default "info"
+//                     LOG_LEVEL: "loud" is not one of debug, info, warn, error
+//   TIMEOUT       a number and a unit: 250ms, 30s or 2m. Default 30s. It must be
+//                 more than 0 and at most 5m, and must not overflow
+//                     TIMEOUT: "30" is not a duration such as 250ms, 30s or 2m
+//                     TIMEOUT: "0s" is not between 1ms and 5m
+//   every other name that begins with "APP_" is probably a typing mistake:
+//                     APP_PROT: is not a known setting       (in alphabetical order)
+//                 The only one that is allowed is APP_NAME. Its default is "app"
+// A number is digits only: no sign, no spaces. If it's too big for its type, it
+// counts as "not between".
+//
+// Check it:  ./cppling check config_validation
+// Stuck?     ./cppling hint config_validation
+
+#pragma once
+
+#include <charconv>
+#include <chrono>
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+using Environment = std::map<std::string, std::string>;
+
+enum class LogLevel { Debug, Info, Warn, Error };
+
+struct Config {
+    std::string name = "app";
+    int port = 8080;
+    std::string database_url;
+    LogLevel log_level = LogLevel::Info;
+    std::chrono::milliseconds timeout{30'000};
+};
+
+struct ConfigError : std::runtime_error {
+    std::vector<std::string> problems;
+    explicit ConfigError(std::vector<std::string> p) : std::runtime_error("invalid configuration"), problems(std::move(p)) {}
+};
+
+inline Config load_config(const Environment& env) {
+    // TODO
+    Config c;
+    if (auto it = env.find("PORT"); it != env.end()) c.port = std::atoi(it->second.c_str());
+    if (auto it = env.find("DATABASE_URL"); it != env.end()) c.database_url = it->second;
+    return c;
+}
+-- exercises/32_production/09_config_validation/config_validation_test.cpp --
+#include "config_validation.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <string>
+
+using namespace std::chrono_literals;
+
+static std::string problems(Environment env, bool with_database = true) {
+    if (with_database) env.emplace("DATABASE_URL", "postgres://db");
+    try {
+        (void)load_config(env);
+    } catch (const ConfigError& e) {
+        std::string out;
+        for (auto& p : e.problems) out += p + "\n";
+        return out;
+    }
+    return "";
+}
+
+TEST_CASE("defaults") {
+    auto c = load_config({{"DATABASE_URL", "postgres://db"}, {"HOME", "/root"}});
+    CHECK(c.name == "app");
+    CHECK(c.port == 8080);
+    CHECK(c.database_url == "postgres://db");
+    CHECK((c.log_level == LogLevel::Info));
+    CHECK((c.timeout == 30s));
+}
+
+TEST_CASE("all settings are read") {
+    auto c = load_config({{"APP_NAME", "shop"}, {"PORT", "9000"}, {"DATABASE_URL", "x"}, {"LOG_LEVEL", "warn"}, {"TIMEOUT", "250ms"}});
+    CHECK(c.name == "shop");
+    CHECK(c.port == 9000);
+    CHECK((c.log_level == LogLevel::Warn));
+    CHECK((c.timeout == 250ms));
+}
+
+TEST_CASE("PORT") {
+    CHECK(problems({{"PORT", "1"}}) == "");
+    CHECK(problems({{"PORT", "65535"}}) == "");
+    for (std::string bad : {"808O", "", " 80", "80 ", "+80", "-80", "8.5", "0x50"}) {
+        CAPTURE(bad);
+        CHECK(problems({{"PORT", bad}}) == "PORT: \"" + bad + "\" is not a number\n");
+    }
+    for (std::string bad : {"0", "65536", "70000", "99999999999999999999"}) {
+        CAPTURE(bad);
+        CHECK(problems({{"PORT", bad}}) == "PORT: " + bad + " is not between 1 and 65535\n");
+    }
+}
+
+TEST_CASE("DATABASE_URL is required") {
+    CHECK(problems({}, false) == "DATABASE_URL: is missing\n");
+    CHECK(problems({{"DATABASE_URL", ""}}) == "DATABASE_URL: is missing\n");
+}
+
+TEST_CASE("LOG_LEVEL") {
+    for (const char* good : {"debug", "info", "warn", "error"}) CHECK(problems({{"LOG_LEVEL", good}}) == "");
+    CHECK(problems({{"LOG_LEVEL", "loud"}}) == "LOG_LEVEL: \"loud\" is not one of debug, info, warn, error\n");
+    CHECK(problems({{"LOG_LEVEL", "INFO"}}) == "LOG_LEVEL: \"INFO\" is not one of debug, info, warn, error\n");
+}
+
+TEST_CASE("TIMEOUT") {
+    CHECK((load_config({{"DATABASE_URL", "x"}, {"TIMEOUT", "5m"}}).timeout == 5min));
+    CHECK((load_config({{"DATABASE_URL", "x"}, {"TIMEOUT", "1ms"}}).timeout == 1ms));
+    CHECK((load_config({{"DATABASE_URL", "x"}, {"TIMEOUT", "300s"}}).timeout == 5min));
+    for (std::string bad : {"30", "s", "", "30 s", "-1s", "1.5s", "30S", "2h", "2min", "ms"}) {
+        CAPTURE(bad);
+        CHECK(problems({{"TIMEOUT", bad}}) == "TIMEOUT: \"" + bad + "\" is not a duration such as 250ms, 30s or 2m\n");
+    }
+    // The last three would overflow if you multiply first.
+    for (std::string bad : {"0s", "301s", "300001ms", "6m", "9223372036854775807s", "307445734561825861m", "99999999999999999999999ms"}) {
+        CAPTURE(bad);
+        CHECK(problems({{"TIMEOUT", bad}}) == "TIMEOUT: \"" + bad + "\" is not between 1ms and 5m\n");
+    }
+}
+
+TEST_CASE("unknown APP_ settings are typing mistakes") {
+    CHECK(problems({{"APP_PROT", "1"}, {"APP_LOG", "x"}, {"APP_NAME", "a"}, {"PATH", "/bin"}, {"MY_APP_X", "1"}}) ==
+          "APP_LOG: is not a known setting\nAPP_PROT: is not a known setting\n");
+}
+
+TEST_CASE("all problems are reported together, in the order of the list") {
+    CHECK(problems({{"APP_X", ""}, {"TIMEOUT", "1"}, {"LOG_LEVEL", "x"}, {"PORT", "a"}}, false) ==
+          "PORT: \"a\" is not a number\n"
+          "DATABASE_URL: is missing\n"
+          "LOG_LEVEL: \"x\" is not one of debug, info, warn, error\n"
+          "TIMEOUT: \"1\" is not a duration such as 250ms, 30s or 2m\n"
+          "APP_X: is not a known setting\n");
+}
+-- exercises/32_production/10_deadline_budget/deadline_budget.hpp --
+// deadline_budget: Nobody is waiting any more
+//
+// A page needs three services, one after the other. Each call has a timeout of 2
+// seconds, which sounds reasonable. But the user closes the page after 3 seconds,
+// and in the worst case your server works for 6. The last calls do work for nobody.
+//
+//   TIMEOUT    "at most 2 seconds for this call"         starts again at each call
+//   DEADLINE   "the whole request ends at 12:00:03"      is passed on, only shrinks
+//
+//     deadline 3.0 s   |-- user 1.2 --|---- stock 1.5 ----|- 0.3 left -|
+//                                                          the third call gets 0.3
+//
+// gRPC sends the deadline along with every call, Go has it in its context.
+//
+// A second protection is the BULKHEAD, named after the walls inside of a ship: at
+// most N calls to one service at the same time. If the slow one is full, new calls
+// fail at once, and the rest of the ship stays dry.
+//
+// YOUR TASK: the code compiles, but the budget has holes. Repair it.
+//   Deadline
+//     - remaining() is never negative
+//     - at_most(t) gives a deadline that ends t from now, but never later than
+//       the deadline it was made from
+//   Bulkhead
+//     - enter() gives a Slot, or std::nullopt if all are taken. The slot becomes
+//       free when the Slot is destroyed, exactly once, also after moves
+//   load_page
+//     - each call gets the time that remains, but at most 2 seconds
+//     - without any time left, don't call: throw DeadlineExceeded
+//     - "ads" are optional. If they fail in any way, or their bulkhead is full, the
+//       page has "no ads". They get at most 200 ms, and 500 ms must stay
+//       reserved for "stock" after them: without enough time for that, skip them
+//     - errors of user and stock go on to the caller
+//
+// Check it:  ./cppling check deadline_budget
+// Stuck?     ./cppling hint deadline_budget
+
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+using std::chrono::milliseconds;
+using Now = std::function<milliseconds()>;
+
+struct DeadlineExceeded : std::runtime_error {
+    DeadlineExceeded() : std::runtime_error("deadline exceeded") {}
+};
+
+class Deadline {
+public:
+    Deadline(Now now, milliseconds budget) : now_(std::move(now)), end_(now_() + budget) {}
+
+    milliseconds remaining() const { return end_ - now_(); }
+    bool expired() const { return now_() > end_; }
+
+    Deadline at_most(milliseconds t) const { return Deadline(now_, t); }
+
+private:
+    Now now_;
+    milliseconds end_;
+};
+
+class Bulkhead {
+public:
+    explicit Bulkhead(int slots) : free_(slots) {}
+
+    class Slot {
+    public:
+        explicit Slot(Bulkhead* b) : bulkhead_(b) {}
+        Slot(Slot&& other) = default;
+        Slot& operator=(Slot&& other) = default;
+        ~Slot() { ++bulkhead_->free_; }
+
+    private:
+        Bulkhead* bulkhead_;
+    };
+
+    std::optional<Slot> enter() {
+        if (free_ == 0) return std::nullopt;
+        --free_;
+        return Slot(this);
+    }
+
+    int free() const { return free_; }
+
+private:
+    std::atomic<int> free_;
+};
+
+// Calls a service. It throws if the deadline ends before the answer is there.
+using Call = std::function<std::string(const std::string& service, const Deadline& deadline)>;
+
+inline std::string load_page(const Call& call, const Deadline& deadline, Bulkhead& ads_slots) {
+    using namespace std::chrono_literals;
+    const std::string user = call("user", deadline.at_most(2s));
+    auto slot = ads_slots.enter();
+    const std::string ads = call("ads", deadline.at_most(2s));
+    const std::string stock = call("stock", deadline.at_most(2s));
+    return user + ", " + ads + ", " + stock;
+}
+-- exercises/32_production/10_deadline_budget/deadline_budget_test.cpp --
+#include "deadline_budget.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct World {
+    milliseconds t{100'000};
+    std::map<std::string, milliseconds> takes{{"user", 100ms}, {"ads", 50ms}, {"stock", 100ms}};
+    std::string log;  // "service:remaining time"
+    std::string fails;
+    Bulkhead ads{2};
+    int free_during_ads = -1, free_during_stock = -1;
+
+    Now now = [this] { return t; };
+    std::string call(const std::string& s, const Deadline& d) {
+        log += s + ":" + std::to_string(d.remaining().count()) + " ";
+        if (s == "ads") free_during_ads = ads.free();
+        if (s == "stock") free_during_stock = ads.free();
+        if (s == fails) throw std::logic_error(s + " is broken");
+        if (takes[s] > d.remaining()) {
+            t += d.remaining();
+            throw DeadlineExceeded();
+        }
+        t += takes[s];
+        return s;
+    }
+    std::string page(milliseconds budget) {
+        try {
+            return load_page([this](const std::string& s, const Deadline& d) { return call(s, d); }, Deadline(now, budget), ads);
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("a deadline only gets shorter") {
+    World w;
+    Deadline d(w.now, 1000ms);
+    CHECK(d.remaining().count() == 1000);
+    CHECK(d.at_most(300ms).remaining().count() == 300);
+    CHECK_MESSAGE(d.at_most(5000ms).remaining().count() == 1000, "a part of a request can't have more time than the request");
+    const Deadline inner = d.at_most(300ms);
+    w.t += 200ms;
+    CHECK(inner.remaining().count() == 100);
+    CHECK(inner.at_most(300ms).remaining().count() == 100);
+    CHECK_FALSE(d.expired());
+    w.t += 800ms;
+    CHECK_MESSAGE(d.expired(), "no time left means expired");
+    w.t += 500ms;
+    CHECK(d.remaining().count() == 0);
+}
+
+TEST_CASE("a bulkhead gives every slot back exactly once") {
+    Bulkhead b(2);
+    {
+        auto one = b.enter();
+        auto two = b.enter();
+        CHECK(one.has_value());
+        CHECK(two.has_value());
+        CHECK_FALSE(b.enter().has_value());
+        CHECK(b.free() == 0);
+        std::vector<Bulkhead::Slot> v;
+        v.push_back(std::move(*one));
+        v.push_back(std::move(*two));
+        CHECK(b.free() == 0);
+        v[0] = std::move(v[1]);
+        CHECK_MESSAGE(b.free() == 1, "the slot that was overwritten is free now");
+    }
+    CHECK(b.free() == 2);
+}
+
+TEST_CASE("many threads never get more slots than there are") {
+    Bulkhead b(3);
+    std::atomic<int> inside = 0, most = 0;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i)
+        threads.emplace_back([&] {
+            for (int n = 0; n < 5000; ++n)
+                if (auto s = b.enter()) {
+                    int now = ++inside;
+                    if (now > 3) most = now;
+                    --inside;
+                }
+        });
+    for (auto& t : threads) t.join();
+    CHECK(most == 0);
+    CHECK_MESSAGE(b.free() == 3, "check and decrease have to be one atomic step");
+}
+
+TEST_CASE("with enough time every call has its own limit") {
+    World w;
+    CHECK(w.page(10s) == "user, ads, stock");
+    CHECK(w.log == "user:2000 ads:200 stock:2000 ");
+    CHECK(w.free_during_ads == 1);
+    CHECK_MESSAGE(w.free_during_stock == 2, "the slot for the ads is only needed while the ads are loaded");
+}
+
+TEST_CASE("the calls share one budget") {
+    World w;
+    w.takes["user"] = 900ms;
+    CHECK(w.page(1700ms) == "user, ads, stock");
+    CHECK(w.log == "user:1700 ads:200 stock:750 ");
+}
+
+TEST_CASE("slow or broken ads don't hurt the page") {
+    World w;
+    w.takes["ads"] = 5s;
+    CHECK(w.page(1000ms) == "user, no ads, stock");
+    CHECK(w.log == "user:1000 ads:200 stock:700 ");
+    World v;
+    v.fails = "ads";
+    CHECK(v.page(1000ms) == "user, no ads, stock");
+}
+
+TEST_CASE("full bulkhead: the page doesn't wait") {
+    World w;
+    auto a = w.ads.enter(), b = w.ads.enter();
+    CHECK(w.page(1000ms) == "user, no ads, stock");
+    CHECK(w.log == "user:1000 stock:900 ");
+}
+
+TEST_CASE("time for the stock is reserved") {
+    World w;
+    w.takes["user"] = 400ms;
+    w.takes["ads"] = 60ms;
+    CHECK(w.page(1000ms) == "user, ads, stock");
+    CHECK_MESSAGE(w.log == "user:1000 ads:100 stock:540 ", "600 ms are left, 500 of them belong to stock");
+    World v;
+    v.takes["user"] = 500ms;
+    CHECK(v.page(1000ms) == "user, no ads, stock");
+    CHECK_MESSAGE(v.log == "user:1000 stock:500 ", "nothing is left for the ads, so don't even ask");
+}
+
+TEST_CASE("without time nobody is called") {
+    World w;
+    CHECK(w.page(0ms) == "deadline exceeded");
+    CHECK(w.log == "");
+    World v;
+    v.takes["user"] = 100ms;
+    CHECK(v.page(100ms) == "deadline exceeded");
+    CHECK(v.log == "user:100 ");
+}
+
+TEST_CASE("errors of the important services are not hidden") {
+    World w;
+    w.fails = "stock";
+    CHECK(w.page(1000ms) == "stock is broken");
+}
+-- exercises/32_production/11_checkpoint_resilient_client/checkpoint_resilient_client.hpp --
+// checkpoint_resilient_client: Checkpoint: a client that survives the night
+//
+// Every large company has a small library like this one, and all its services use
+// it to call each other. It puts the protections of this chapter around one call.
+// Their order matters:
+//
+//     get(key)
+//       |  budget: how much time is left for all of it?
+//       v
+//     retry loop --------> before EACH attempt: does the breaker allow it?
+//       |                                       is there time left?
+//       v
+//     one attempt ------> metrics count what happened
+//       |
+//       v all failed
+//     fallback: an old answer is better than none
+//
+// YOUR TASK: write `get`. The transport is a function that gets the key and a
+// timeout. It returns a Reply, or throws std::runtime_error if there is no
+// connection. Think in this order:
+//
+//  1. An attempt gets the timeout min(attempt_timeout, remaining budget).
+//  2. Status 200 is a success: remember the body as the last good answer for this
+//     key, return {body, false}.
+//     Status 400 to 499, except 429: the request itself is wrong. No retry, no
+//     fallback: throw BadRequest. For the breaker it's a SUCCESS, the server works.
+//     Everything else, and exceptions, are failures.
+//  3. After a failure wait base * 2^(n-1) before attempt n + 1, at most `attempts`
+//     attempts in total. If a 429 or 503 has retry_after (more than 0 ms), wait at
+//     least that long. If the wait isn't SHORTER than the remaining budget, stop.
+//  4. Breaker: after `breaker_limit` failed attempts in a row, across all calls and
+//     keys, no attempt is made for `cooldown`. Then a single attempt may try: if it
+//     fails, the breaker is open again for `cooldown`. If the breaker is open
+//     before an attempt, stop at once, don't wait.
+//  5. When it stopped: if there is a last good answer for this key, return it with
+//     stale = true. Otherwise throw Unavailable.
+//  6. stats: attempts (calls of the transport), retries (attempts after the first
+//     one of a get), stale (answers from the fallback), refused (how often the open
+//     breaker ended a get).
+//
+// The client is used by one thread. All waiting goes through env.sleep.
+//
+// Check it:  ./cppling check checkpoint_resilient_client
+// Stuck?     ./cppling hint checkpoint_resilient_client
+
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+using std::chrono::milliseconds;
+
+struct Reply {
+    int status = 200;
+    std::string body;
+    milliseconds retry_after{0};
+};
+using Transport = std::function<Reply(const std::string& key, milliseconds timeout)>;
+
+struct ClientOptions {
+    int attempts = 3;
+    milliseconds base{100};
+    milliseconds attempt_timeout{500};
+    milliseconds budget{2000};
+    int breaker_limit = 5;
+    milliseconds cooldown{10'000};
+};
+
+struct ClientEnv {
+    std::function<milliseconds()> now;
+    std::function<void(milliseconds)> sleep;
+};
+
+struct BadRequest : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+struct Unavailable : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Answer {
+    std::string body;
+    bool stale = false;
+};
+
+struct Stats {
+    int attempts = 0, retries = 0, stale = 0, refused = 0;
+    bool operator==(const Stats&) const = default;
+};
+
+class ResilientClient {
+public:
+    ResilientClient(ClientOptions options, ClientEnv env, Transport transport)
+        : options_(options), env_(std::move(env)), transport_(std::move(transport)) {}
+
+    Answer get(const std::string& key) {
+        // TODO
+        return {transport_(key, options_.attempt_timeout).body, false};
+    }
+
+    const Stats& stats() const { return stats_; }
+
+private:
+    ClientOptions options_;
+    ClientEnv env_;
+    Transport transport_;
+    Stats stats_;
+};
+-- exercises/32_production/11_checkpoint_resilient_client/checkpoint_resilient_client_test.cpp --
+#include "checkpoint_resilient_client.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <deque>
+#include <stdexcept>
+#include <string>
+
+using namespace std::chrono_literals;
+
+namespace {
+// The server answers from a script. When it's empty, the last step repeats.
+struct Step {
+    int status = 200;  // 0: no connection
+    milliseconds takes{0};
+    milliseconds retry_after{0};
+};
+struct World {
+    milliseconds t{50'000};
+    std::string log;
+    std::deque<Step> script{Step{}};
+    ClientOptions options;
+    int served = 0;
+
+    ResilientClient make() {
+        return ResilientClient(options, {[this] { return t; }, [this](milliseconds d) { log += "wait" + std::to_string(d.count()) + " "; t += d; }},
+                               [this](const std::string& key, milliseconds timeout) {
+                                   Step s = script.front();
+                                   if (script.size() > 1) script.pop_front();
+                                   log += key + ":" + std::to_string(timeout.count()) + " ";
+                                   if (s.takes > timeout) {
+                                       t += timeout;
+                                       throw std::runtime_error("timeout");
+                                   }
+                                   t += s.takes;
+                                   if (s.status == 0) throw std::runtime_error("no connection");
+                                   return Reply{s.status, key + std::to_string(++served), s.retry_after};
+                               });
+    }
+};
+std::string get(ResilientClient& c, const std::string& key) {
+    try {
+        auto a = c.get(key);
+        return a.body + (a.stale ? " (stale)" : "");
+    } catch (const BadRequest&) {
+        return "bad request";
+    } catch (const Unavailable&) {
+        return "unavailable";
+    }
+}
+std::string text(const Stats& s) {
+    return "attempts " + std::to_string(s.attempts) + ", retries " + std::to_string(s.retries) + ", stale " + std::to_string(s.stale) + ", refused " +
+           std::to_string(s.refused);
+}
+}  // namespace
+
+TEST_CASE("the good case is one call") {
+    World w;
+    auto c = w.make();
+    CHECK(get(c, "a") == "a1");
+    CHECK(w.log == "a:500 ");
+    CHECK(text(c.stats()) == "attempts 1, retries 0, stale 0, refused 0");
+}
+
+TEST_CASE("failures are tried again, with longer and longer waits") {
+    World w;
+    w.script = {{0}, {500}, {200}};
+    auto c = w.make();
+    CHECK(get(c, "a") == "a2");
+    CHECK(w.log == "a:500 wait100 a:500 wait200 a:500 ");
+    CHECK(text(c.stats()) == "attempts 3, retries 2, stale 0, refused 0");
+}
+
+TEST_CASE("after the last attempt it doesn't wait") {
+    World w;
+    w.script = {{0}};
+    auto c = w.make();
+    CHECK(get(c, "a") == "unavailable");
+    CHECK(w.log == "a:500 wait100 a:500 wait200 a:500 ");
+}
+
+TEST_CASE("a wrong request is never repeated, and says nothing bad about the server") {
+    World w;
+    w.script = {{404}};
+    auto c = w.make();
+    for (int i = 0; i < 10; ++i) CHECK(get(c, "a") == "bad request");
+    CHECK(text(c.stats()) == "attempts 10, retries 0, stale 0, refused 0");
+    w.script = {{0}, {0}, {404}, {0}, {0}, {404}, {200}};
+    CHECK(get(c, "a") == "bad request");
+    CHECK(get(c, "a") == "bad request");
+    CHECK_MESSAGE(get(c, "a") == "a13", "a 404 is a success for the breaker, so it starts to count again");
+}
+
+TEST_CASE("the server may ask for patience") {
+    World w;
+    w.script = {{429, 0ms, 700ms}, {503, 0ms, 50ms}, {200}};
+    auto c = w.make();
+    CHECK(get(c, "a") == "a3");
+    CHECK(w.log == "a:500 wait700 a:500 wait200 a:500 ");
+    World v;
+    v.script = {{503, 0ms, 2000ms}, {200}};
+    auto d = v.make();
+    CHECK_MESSAGE(get(d, "a") == "unavailable", "after 2000 ms the budget is used up");
+    CHECK(v.log == "a:500 ");
+}
+
+TEST_CASE("all attempts share the budget") {
+    World w;
+    w.options.budget = 1000ms;
+    w.script = {{200, 10s}};
+    auto c = w.make();
+    CHECK(get(c, "a") == "unavailable");
+    CHECK_MESSAGE(w.log == "a:500 wait100 a:400 ", "the second attempt has only 400 ms left, and then the time is over");
+    CHECK(w.t == 51'000ms);
+}
+
+TEST_CASE("an old answer is better than none") {
+    World w;
+    w.script = {{200}, {200}, {0}};
+    auto c = w.make();
+    CHECK(get(c, "a") == "a1");
+    CHECK(get(c, "a") == "a2");
+    CHECK(get(c, "a") == "a2 (stale)");
+    CHECK_MESSAGE(get(c, "b") == "unavailable", "never answer with the data of another key");
+    CHECK(text(c.stats()) == "attempts 7, retries 3, stale 1, refused 1");
+}
+
+TEST_CASE("the breaker stops the attempts, and later lets a single one through") {
+    World w;
+    w.script = {{200}, {0}};
+    auto c = w.make();
+    get(c, "a");
+    get(c, "a");
+    w.log.clear();
+    CHECK(get(c, "a") == "a1 (stale)");
+    CHECK_MESSAGE(w.log == "a:500 wait100 a:500 ", "the fifth failure opens the breaker, so there is no third attempt and no wait");
+    w.log.clear();
+    CHECK(get(c, "a") == "a1 (stale)");
+    CHECK(w.log == "");
+    CHECK(c.stats().refused == 2);
+
+    w.t += 9'999ms;
+    CHECK(get(c, "a") == "a1 (stale)");
+    CHECK(w.log == "");
+    w.t += 1ms;
+    CHECK(get(c, "a") == "a1 (stale)");
+    CHECK_MESSAGE(w.log == "a:500 ", "one trial, and its failure opens the breaker again");
+    CHECK(c.stats().refused == 4);
+
+    w.t += 10s;
+    w.script = {{200}, {0}, {0}, {200}};
+    w.log.clear();
+    CHECK(get(c, "a") == "a2");
+    CHECK_MESSAGE(get(c, "a") == "a3", "a good trial closes the breaker, and it counts from zero");
+}

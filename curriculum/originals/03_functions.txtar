@@ -1,0 +1,1171 @@
+-- exercises/03_functions/01_references/references.hpp --
+// references: Copy, original, or just looking?
+//
+// You have called functions already. Now you decide what they look like:
+//
+//     int add(int a, int b) { return a + b; }
+//     ^ type of the result  ^ parameters: each one with its type
+//
+// Normally a parameter is a copy of what the caller passed. Changing the copy
+// doesn't touch the original. An & makes it a reference: a second name for the
+// caller's own variable. So there are three common ways to take a parameter:
+//
+//     void f(int x)                  // a copy. For small things: int, double, bool, char
+//     void f(std::string& x)         // the original. The function wants to change it
+//     void f(const std::string& x)   // the original, for reading only. No copy, no changes
+//
+// The last one is for big things, such as texts and lists, because copying them
+// takes time and memory. (`void` means: this function returns nothing.)
+//
+// YOUR TASK: the code inside the functions is fine. What is wrong is how they take
+// their parameters. Change only the parameter lists.
+//
+// Check it:  ./cppling check references
+// Stuck?     ./cppling hint references
+
+#pragma once
+
+#include <string>
+
+#include "report.hpp"
+
+// Adds points to the caller's score.
+inline void add_points(int score, int points) {
+    score += points;
+}
+
+// Swaps the two values: afterwards the caller's a holds the old b, and b the old a.
+inline void swap_values(int a, int b) {
+    int old_a{a};
+    a = b;
+    b = old_a;
+}
+
+// The last digit of a number, 7 for 1237. The caller's number must stay as it is.
+inline int last_digit(int& number) {
+    number %= 10;
+    return number;
+}
+
+// Counts the spaces in a report. The report can be very long, so it must not be
+// copied. It must not be changed either, and constant reports are welcome too.
+inline int count_spaces(Report report) {
+    int spaces{0};
+    for (char c : report.text) {
+        if (c == ' ') {
+            ++spaces;
+        }
+    }
+    return spaces;
+}
+-- exercises/03_functions/01_references/references_test.cpp --
+#include "references.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("add_points changes the score of the caller") {
+    int score{100};
+    add_points(score, 20);
+    CHECK_MESSAGE(score == 120, "the caller's score should be 120 after adding 20 to 100");
+    add_points(score, -50);
+    CHECK_MESSAGE(score == 70, "and 70 after taking 50 away again");
+}
+
+TEST_CASE("the points to add can be a plain number or a constant") {
+    const int bonus{5};
+    int score{0};
+    add_points(score, bonus);
+    CHECK(score == 5);
+}
+
+TEST_CASE("swap_values swaps the variables of the caller") {
+    int left{1};
+    int right{2};
+    swap_values(left, right);
+    CHECK_MESSAGE(left == 2, "left should hold what was in right");
+    CHECK_MESSAGE(right == 1, "right should hold what was in left");
+}
+
+TEST_CASE("last_digit leaves the number of the caller alone") {
+    int year{1237};
+    CHECK(last_digit(year) == 7);
+    CHECK_MESSAGE(year == 1237, "looking at a number must not change it");
+}
+
+TEST_CASE("count_spaces counts") {
+    const Report report{"a very short report"};
+    CHECK(count_spaces(report) == 3);
+    CHECK(count_spaces(Report{""}) == 0);
+}
+
+TEST_CASE("count_spaces doesn't copy the report") {
+    const Report report{"imagine ten thousand pages here"};
+    Report::copies = 0;
+    count_spaces(report);
+    CHECK_MESSAGE(Report::copies == 0, "the whole report was copied just to look at it");
+}
+-- exercises/03_functions/01_references/report.hpp --
+#pragma once
+
+#include <string>
+#include <utility>
+
+// A long document. It counts how often it is copied, so that the tests can see
+// it. You don't need to understand this file yet, and you don't need to change it.
+struct Report {
+    std::string text;
+
+    static inline int copies{0};
+
+    explicit Report(std::string t) : text{std::move(t)} {}
+    Report(const Report& other) : text{other.text} { ++copies; }
+    Report& operator=(const Report& other) {
+        text = other.text;
+        ++copies;
+        return *this;
+    }
+};
+-- exercises/03_functions/02_overloads/overloads.hpp --
+// overloads: One name, several functions
+//
+// Two functions may have the same name if their parameters differ. That is called
+// overloading. The compiler looks at the arguments and picks the best match:
+//
+//     void play(const Song& song);
+//     void play(const Film& film);
+//
+//     play(my_song);     // the first one
+//
+// A perfect match always wins. If there is none, C++ tries conversions, and it
+// prefers those that are built into the language to those that come from a library.
+// That leads to a famous surprise. Text in quotes, such as "hi", isn't a
+// std::string. Its type is an old one from C: const char*, a pointer to the first
+// character. A pointer can be converted to bool by the language itself, but a
+// std::string has to be built by the library. Guess who wins.
+//
+// YOUR TASK: complete the family of `describe` functions, so that all tests pass:
+//   - int: "the number 7" (this one is finished)
+//   - double: always with 2 digits after the point: "the number 2.50"
+//   - bool: "yes" or "no"
+//   - text: "the text 'hi' with 2 characters". This has to work for a std::string
+//     and for text in quotes. You will need one more function than there is now.
+//
+// Check it:  ./cppling check overloads
+// Stuck?     ./cppling hint overloads
+
+#pragma once
+
+#include <format>
+#include <string>
+
+inline std::string describe(int value) {
+    return std::format("the number {}", value);
+}
+
+inline std::string describe(double value) {
+    // TODO
+    return std::format("{}", value);
+}
+
+inline std::string describe(bool value) {
+    // TODO
+    return std::format("{}", value);
+}
+
+inline std::string describe(const std::string& value) {
+    // TODO
+    return value;
+}
+-- exercises/03_functions/02_overloads/overloads_test.cpp --
+#include "overloads.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("whole numbers") {
+    CHECK(describe(7) == "the number 7");
+    CHECK(describe(-3) == "the number -3");
+}
+
+TEST_CASE("numbers with a fraction get two digits") {
+    CHECK(describe(2.5) == "the number 2.50");
+    CHECK(describe(3.0) == "the number 3.00");
+    CHECK(describe(0.126) == "the number 0.13");
+}
+
+TEST_CASE("true and false become yes and no") {
+    CHECK(describe(true) == "yes");
+    CHECK(describe(false) == "no");
+    CHECK_MESSAGE(describe(3 > 5) == "no", "a comparison is a bool too");
+}
+
+TEST_CASE("a std::string is described as text") {
+    const std::string name{"Mia"};
+    CHECK(describe(name) == "the text 'Mia' with 3 characters");
+    CHECK(describe(std::string{}) == "the text '' with 0 characters");
+}
+
+TEST_CASE("text in quotes is described as text too, not as something else") {
+    CHECK(describe("hi") == "the text 'hi' with 2 characters");
+    CHECK(describe("") == "the text '' with 0 characters");
+}
+-- exercises/03_functions/03_default_args/default_args.cpp --
+// default_args: What you don't say
+//
+// A parameter can have a default value. Callers who are happy with it leave the
+// argument out:
+//
+//     void brew(std::string drink, int sugar = 0, bool milk = false);
+//
+//     brew("coffee");             // no sugar, no milk
+//     brew("coffee", 2);          // two sugars, no milk
+//     brew("coffee", 0, true);    // to say `milk`, you also have to say `sugar`
+//
+// Arguments are matched from left to right. So everything after the first default
+// needs a default as well, and the values that callers change most often should
+// come first.
+//
+// YOUR TASK: main uses `banner` in five ways, but the function insists on all of its
+// arguments, and its parameters are in an unlucky order. Change the parameter list
+// of `banner`: normally the border is '*' and the text has 1 space on each side.
+// Don't change main or the body of `banner`, and don't write a second function. The
+// output should be
+//
+//     * Welcome *
+//     # Sale #
+//     !   Fire   !
+//     *Tiny*
+//     * Bye *
+//
+// Check it:  ./cppling check default_args
+// Stuck?     ./cppling hint default_args
+
+#include <iostream>
+#include <string>
+
+void banner(int spaces, char border, const std::string& text) {
+    const std::string gap(spaces, ' ');  // as many spaces as `spaces` says
+    std::cout << border << gap << text << gap << border << '\n';
+}
+
+int main() {
+    banner("Welcome");
+    banner("Sale", '#');
+    banner("Fire", '!', 3);
+    banner("Tiny", '*', 0);
+    banner("Bye");
+}
+-- exercises/03_functions/04_many_results/many_results.hpp --
+// many_results: More than one answer
+//
+// A function returns one value. To return several, put them into a struct: a type
+// of your own, made of named parts.
+//
+//     struct Point {
+//         int x{0};
+//         int y{0};
+//     };
+//
+//     Point mirror(Point p) { return {p.y, p.x}; }   // the parts, in order
+//
+//     Point a = mirror({3, 5});    // use a.x and a.y
+//     auto [x, y] = mirror({3, 5});  // or unpack it into two new variables
+//
+// The last line is called a structured binding. It takes the parts by position, and
+// you choose the names.
+//
+// YOUR TASK: write the three functions.
+//
+// Check it:  ./cppling check many_results
+// Stuck?     ./cppling hint many_results
+
+#pragma once
+
+#include <format>
+#include <string>
+#include <vector>
+
+struct Duration {
+    int hours{0};
+    int minutes{0};
+    int seconds{0};
+};
+
+struct Range {
+    int lowest{0};
+    int highest{0};
+};
+
+// Splits a number of seconds (0 or more): 3725 is 1 hour, 2 minutes and 5 seconds.
+inline Duration split(int total_seconds) {
+    // TODO
+    return {};
+}
+
+// Shows a number of seconds as a clock does: 3725 becomes "1:02:05".
+// Use split() with a structured binding. The pattern {:02} fills up with zeros.
+inline std::string clock_text(int total_seconds) {
+    // TODO
+    return "";
+}
+
+// The lowest and the highest temperature in a list. For an empty list, both are 0.
+inline Range find_range(const std::vector<int>& temperatures) {
+    // TODO
+    return {};
+}
+-- exercises/03_functions/04_many_results/many_results_test.cpp --
+#include "many_results.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+static void check_split(int total, int hours, int minutes, int seconds) {
+    CAPTURE(total);
+    const Duration d = split(total);
+    CHECK(d.hours == hours);
+    CHECK(d.minutes == minutes);
+    CHECK(d.seconds == seconds);
+}
+
+TEST_CASE("split finds hours, minutes and seconds") {
+    check_split(3725, 1, 2, 5);
+    check_split(59, 0, 0, 59);
+    check_split(60, 0, 1, 0);
+    check_split(3600, 1, 0, 0);
+    check_split(0, 0, 0, 0);
+    check_split(100000, 27, 46, 40);
+}
+
+TEST_CASE("clock_text looks like a clock") {
+    CHECK(clock_text(3725) == "1:02:05");
+    CHECK(clock_text(0) == "0:00:00");
+    CHECK(clock_text(45296) == "12:34:56");
+}
+
+static void check_range(const std::vector<int>& temperatures, int lowest, int highest) {
+    const auto [low, high] = find_range(temperatures);
+    CHECK(low == lowest);
+    CHECK(high == highest);
+}
+
+TEST_CASE("find_range finds the lowest and the highest value") {
+    check_range({12, 25, 8, 19}, 8, 25);
+    check_range({1, 2, 3}, 1, 3);
+    check_range({3, 2, 1}, 1, 3);
+}
+
+TEST_CASE("one value is the lowest and the highest") { check_range({7}, 7, 7); }
+
+TEST_CASE("a cold winter: all values are below zero") { check_range({-5, -20, -3}, -20, -3); }
+
+TEST_CASE("a hot summer: all values are far above zero") { check_range({31, 38, 35}, 31, 38); }
+
+TEST_CASE("an empty list gives 0 and 0") { check_range({}, 0, 0); }
+-- exercises/03_functions/05_recursion/recursion.hpp --
+// recursion: Bug hunt: the endless staircase
+//
+// A function may call itself. That is called recursion. It solves a small piece of the
+// problem and leaves the rest to another call:
+//
+//     void count_down(int n) {
+//         if (n < 0) { return; }        // 1. the base case: small enough, stop
+//         std::cout << n << ' ';
+//         count_down(n - 1);            // 2. a smaller version of the same problem
+//     }
+//
+//     count_down(3)
+//       prints 3, calls count_down(2)
+//                   prints 2, calls count_down(1) ...
+//
+// Each call waits for the next one and needs memory for that, on the so-called stack. If
+// the base case is missing, or is jumped over, the calls pile up until the memory is
+// full. The program dies with a "stack overflow".
+//
+// YOUR TASK: each of the three functions has a bug. Repair them, and keep them
+// recursive: no loops. Repair the crash first. As long as the program crashes, you
+// can't see the results of the other tests.
+//
+// Check it:  ./cppling check recursion
+// Stuck?     ./cppling hint recursion
+
+#pragma once
+
+#include <string>
+
+// base * base * ... * base, `exponent` times. power(2, 10) is 1024, and power(x, 0) is
+// always 1. The exponent is never negative.
+inline long long power(long long base, int exponent) {
+    if (exponent == 1) {
+        return base;
+    }
+    return base * power(base, exponent - 1);
+}
+
+// All digits added up: sum_digits(1234) is 10. n is never negative.
+inline int sum_digits(int n) {
+    if (n < 10) {
+        return n;
+    }
+    return sum_digits(n / 10);
+}
+
+// The text backwards: "abc" becomes "cba".
+// text[0] is the first character, text.substr(1) is everything after it.
+inline std::string backwards(const std::string& text) {
+    if (text.empty()) {
+        return "";
+    }
+    return text[0] + backwards(text.substr(1));
+}
+-- exercises/03_functions/05_recursion/recursion_test.cpp --
+#include "recursion.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("sum_digits adds up all digits") {
+    CHECK(sum_digits(1234) == 10);
+    CHECK(sum_digits(90) == 9);
+    CHECK(sum_digits(999999999) == 81);
+}
+
+TEST_CASE("the sum of a single digit is the digit") {
+    CHECK(sum_digits(7) == 7);
+    CHECK(sum_digits(0) == 0);
+}
+
+TEST_CASE("backwards turns the text around") {
+    CHECK(backwards("abc") == "cba");
+    CHECK(backwards("stressed") == "desserts");
+    CHECK(backwards("ab") == "ba");
+}
+
+TEST_CASE("very short texts stay the same") {
+    CHECK(backwards("x") == "x");
+    CHECK(backwards("") == "");
+}
+
+TEST_CASE("power multiplies") {
+    CHECK(power(2, 10) == 1024);
+    CHECK(power(10, 3) == 1000);
+    CHECK(power(-2, 3) == -8);
+    CHECK(power(7, 1) == 7);
+}
+
+TEST_CASE("anything to the power of 0 is 1") {
+    CHECK(power(5, 0) == 1);
+    CHECK(power(0, 0) == 1);
+}
+-- exercises/03_functions/06_lambdas/lambdas.hpp --
+// lambdas: Small functions without a name
+//
+// Many functions of the standard library want another function from you: "sort these,
+// but how?" or "count those, but which ones?". A lambda is a function you write right
+// where it is needed:
+//
+//     auto is_even = [](int n) { return n % 2 == 0; };
+//     is_even(4);                                        // true
+//     std::ranges::count_if(numbers, is_even);           // how many are even?
+//     std::ranges::count_if(numbers, [](int n) { return n % 2 == 0; });   // in one go
+//
+// It can use the variables around it, if you name them in the square brackets. That is
+// called capturing:
+//
+//     [limit]     a copy of limit
+//     [&sum]      the original, by reference: the lambda can change it
+//
+// The result type is worked out from the `return`.
+//
+// YOUR TASK: write the three functions. Each one needs a single lambda and one of these:
+//
+//     std::ranges::count_if(list, test)       how many elements pass the test?
+//     std::ranges::sort(list, comes_before)   comes_before(a, b): must a stand before b?
+//     std::ranges::for_each(list, action)     calls action with each element
+//
+// Check it:  ./cppling check lambdas
+// Stuck?     ./cppling hint lambdas
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+// How many words have more than `limit` characters? word.size() is the length.
+inline int count_longer_than(const std::vector<std::string>& words, std::size_t limit) {
+    // TODO
+    return 0;
+}
+
+// Sorts the words by length, longest first. Words of the same length are sorted
+// alphabetically: a < b also works for texts.
+// `words` is a copy that belongs to the function, so sort it and return it.
+inline std::vector<std::string> longest_first(std::vector<std::string> words) {
+    // TODO
+    return words;
+}
+
+// Joins the words with a dash: {"a", "b", "c"} becomes "a-b-c". An empty list gives "".
+// Use for_each with a lambda that changes `text`.
+inline std::string join(const std::vector<std::string>& words) {
+    std::string text;
+    // TODO
+    return text;
+}
+-- exercises/03_functions/06_lambdas/lambdas_test.cpp --
+#include "lambdas.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+using Words = std::vector<std::string>;
+
+static std::string show(const Words& words) {
+    std::string text;
+    for (const auto& w : words) text += "[" + w + "] ";
+    return text;
+}
+
+TEST_CASE("count_longer_than counts the long words") {
+    const Words words{"sun", "house", "a", "elephant"};
+    CHECK(count_longer_than(words, 3) == 2);
+    CHECK(count_longer_than(words, 0) == 4);
+    CHECK(count_longer_than(words, 100) == 0);
+}
+
+TEST_CASE("a word of exactly the limit isn't longer") {
+    CHECK(count_longer_than({"four", "words", "here"}, 4) == 1);
+}
+
+TEST_CASE("longest_first puts the longest word first") {
+    CHECK(show(longest_first({"a", "ccc", "bb"})) == show({"ccc", "bb", "a"}));
+}
+
+TEST_CASE("words of the same length are sorted alphabetically") {
+    CHECK(show(longest_first({"pear", "kiwi", "banana", "plum", "fig"})) == show({"banana", "kiwi", "pear", "plum", "fig"}));
+}
+
+TEST_CASE("the same word twice is no problem") {
+    CHECK(show(longest_first({"b", "aa", "b", "aa"})) == show({"aa", "aa", "b", "b"}));
+}
+
+TEST_CASE("join puts a dash between the words") {
+    CHECK(join({"a", "b", "c"}) == "a-b-c");
+    CHECK(join({"left", "right"}) == "left-right");
+}
+
+TEST_CASE("join has no dash for a single word, and nothing for an empty list") {
+    CHECK(join({"alone"}) == "alone");
+    CHECK(join({}) == "");
+}
+-- exercises/03_functions/07_quiz_captures/quiz_captures.hpp --
+// quiz_captures: Quiz: what did the lambda catch?
+//
+// A copy or the original? With lambdas, this decides what your program does. The rules:
+//
+//     [x]      copies x at the moment the lambda is CREATED, not when it is called
+//     [&x]     refers to the original x, and sees every later change
+//
+// A copy inside a lambda can't be changed, unless the lambda is marked `mutable`. Then
+// it may change its own copy, and it remembers it from call to call.
+//
+// YOUR TASK: predict what each puzzle returns, and replace every -99. Do it in your head.
+// The same puzzles are in quiz_captures_test.cpp, where the computer runs them.
+//
+// Check it:  ./cppling check quiz_captures
+// Stuck?     ./cppling hint quiz_captures
+
+#pragma once
+
+// 1. int x{1};
+//    auto f = [x] { return x; };
+//    x = 5;
+//    return f();
+inline constexpr int answer1{-99};
+
+// 2. int x{1};
+//    auto f = [&x] { return x; };
+//    x = 5;
+//    return f();
+inline constexpr int answer2{-99};
+
+// 3. int x{10};
+//    auto f = [&x](int n) { x += n; };
+//    f(1);
+//    f(2);
+//    return x;
+inline constexpr int answer3{-99};
+
+// 4. int x{10};
+//    auto f = [x](int n) mutable { x += n; return x; };
+//    f(1);
+//    f(2);
+//    return x;
+inline constexpr int answer4{-99};
+
+// 5. The same lambda as in 4, but another last line:
+//    int x{10};
+//    auto f = [x](int n) mutable { x += n; return x; };
+//    f(1);
+//    return f(2);
+inline constexpr int answer5{-99};
+
+// 6. int x{0};
+//    auto count = [x]() mutable { return ++x; };
+//    count();
+//    count();
+//    auto other = count;        // a lambda can be copied
+//    count();
+//    return other();
+inline constexpr int answer6{-99};
+
+// 7. int a{1};
+//    int b{1};
+//    auto f = [a, &b] { return a * 10 + b; };
+//    a = 7;
+//    b = 7;
+//    return f();
+inline constexpr int answer7{-99};
+-- exercises/03_functions/07_quiz_captures/quiz_captures_test.cpp --
+#include "quiz_captures.hpp"
+
+#include <doctest/doctest.h>
+
+static int puzzle1() {
+    int x{1};
+    auto f = [x] { return x; };
+    x = 5;
+    return f();
+}
+
+static int puzzle2() {
+    int x{1};
+    auto f = [&x] { return x; };
+    x = 5;
+    return f();
+}
+
+static int puzzle3() {
+    int x{10};
+    auto f = [&x](int n) { x += n; };
+    f(1);
+    f(2);
+    return x;
+}
+
+static int puzzle4() {
+    int x{10};
+    auto f = [x](int n) mutable { x += n; return x; };
+    f(1);
+    f(2);
+    return x;
+}
+
+static int puzzle5() {
+    int x{10};
+    auto f = [x](int n) mutable { x += n; return x; };
+    f(1);
+    return f(2);
+}
+
+static int puzzle6() {
+    int x{0};
+    auto count = [x]() mutable { return ++x; };
+    count();
+    count();
+    auto other = count;
+    count();
+    return other();
+}
+
+static int puzzle7() {
+    int a{1};
+    int b{1};
+    auto f = [a, &b] { return a * 10 + b; };
+    a = 7;
+    b = 7;
+    return f();
+}
+
+TEST_CASE("question 1") {
+    if (answer1 != puzzle1()) FAIL_CHECK("question 1: wrong, think about when the copy is made");
+}
+
+TEST_CASE("question 2") {
+    if (answer2 != puzzle2()) FAIL_CHECK("question 2: wrong, think about what changes with the &");
+}
+
+TEST_CASE("question 3") {
+    if (answer3 != puzzle3()) FAIL_CHECK("question 3: wrong, think about which x the lambda adds to");
+}
+
+TEST_CASE("question 4") {
+    if (answer4 != puzzle4()) FAIL_CHECK("question 4: wrong, think about whose x is returned in the last line");
+}
+
+TEST_CASE("question 5") {
+    if (answer5 != puzzle5()) FAIL_CHECK("question 5: wrong, think about what the lambda remembers from the first call");
+}
+
+TEST_CASE("question 6") {
+    if (answer6 != puzzle6()) FAIL_CHECK("question 6: wrong, think about how far `count` had got when it was copied, and whether the two share anything");
+}
+
+TEST_CASE("question 7") {
+    if (answer7 != puzzle7()) FAIL_CHECK("question 7: wrong, treat a and b separately: one is a copy, one is the original");
+}
+-- exercises/03_functions/08_higher_order/higher_order.hpp --
+// higher_order: Functions that make functions
+//
+// A function can take other functions as arguments, and it can return one. The type for
+// "any function with these parameters and this result" is std::function:
+//
+//     std::function<int(int)> change;            // takes an int, returns an int
+//     change = [](int n) { return n + 1; };
+//     change(4);                                 // 5
+//
+//     void twice(const std::function<void()>& action) { action(); action(); }
+//     twice([] { std::cout << "knock "; });      // knock knock
+//
+// Buttons in a window, plugins, event handlers and undo functions are all built like this.
+//
+// Take care when you return a lambda. The local variables and parameters of your
+// function are gone as soon as it ends. A lambda that still refers to them has a
+// reference to nothing. What a returned lambda needs, it has to own: capture copies.
+//
+// YOUR TASK: write the four functions.
+//
+// Check it:  ./cppling check higher_order
+// Stuck?     ./cppling hint higher_order
+
+#pragma once
+
+#include <functional>
+#include <vector>
+
+// Returns a function that multiplies its argument by `factor`.
+//     auto triple = multiplier(3);    triple(5) is 15
+inline std::function<int(int)> multiplier(int factor) {
+    // TODO
+    return {};
+}
+
+// Returns a function that first applies `first`, and then `second` to the result.
+//     chain(add_one, triple)(4) is 15
+inline std::function<int(int)> chain(std::function<int(int)> first, std::function<int(int)> second) {
+    // TODO
+    return {};
+}
+
+// Returns a function that counts: 1 on the first call, then 2, then 3. Every counter
+// counts for itself.
+inline std::function<int()> make_counter() {
+    // TODO
+    return {};
+}
+
+// Returns a new list with only those numbers for which `keep` returns true, in the same
+// order. (kept.push_back(n) adds n to the end of a list.)
+inline std::vector<int> filter(const std::vector<int>& numbers, const std::function<bool(int)>& keep) {
+    std::vector<int> kept;
+    // TODO
+    return kept;
+}
+-- exercises/03_functions/08_higher_order/higher_order_test.cpp --
+#include "higher_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+static std::string show(const std::vector<int>& numbers) {
+    std::string text;
+    for (int n : numbers) text += std::to_string(n) + " ";
+    return text;
+}
+
+#define REQUIRE_FUNCTION(f) REQUIRE_MESSAGE(static_cast<bool>(f), "an empty std::function came back, nothing is in it")
+
+TEST_CASE("multiplier returns a function that multiplies") {
+    const auto triple = multiplier(3);
+    REQUIRE_FUNCTION(triple);
+    CHECK(triple(5) == 15);
+    CHECK(triple(-2) == -6);
+}
+
+TEST_CASE("two multipliers don't get in each other's way") {
+    const auto twice = multiplier(2);
+    const auto tenfold = multiplier(10);
+    REQUIRE_FUNCTION(twice);
+    REQUIRE_FUNCTION(tenfold);
+    CHECK(twice(7) == 14);
+    CHECK(tenfold(7) == 70);
+    CHECK(twice(8) == 16);
+}
+
+TEST_CASE("chain applies the first function first") {
+    const auto add_one = [](int n) { return n + 1; };
+    const auto triple = [](int n) { return n * 3; };
+    const auto add_then_triple = chain(add_one, triple);
+    const auto triple_then_add = chain(triple, add_one);
+    REQUIRE_FUNCTION(add_then_triple);
+    REQUIRE_FUNCTION(triple_then_add);
+    CHECK_MESSAGE(add_then_triple(4) == 15, "4 + 1 is 5, times 3 is 15");
+    CHECK_MESSAGE(triple_then_add(4) == 13, "4 times 3 is 12, plus 1 is 13");
+}
+
+TEST_CASE("a chain can be part of another chain") {
+    const auto add_one = [](int n) { return n + 1; };
+    const auto add_two = chain(add_one, add_one);
+    REQUIRE_FUNCTION(add_two);
+    const auto add_four = chain(add_two, add_two);
+    REQUIRE_FUNCTION(add_four);
+    CHECK(add_four(10) == 14);
+}
+
+TEST_CASE("a counter remembers how often it was called") {
+    const auto count = make_counter();
+    REQUIRE_FUNCTION(count);
+    CHECK(count() == 1);
+    CHECK(count() == 2);
+    CHECK(count() == 3);
+}
+
+TEST_CASE("every counter counts for itself") {
+    const auto a = make_counter();
+    REQUIRE_FUNCTION(a);
+    a();
+    a();
+    const auto b = make_counter();
+    CHECK_MESSAGE(b() == 1, "a new counter starts at 1");
+    CHECK_MESSAGE(a() == 3, "and the old one goes on where it was");
+}
+
+TEST_CASE("filter keeps what the function wants") {
+    CHECK(show(filter({1, 2, 3, 4, 5, 6}, [](int n) { return n % 2 == 0; })) == "2 4 6 ");
+    int limit{3};
+    CHECK(show(filter({5, 1, 4, 3}, [limit](int n) { return n > limit; })) == "5 4 ");
+}
+
+TEST_CASE("filter can keep nothing or everything") {
+    CHECK(show(filter({1, 2}, [](int) { return false; })) == "");
+    CHECK(show(filter({1, 2}, [](int) { return true; })) == "1 2 ");
+    CHECK(show(filter({}, [](int) { return true; })) == "");
+}
+-- exercises/03_functions/09_headers/headers_test.cpp --
+#include <doctest/doctest.h>
+
+#include "temperature.hpp"
+#include "weather.hpp"
+
+TEST_CASE("Celsius to Fahrenheit") {
+    CHECK(to_fahrenheit(0) == doctest::Approx(32));
+    CHECK(to_fahrenheit(100) == doctest::Approx(212));
+    CHECK(to_fahrenheit(36.6) == doctest::Approx(97.88));
+}
+
+TEST_CASE("Fahrenheit to Celsius") {
+    CHECK(to_celsius(32) == doctest::Approx(0));
+    CHECK(to_celsius(212) == doctest::Approx(100));
+    CHECK_MESSAGE(to_celsius(97.88) == doctest::Approx(36.6), "the fraction of the temperature must not get lost");
+}
+
+TEST_CASE("water freezes at 0 degrees Celsius") {
+    CHECK(is_freezing(-3));
+    CHECK(is_freezing(0));
+    CHECK_FALSE(is_freezing(0.5));
+}
+
+TEST_CASE("the weather uses the library too") {
+    CHECK(forecast(-3) == "-3 C, icy");
+    CHECK(forecast(20) == "20 C, fine");
+}
+-- exercises/03_functions/09_headers/temperature.cpp --
+#include "temperature.hpp"
+
+double to_fahrenheit(double celsius) {
+    return celsius * 9 / 5 + 32;
+}
+
+double to_celsius(int fahrenheit) {
+    return (fahrenheit - 32) * 5 / 9;
+}
+-- exercises/03_functions/09_headers/temperature.hpp --
+// headers: Announce here, build there
+//
+// Larger programs consist of many .cpp files. Each one is compiled on its own, and in the
+// end the linker joins the pieces. To call a function from another file, a file only has
+// to know what it looks like. That is a declaration, and it goes into a header:
+//
+//     // greeting.hpp                          // greeting.cpp
+//     #pragma once                             #include "greeting.hpp"
+//     std::string greet(int hour);             std::string greet(int hour) { ... }
+//         ^ declaration, ends with ;               ^ definition, has a body { }
+//
+// #include copies the header into the file. That leads to three rules:
+//   1. A header starts with #pragma once. Without it, a header that arrives twice in the
+//      same file declares everything twice.
+//   2. A function may be defined only once in the whole program. A body in a header would
+//      end up in each .cpp file that includes it: "multiple definition". (`inline` lifts
+//      this rule. So far, all our functions were in headers, so they needed it.)
+//   3. Declaration and definition must agree on the name and the types. Otherwise they are
+//      two different functions, and the linker reports an "undefined reference".
+//
+// YOUR TASK: this small library breaks each of the rules once. Repair temperature.hpp and
+// temperature.cpp. All temperatures are doubles. In the end, the header contains only the
+// constant and declarations, no bodies, and there is no `inline` in front of a function.
+//
+// Check it:  ./cppling check headers
+// Stuck?     ./cppling hint headers
+
+inline constexpr double freezing_point{0.0};  // of water, in degrees Celsius
+
+double to_fahrenheit(double celsius);
+double to_celsius(double fahrenheit);
+
+bool is_freezing(double celsius) {
+    return celsius <= freezing_point;
+}
+-- exercises/03_functions/09_headers/weather.cpp --
+#include "weather.hpp"
+
+#include <format>
+
+#include "temperature.hpp"
+
+std::string forecast(int celsius) {
+    return std::format("{} C, {}", celsius, is_freezing(celsius) ? "icy" : "fine");
+}
+-- exercises/03_functions/09_headers/weather.hpp --
+#pragma once
+
+#include <string>
+
+#include "temperature.hpp"
+
+// A second part of the program, which uses your library. Don't change it.
+
+// "-3 C, icy" or "20 C, fine"
+std::string forecast(int celsius);
+-- exercises/03_functions/10_calculator/calculator.cpp --
+// The explanation and the plan are in calculator.hpp. Write your code here.
+
+#include "calculator.hpp"
+
+#include <format>
+#include <sstream>
+
+Result apply(double left, char op, double right) {
+    // TODO
+    return {};
+}
+
+Result calculate(const std::string& line) {
+    // TODO
+    return {};
+}
+
+std::string show(double value, int digits) {
+    // TODO
+    return "";
+}
+
+std::string show(const Result& result) {
+    // TODO
+    return "";
+}
+
+std::vector<double> table(const std::function<double(double)>& f, int from, int to, int step) {
+    // TODO
+    return {};
+}
+-- exercises/03_functions/10_calculator/calculator.hpp --
+// calculator: Checkpoint: the pocket calculator
+//
+// This project uses the whole chapter: structs as results, overloads, default arguments,
+// references and functions as arguments. The header is finished. It tells you what each
+// function has to do, and so it is the plan for your work in calculator.cpp.
+//
+// Reading a calculation such as "2 + 3" from a text works like reading from std::cin:
+//
+//     std::istringstream in{"7 apples"};
+//     int n{0};
+//     std::string word;
+//     in >> n >> word;            // 7 and "apples"
+//     if (in >> n) { ... }        // a reading works as a condition: false if it failed
+//
+// YOUR TASK: write the five functions in calculator.cpp, from top to bottom. The later
+// ones can use the earlier ones. Don't change this header.
+//
+// Check it:  ./cppling check calculator
+// Stuck?     ./cppling hint calculator
+
+#pragma once
+
+#include <functional>
+#include <string>
+#include <vector>
+
+// The result of a calculation. If ok is false, it went wrong, and value is 0.
+struct Result {
+    bool ok{false};
+    double value{0.0};
+};
+
+// Calculates `left op right` for the operators + - * and /.
+// Not ok: any other operator, and dividing by 0.
+Result apply(double left, char op, double right);
+
+// Calculates a whole line, such as "2 + 3 * 4". Numbers and operators are separated by
+// spaces. Like a cheap pocket calculator it goes strictly from left to right, so this
+// example gives 20.
+// A single number is a valid calculation. Not ok: an empty text, a calculation that ends
+// with an operator ("3 +"), something that isn't a number ("3 + x"), and every step
+// that isn't ok.
+Result calculate(const std::string& line);
+
+// A number as text, rounded to `digits` digits after the point: show(2.5) is "2.50",
+// show(7.0, 0) is "7" and show(1.0, 3) is "1.000".
+// (In a format pattern, the number of digits can be a value too: "{:.{}f}" takes first
+// the number and then the digits.)
+std::string show(double value, int digits = 2);
+
+// "= 2.50" if the calculation is ok, otherwise "error".
+std::string show(const Result& result);
+
+// Calls f with from, from + step, from + 2 * step and so on, as long as the number is not
+// greater than `to`, and collects what f returns. step is at least 1.
+//     table(square, 1, 4) is {1, 4, 9, 16}
+//     table(square, 0, 5, 2) is {0, 4, 16}
+std::vector<double> table(const std::function<double(double)>& f, int from, int to, int step = 1);
+-- exercises/03_functions/10_calculator/calculator_test.cpp --
+#include "calculator.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+static void check_apply(double left, char op, double right, double expected) {
+    const std::string calculation = std::to_string(left) + " " + op + " " + std::to_string(right);
+    CAPTURE(calculation);
+    const Result r = apply(left, op, right);
+    CHECK_MESSAGE(r.ok, "this is a valid calculation, so ok should be true");
+    CHECK(r.value == doctest::Approx(expected));
+}
+
+TEST_CASE("apply knows four operators") {
+    check_apply(2, '+', 3, 5);
+    check_apply(2, '-', 3, -1);
+    check_apply(2, '*', 3, 6);
+    check_apply(3, '/', 2, 1.5);
+}
+
+TEST_CASE("apply can divide 0, but not divide by 0") {
+    check_apply(0, '/', 5, 0);
+    const Result r = apply(5, '/', 0);
+    CHECK_FALSE_MESSAGE(r.ok, "5 / 0 has no result");
+    CHECK_MESSAGE(r.value == 0, "when a calculation fails, value is 0");
+}
+
+TEST_CASE("apply refuses unknown operators") {
+    CHECK_FALSE(apply(1, '%', 2).ok);
+    CHECK_FALSE(apply(1, 'x', 2).ok);
+}
+
+static void check_line(const std::string& line, double expected) {
+    CAPTURE(line);
+    const Result r = calculate(line);
+    CHECK_MESSAGE(r.ok, "this is a valid calculation, so ok should be true");
+    CHECK(r.value == doctest::Approx(expected));
+}
+
+static void check_error(const std::string& line) {
+    CAPTURE(line);
+    const Result r = calculate(line);
+    CHECK_FALSE_MESSAGE(r.ok, "this isn't a valid calculation, so ok should be false");
+    CHECK_MESSAGE(r.value == 0, "when a calculation fails, value is 0");
+}
+
+TEST_CASE("calculate works out simple lines") {
+    check_line("2 + 3", 5);
+    check_line("7.5 / 3", 2.5);
+    check_line("-4 * 2", -8);
+    check_line("42", 42);
+}
+
+TEST_CASE("calculate goes from left to right") {
+    check_line("2 + 3 * 4", 20);
+    check_line("100 / 10 / 5", 2);
+    check_line("10 - 3 - 2 - 1", 4);
+}
+
+TEST_CASE("spaces at the ends don't matter") { check_line("  1 + 1  ", 2); }
+
+TEST_CASE("calculate notices lines that make no sense") {
+    check_error("");
+    check_error("   ");
+    check_error("hello");
+    check_error("3 +");
+    check_error("3 + x");
+    check_error("3 ? 4");
+}
+
+TEST_CASE("one bad step spoils the whole line") {
+    check_error("1 / 0");
+    check_error("8 / 0 + 3");
+    check_error("3 ? 4 + 1");
+}
+
+TEST_CASE("show uses two digits, unless you ask for another number") {
+    CHECK(show(2.5) == "2.50");
+    CHECK(show(0.126) == "0.13");
+    CHECK(show(1.0, 3) == "1.000");
+    CHECK(show(12.75, 1) == "12.8");
+    CHECK(show(7.0, 0) == "7");
+}
+
+TEST_CASE("show knows results too") {
+    CHECK(show(Result{true, 2.5}) == "= 2.50");
+    CHECK(show(Result{true, 0}) == "= 0.00");
+    CHECK(show(Result{}) == "error");
+    CHECK(show(calculate("2 + 3 * 4")) == "= 20.00");
+}
+
+static void check_table(const std::vector<double>& actual, const std::vector<double>& expected) {
+    REQUIRE_MESSAGE(actual.size() == expected.size(), "the table has the wrong number of entries");
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        CHECK(actual[i] == doctest::Approx(expected[i]));
+    }
+}
+
+TEST_CASE("table calls the function for every number") {
+    const auto square = [](double x) { return x * x; };
+    check_table(table(square, 1, 4), {1, 4, 9, 16});
+    check_table(table(square, -1, 1), {1, 0, 1});
+    check_table(table(square, 3, 3), {9});
+}
+
+TEST_CASE("table can take bigger steps and never goes past the end") {
+    const auto square = [](double x) { return x * x; };
+    check_table(table(square, 0, 5, 2), {0, 4, 16});
+    check_table(table(square, 0, 4, 2), {0, 4, 16});
+}
+
+TEST_CASE("a table that ends before it starts is empty") {
+    check_table(table([](double x) { return x; }, 5, 1), {});
+}
+
+TEST_CASE("table and apply work together") {
+    const double rate{1.2};
+    check_table(table([rate](double euros) { return apply(euros, '*', rate).value; }, 10, 30, 10), {12, 24, 36});
+}

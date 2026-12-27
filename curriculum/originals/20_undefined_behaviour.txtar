@@ -1,0 +1,1488 @@
+-- exercises/20_undefined_behaviour/01_ub_quiz/ub_quiz.hpp --
+// ub_quiz: Quiz: defined or undefined?
+//
+// Some mistakes have no defined result in C++. The standard calls this
+// "undefined behaviour" (UB): anything may happen. A crash would be the lucky
+// case. Often the program seems to work, until the day you switch on the
+// optimiser, because the compiler assumes that UB never happens.
+//
+// Other things only look dangerous and are perfectly fine.
+//
+// A trick to find out: at compile time, UB is forbidden. A `constexpr` variable
+// whose calculation has UB doesn't compile. The tests ask your compiler that way:
+//
+//     constexpr int zero = 0;
+//     constexpr int a = 7 / zero;     // error: not a constant expression
+//
+// YOUR TASK: for each line, write Defined or Undefined. An int has 32 bits here.
+// Think first, then check. Guessing works too, but you learn less.
+//
+// Check it:  ./cppling check ub_quiz
+// Stuck?     ./cppling hint ub_quiz
+#pragma once
+
+enum Answer { Todo, Defined, Undefined };
+
+// 1. int x = INT_MAX;       x + 1
+constexpr Answer answer_1 = Todo;
+
+// 2. unsigned x = UINT_MAX; x + 1
+constexpr Answer answer_2 = Todo;
+
+// 3. int bits = 32;         1 << bits
+constexpr Answer answer_3 = Todo;
+
+// 4. int x = INT_MIN;       x / -1
+constexpr Answer answer_4 = Todo;
+
+// 5. int x = -8;            x >> 1
+constexpr Answer answer_5 = Todo;
+
+// 6. int a[3] = {1, 2, 3};  int* p = a + 3;   (p is only compared, never read)
+constexpr Answer answer_6 = Todo;
+
+// 7. int a[3] = {1, 2, 3};  int* p = a + 3;   *p
+constexpr Answer answer_7 = Todo;
+
+// 8. int x;                 return x;
+constexpr Answer answer_8 = Todo;
+
+// 9. int x = 300;           static_cast<signed char>(x)
+constexpr Answer answer_9 = Todo;
+
+// 10. double x = 1e20;      static_cast<int>(x)
+constexpr Answer answer_10 = Todo;
+-- exercises/20_undefined_behaviour/01_ub_quiz/ub_quiz_test.cpp --
+#include "ub_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <climits>
+#include <type_traits>
+
+// True if F() can be calculated at compile time, which means: without UB.
+template <auto F>
+concept calculable = requires { typename std::bool_constant<(static_cast<void>(F()), true)>; };
+
+template <auto F>
+constexpr Answer truth = calculable<F> ? Defined : Undefined;
+
+#define QUESTION(n, thought, ...)                                                            \
+    TEST_CASE("question " #n) {                                                              \
+        REQUIRE_MESSAGE(answer_##n != Todo, "question " #n " has no answer yet");              \
+        CHECK_MESSAGE((answer_##n == truth<(__VA_ARGS__)>), "question " #n ": wrong. " thought); \
+    }
+
+QUESTION(1, "Which numbers wrap around: signed or unsigned ones?", [] { int x = INT_MAX; return x + 1; })
+QUESTION(2, "Which numbers wrap around: signed or unsigned ones?", [] { unsigned x = UINT_MAX; return x + 1; })
+QUESTION(3, "How many different positions does an int have? The first one is 0", [] { int bits = 32; return 1 << bits; })
+QUESTION(4, "Calculate it on paper. Does the result fit into an int?", [] { int x = INT_MIN; return x / -1; })
+QUESTION(5, "C++20 settled how negative numbers are stored", [] { int x = -8; return x >> 1; })
+QUESTION(6, "Think of end() of a container", [] { int a[3] = {1, 2, 3}; int* p = a + 3; return p == a; })
+QUESTION(7, "Which elements does the array have?", [] { int a[3] = {1, 2, 3}; int* p = a + 3; return *p; })
+QUESTION(8, "What value would it be?", [] { int x; return x; })
+QUESTION(9, "Conversions between integer types are not calculations. C++20 has a rule for them", [] { int x = 300; return static_cast<signed char>(x); })
+QUESTION(10, "From a floating point number, different rules apply than between integers", [] { double x = 1e20; return static_cast<int>(x); })
+-- exercises/20_undefined_behaviour/02_ub_overflow/ub_overflow.hpp --
+// ub_overflow: Numbers that are too big
+//
+// When a signed calculation leaves its range, that is undefined behaviour. So a
+// check AFTERWARDS comes too late: the compiler may assume that it can't happen,
+// and remove your check. Three ways out:
+//
+//     if (a > INT_MAX - 100) ...              // ask before you calculate
+//     std::int64_t big = std::int64_t{a} * b; // calculate in a larger type
+//     std::uint32_t h = ...;                  // wrapping around is wanted
+//
+// Mind small types: `short * short` is calculated as int, and 1 is an int too.
+//
+// YOUR TASK: these functions work for small numbers. Repair them, so that they
+// are correct for ALL values, without undefined behaviour. The names, the
+// parameters and the results' types stay as they are.
+//
+// Check it:  ./cppling check ub_overflow
+// Stuck?     ./cppling hint ub_overflow
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// The sum, or nothing if it doesn't fit into an int.
+inline std::optional<int> checked_add(int a, int b) {
+    int sum = a + b;
+    if (b > 0 && sum < a) return std::nullopt;
+    if (b < 0 && sum > a) return std::nullopt;
+    return sum;
+}
+
+// The middle between two positions, as a binary search needs it. low <= high.
+inline int middle(int low, int high) { return (low + high) / 2; }
+
+// The distance of x from zero.
+inline unsigned magnitude(int x) { return static_cast<unsigned>(x < 0 ? -x : x); }
+
+// A number in which only this bit is 1. 0 <= bit <= 63.
+inline std::uint64_t only_bit(int bit) { return static_cast<std::uint64_t>(1 << bit); }
+
+// The well-known hash FNV-1a, with 32 bits. It is supposed to wrap around.
+inline std::uint32_t fnv1a(std::string_view text) {
+    int hash = static_cast<int>(2166136261u);
+    for (char c : text) {
+        hash ^= c;
+        hash *= 16777619;
+    }
+    return static_cast<std::uint32_t>(hash);
+}
+-- exercises/20_undefined_behaviour/02_ub_overflow/ub_overflow_test.cpp --
+#include "ub_overflow.hpp"
+
+#include <doctest/doctest.h>
+
+#include <climits>
+#include <cstdint>
+#include <optional>
+
+TEST_CASE("sums that fit") {
+    CHECK(checked_add(2, 3) == 5);
+    CHECK(checked_add(INT_MAX, INT_MIN) == -1);
+    CHECK(checked_add(INT_MAX - 1, 1) == INT_MAX);
+    CHECK(checked_add(INT_MIN + 1, -1) == INT_MIN);
+    CHECK(checked_add(INT_MIN, 0) == INT_MIN);
+}
+
+TEST_CASE("sums that don't fit") {
+    CHECK(checked_add(INT_MAX, 1) == std::nullopt);
+    CHECK(checked_add(1, INT_MAX) == std::nullopt);
+    CHECK(checked_add(INT_MIN, -1) == std::nullopt);
+    CHECK(checked_add(INT_MIN, INT_MIN) == std::nullopt);
+}
+
+TEST_CASE("the middle of two positions") {
+    CHECK(middle(0, 10) == 5);
+    CHECK(middle(3, 4) == 3);
+    CHECK(middle(7, 7) == 7);
+    CHECK(middle(INT_MAX - 2, INT_MAX) == INT_MAX - 1);
+    CHECK(middle(1'500'000'000, 2'000'000'000) == 1'750'000'000);
+}
+
+TEST_CASE("the distance from zero, for every int") {
+    CHECK(magnitude(5) == 5u);
+    CHECK(magnitude(-5) == 5u);
+    CHECK(magnitude(0) == 0u);
+    CHECK(magnitude(INT_MAX) == 2147483647u);
+    CHECK(magnitude(INT_MIN) == 2147483648u);
+}
+
+TEST_CASE("each of the 64 bits") {
+    std::uint64_t expected = 1;
+    for (int bit = 0; bit < 64; ++bit) {
+        CAPTURE(bit);
+        CHECK(only_bit(bit) == expected);
+        expected *= 2;
+    }
+}
+
+TEST_CASE("the hash gives the published values") {
+    CHECK(fnv1a("") == 0x811c9dc5u);
+    CHECK(fnv1a("a") == 0xe40c292cu);
+    CHECK(fnv1a("foobar") == 0xbf9cf968u);
+}
+
+TEST_CASE("the hash doesn't depend on whether char has a sign") {
+    // 2166136261 ^ 0xC3, times the prime, modulo 2^32
+    std::uint64_t expected = ((2166136261ull ^ 0xC3u) * 16777619ull) & 0xFFFFFFFFull;
+    CHECK(fnv1a("\xC3") == expected);
+}
+-- exercises/20_undefined_behaviour/03_ub_lifetime/ub_lifetime.hpp --
+// ub_lifetime: Bug hunt: letters from the dead
+//
+// A reference, a pointer, a string_view, a span, a lambda with [&]: none of
+// them keeps an object alive. They only know where it is, or where it was.
+//
+//     std::string_view v = std::string("temporary");   // v dangles after the ;
+//
+// Before you store or return one of them, ask: who owns the object, and does
+// the owner live longer? AddressSanitizer finds these bugs when the code runs.
+// Its report has the kind of bug, and a list of functions. Look for the first
+// line with a file of yours.
+//
+// YOUR TASK: there are four lifetime bugs in this file, one in each function.
+// Run the check, read the report, repair, and repeat. You may change the types
+// of results if that is the honest solution.
+//
+// Check it:  ./cppling check ub_lifetime
+// Stuck?     ./cppling hint ub_lifetime
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// "Anna" -> "Dear Anna,"
+inline std::string_view greeting(std::string_view name) {
+    std::string text = "Dear ";
+    text += name;
+    text += ",";
+    return text;
+}
+
+// The value for the key, or the fallback if there is none.
+inline const std::string& lookup(const std::map<std::string, std::string>& settings, const std::string& key,
+                                 const std::string& fallback) {
+    auto it = settings.find(key);
+    return it != settings.end() ? it->second : fallback;
+}
+
+// Adds copies of the first word at the end, until there are `count` words.
+inline void fill_with_first(std::vector<std::string>& words, std::size_t count) {
+    const std::string& first = words.front();
+    while (words.size() < count) {
+        std::string copy = first;
+        words.push_back(copy);
+    }
+}
+
+// One function for each name. Calling it gives "Anna has 4 letters".
+inline std::vector<std::function<std::string()>> letter_reports(const std::vector<std::string>& names) {
+    std::vector<std::function<std::string()>> reports;
+    for (const std::string& name : names) {
+        std::string line = name + " has " + std::to_string(name.size()) + " letters";
+        reports.push_back([&] { return line; });
+    }
+    return reports;
+}
+-- exercises/20_undefined_behaviour/03_ub_lifetime/ub_lifetime_test.cpp --
+#include "ub_lifetime.hpp"
+
+#include <doctest/doctest.h>
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+TEST_CASE("a greeting outlives the function that made it") {
+    auto text = greeting("Wilhelmina Alexandrina von Hohenstein");
+    CHECK(text == "Dear Wilhelmina Alexandrina von Hohenstein,");
+    CHECK(greeting("Bo") == "Dear Bo,");
+}
+
+TEST_CASE("looking up settings") {
+    std::map<std::string, std::string> settings{{"colour", "a deep and slightly greenish blue"}};
+    const auto& colour = lookup(settings, "colour", "white");
+    CHECK(colour == "a deep and slightly greenish blue");
+
+    const auto& font = lookup(settings, "font", "a fallback that is too long for the small buffer");
+    CHECK(font == "a fallback that is too long for the small buffer");
+}
+
+TEST_CASE("filling up with the first word") {
+    std::vector<std::string> words{"supercalifragilisticexpialidocious", "b"};
+    fill_with_first(words, 40);
+    REQUIRE(words.size() == 40);
+    CHECK(words[1] == "b");
+    for (std::size_t i = 2; i < words.size(); ++i) {
+        CAPTURE(i);
+        CHECK(words[i] == "supercalifragilisticexpialidocious");
+    }
+}
+
+TEST_CASE("reports can be asked for later") {
+    std::vector<std::function<std::string()>> reports;
+    {
+        std::vector<std::string> names{"Anna", "Maximiliane-Charlotte Wolfeschlegel"};
+        reports = letter_reports(names);
+    }
+    REQUIRE(reports.size() == 2);
+    CHECK(reports[0]() == "Anna has 4 letters");
+    CHECK(reports[1]() == "Maximiliane-Charlotte Wolfeschlegel has 35 letters");
+    CHECK(reports[0]() == "Anna has 4 letters");
+}
+-- exercises/20_undefined_behaviour/04_ub_bit_cast/ub_bit_cast.hpp --
+// ub_bit_cast: Looking at the bits
+//
+// Files, networks and some clever tricks need the raw bytes of a value. In C,
+// people wrote *(unsigned*)&f. In C++ that is undefined behaviour, twice:
+//
+// - Strict aliasing: the compiler assumes that a float* and an unsigned* never
+//   point to the same memory, and reorders reads and writes accordingly.
+// - Alignment: an int must begin at an address divisible by 4. Some processors
+//   refuse to read it anywhere else.
+//
+// The legal ways: std::bit_cast copies the bits into another type of the same
+// size, std::memcpy copies bytes from anywhere, and shifting builds a number
+// from single bytes, whatever the byte order of your computer is.
+//
+//     auto pattern = std::bit_cast<std::uint64_t>(3.14);
+//
+// YOUR TASK: remove every reinterpret_cast. The first three functions must work
+// at compile time too, where the compiler refuses to look away.
+//
+// Check it:  ./cppling check ub_bit_cast
+// Stuck?     ./cppling hint ub_bit_cast
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+// The 32 bits of a float.
+constexpr std::uint32_t bits_of(float f) { return *reinterpret_cast<const std::uint32_t*>(&f); }
+
+// True if the sign bit (the highest one) is set. -0.0f has it as well.
+constexpr bool has_minus_sign(float f) { return *reinterpret_cast<const std::int32_t*>(&f) < 0; }
+
+// The famous trick from the game Quake III: roughly 1 / sqrt(x), without a
+// division or a root.
+constexpr float fast_inverse_sqrt(float x) {
+    std::uint32_t i = 0x5f3759df - (*reinterpret_cast<std::uint32_t*>(&x) >> 1);
+    float y = *reinterpret_cast<float*>(&i);
+    return y * (1.5f - 0.5f * x * y * y);
+}
+
+// Four bytes from a network packet, the most significant byte first. The
+// caller guarantees offset + 4 <= packet.size().
+inline std::uint32_t read_u32_big_endian(std::span<const std::byte> packet, std::size_t offset) {
+    std::uint32_t raw = *reinterpret_cast<const std::uint32_t*>(packet.data() + offset);
+    return std::byteswap(raw);
+}
+-- exercises/20_undefined_behaviour/04_ub_bit_cast/ub_bit_cast_test.cpp --
+#include "ub_bit_cast.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+// The compiler calculates these. With undefined behaviour it says no.
+constexpr std::uint32_t one = bits_of(1.0f);
+constexpr bool minus_zero = has_minus_sign(-0.0f);
+constexpr float half = fast_inverse_sqrt(4.0f);
+
+TEST_CASE("the bits of a float") {
+    CHECK(one == 0x3f800000u);
+    CHECK(bits_of(0.0f) == 0u);
+    CHECK(bits_of(-2.0f) == 0xc0000000u);
+}
+
+TEST_CASE("the sign, even of zero") {
+    CHECK(minus_zero);
+    CHECK_FALSE(has_minus_sign(0.0f));
+    CHECK(has_minus_sign(-1e-30f));
+    CHECK_FALSE(has_minus_sign(1e30f));
+}
+
+TEST_CASE("the fast inverse square root is nearly right") {
+    CHECK(half == doctest::Approx(0.5).epsilon(0.002));
+    CHECK(fast_inverse_sqrt(100.0f) == doctest::Approx(0.1).epsilon(0.002));
+    CHECK(fast_inverse_sqrt(0.25f) == doctest::Approx(2.0).epsilon(0.002));
+}
+
+TEST_CASE("numbers at any place in a packet") {
+    alignas(8) std::array<std::byte, 8> packet{std::byte{0x12}, std::byte{0x34}, std::byte{0x56}, std::byte{0x78},
+                                               std::byte{0x9a}, std::byte{0xbc}, std::byte{0xde}, std::byte{0xf0}};
+    CHECK(read_u32_big_endian(packet, 0) == 0x12345678u);
+    CHECK(read_u32_big_endian(packet, 1) == 0x3456789au);
+    CHECK(read_u32_big_endian(packet, 3) == 0x789abcdeu);
+    CHECK(read_u32_big_endian(packet, 4) == 0x9abcdef0u);
+}
+-- exercises/20_undefined_behaviour/05_ub_uninitialised/ub_uninitialised.hpp --
+// ub_uninitialised: Bug hunt: the ghost in the memory
+//
+// `int x;` in a function has no value. Not zero: whatever was there before.
+// Members of a class have the same problem. A fresh program mostly finds
+// zeros in its memory, so everything looks fine, and after an hour of work
+// strange things happen. "Works on my computer" often means this.
+//
+// The best cure is a value right at the declaration of the member. Then no
+// constructor can forget it:
+//
+//     struct Lamp {
+//         int brightness = 100;
+//         bool on = false;
+//     };
+//
+// Tools: Clang's MemorySanitizer and valgrind find reads of such values.
+// The tests here fill the memory with rubbish before they create an object.
+//
+// YOUR TASK: give everything a proper start. The comments say which one.
+//
+// Check it:  ./cppling check ub_uninitialised
+// Stuck?     ./cppling hint ub_uninitialised
+#pragma once
+
+#include <array>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+// A player starts at position 0/0 with 3 lives and can be seen.
+struct Player {
+    double x;
+    double y;
+    int lives;
+    bool visible;
+};
+
+// A new timer has all its time left and isn't running.
+class Timer {
+public:
+    explicit Timer(int seconds) : seconds_(seconds) {}
+
+    int left() const { return left_; }
+    bool running() const { return running_; }
+    void start() { running_ = true; }
+    void tick() {
+        if (running_ && left_ > 0) --left_;
+    }
+    void reset() {
+        left_ = seconds_;
+        running_ = false;
+    }
+
+private:
+    int seconds_;
+    int left_;
+    bool running_;
+};
+
+// Counts dice results. All counts start at 0.
+struct DiceStatistics {
+    std::array<int, 6> counts;
+
+    void add(int dots) { ++counts[static_cast<std::size_t>(dots - 1)]; }
+};
+
+// How often each letter from a to z occurs in the text.
+inline std::vector<int> count_letters(std::string_view text) {
+    auto counts = std::make_unique_for_overwrite<int[]>(26);
+    for (char c : text)
+        if (c >= 'a' && c <= 'z') ++counts[static_cast<std::size_t>(c - 'a')];
+    return std::vector<int>(counts.get(), counts.get() + 26);
+}
+-- exercises/20_undefined_behaviour/05_ub_uninitialised/ub_uninitialised_test.cpp --
+#include "ub_uninitialised.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstring>
+#include <memory>
+#include <new>
+#include <utility>
+#include <vector>
+
+// Memory that was used before: every byte is rubbish.
+template <class T>
+struct UsedMemory {
+    alignas(T) unsigned char bytes[sizeof(T)];
+    UsedMemory() { std::memset(bytes, 0x5A, sizeof bytes); }
+};
+
+TEST_CASE("a new player, in memory that was used before") {
+    UsedMemory<Player> memory;
+    auto* player = ::new (memory.bytes) Player;
+    CHECK(player->x == 0);
+    CHECK(player->y == 0);
+    CHECK(player->lives == 3);
+    CHECK_MESSAGE(*reinterpret_cast<unsigned char*>(&player->visible) == 1, "visible is neither true nor false, but rubbish");
+}
+
+TEST_CASE("a new timer, in memory that was used before") {
+    UsedMemory<Timer> memory;
+    auto* timer = ::new (memory.bytes) Timer(3);
+    CHECK(timer->left() == 3);
+    timer->start();
+    timer->tick();
+    CHECK(timer->left() == 2);
+    timer->reset();
+    CHECK(timer->left() == 3);
+}
+
+TEST_CASE("a timer that nobody started stands still") {
+    UsedMemory<Timer> memory;
+    auto* timer = ::new (memory.bytes) Timer(3);
+    timer->tick();
+    timer->tick();
+    CHECK(timer->left() == 3);
+    CHECK_FALSE(timer->running());
+}
+
+TEST_CASE("dice statistics start with zeros") {
+    UsedMemory<DiceStatistics> memory;
+    auto* dice = ::new (memory.bytes) DiceStatistics;
+    dice->add(6);
+    dice->add(6);
+    CHECK(dice->counts[0] == 0);
+    CHECK(dice->counts[5] == 2);
+}
+
+TEST_CASE("counting letters") {
+    std::vector<int> counts = count_letters("abba");
+    REQUIRE(counts.size() == 26);
+    CHECK(counts[0] == 2);
+    CHECK(counts[1] == 2);
+    CHECK(counts[25] == 0);
+}
+-- exercises/20_undefined_behaviour/06_ub_evaluation_order/ub_evaluation_order.hpp --
+// ub_evaluation_order: Bug hunt: who goes first?
+//
+// `f() + g() * h()` multiplies before it adds, but which of the three functions
+// RUNS first is a different question. C++ promises less than most people think:
+//
+//     a && b,  a || b,  c ? x : y     left first, the rest only if needed
+//     T{a(), b()}                     with braces: left to right
+//     x = y,  x += y                  the RIGHT side first (since C++17)
+//     f(a(), b())  or  T(a(), b())    in any order! GCC and Clang differ
+//
+// So a line should not change something and use it as well. Split it up:
+// a variable with a good name costs nothing.
+//
+// YOUR TASK: each function has a line that relies on the wrong order. Find
+// it, and make the order visible.
+//
+// Check it:  ./cppling check ub_evaluation_order
+// Stuck?     ./cppling hint ub_evaluation_order
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+struct TicketMachine {
+    int next = 1;
+    int take() { return next++; }
+};
+
+struct Booking {
+    int adult;
+    int child;
+    Booking(int adult_ticket, int child_ticket) : adult(adult_ticket), child(child_ticket) {}
+};
+
+// The adult draws a ticket first, then the child.
+inline Booking book(TicketMachine& machine) { return Booking(machine.take(), machine.take()); }
+
+// Every new name gets the next number: 1, 2, 3... Known names keep theirs.
+inline int number_of(std::map<std::string, int>& numbers, const std::string& name) {
+    if (!numbers.contains(name)) numbers[name] = static_cast<int>(numbers.size());
+    return numbers[name];
+}
+
+// Moves everything one place to the left. The first value disappears, and the
+// last place becomes 0.
+inline void shift_left(std::vector<int>& values) {
+    std::size_t i = 0;
+    while (i + 1 < values.size()) values[i] = values[++i];
+    if (!values.empty()) values.back() = 0;
+}
+
+// Saves all documents, even when one of them fails. True if all worked.
+inline bool save_all(const std::vector<std::function<bool()>>& documents) {
+    bool ok = true;
+    for (const auto& save : documents) ok = ok && save();
+    return ok;
+}
+-- exercises/20_undefined_behaviour/06_ub_evaluation_order/ub_evaluation_order_test.cpp --
+#include "ub_evaluation_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+TEST_CASE("the adult has the lower ticket") {
+    TicketMachine machine;
+    Booking first = book(machine);
+    CHECK(first.adult == 1);
+    CHECK(first.child == 2);
+    CHECK(book(machine).adult == 3);
+}
+
+TEST_CASE("names are numbered from 1") {
+    std::map<std::string, int> numbers;
+    CHECK(number_of(numbers, "Kim") == 1);
+    CHECK(number_of(numbers, "Ali") == 2);
+    CHECK(number_of(numbers, "Kim") == 1);
+    CHECK(number_of(numbers, "Zoe") == 3);
+}
+
+TEST_CASE("everything moves to the left") {
+    std::vector<int> values{1, 2, 3, 4};
+    shift_left(values);
+    CHECK(values == std::vector<int>{2, 3, 4, 0});
+    std::vector<int> one{7};
+    shift_left(one);
+    CHECK(one == std::vector<int>{0});
+    std::vector<int> none;
+    shift_left(none);
+    CHECK(none.empty());
+}
+
+TEST_CASE("one failure doesn't stop the others from being saved") {
+    int saved = 0;
+    auto good = [&] { ++saved; return true; };
+    auto bad = [] { return false; };
+    CHECK(save_all({good, good}));
+    CHECK(saved == 2);
+    CHECK_FALSE(save_all({good, bad, good, good}));
+    CHECK_MESSAGE(saved == 5, "three more documents could have been saved");
+    CHECK(save_all({}));
+}
+-- exercises/20_undefined_behaviour/07_crash_reports/crash_reports.hpp --
+// crash_reports: Quiz: read the crash report
+//
+// Beginners see fifty lines of rubbish and close the window. Professionals
+// read three of them. A report by AddressSanitizer says:
+//
+//     1. the kind of bug, in the first line
+//     2. where the bad read or write happened: a list of calls ("stack trace").
+//        #0 is the innermost function, below it stands who called it.
+//     3. where the memory came from, and where it was freed
+//
+// The debugger gdb shows the same list after a crash with the command `bt`
+// (backtrace), and even the values of the parameters. The innermost calls are
+// often not your code. Go down until you meet a file you know, then ask at
+// each step: was this value already wrong when it arrived?
+//
+// YOUR TASK: open reports.hpp. It has three short programs and their real
+// reports. Answer the questions here, with numbers.
+//
+// Check it:  ./cppling check crash_reports
+// Stuck?     ./cppling hint crash_reports
+#pragma once
+
+// --- Report 1: inbox.cpp, heap-use-after-free ---
+// Which line of inbox.cpp read the dead memory?
+constexpr int read_in_line = 0;
+// Which line of main() caused the memory to be freed?
+constexpr int freed_by_main_in_line = 0;
+// How many bytes did the freed block have?
+constexpr int freed_bytes = 0;
+
+// --- Report 2: week.cpp, stack-buffer-overflow ---
+// Which line of week.cpp read too far?
+constexpr int overflow_in_line = 0;
+// How many bytes does the array `hours` have? (Its place is [from, to).)
+constexpr int array_bytes = 0;
+// Which value did i have at that moment? (An int has 4 bytes.)
+constexpr int value_of_i = 0;
+
+// --- Report 3: shop.cpp in gdb, segmentation fault ---
+// What is the number of the innermost frame that is code from shop.cpp?
+constexpr int first_own_frame = -1;
+// The null pointer is only passed on by some functions. What is the number of
+// the frame in which it was created?
+constexpr int guilty_frame = -1;
+-- exercises/20_undefined_behaviour/07_crash_reports/crash_reports_test.cpp --
+#include "crash_reports.hpp"
+
+#include <doctest/doctest.h>
+
+#include <regex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "reports.hpp"
+
+// The tests don't contain the answers. They find them in the reports, the same
+// way as you do.
+namespace {
+
+std::string after(std::string_view text, std::string_view mark) {
+    auto at = text.find(mark);
+    return at == std::string_view::npos ? "" : std::string(text.substr(at));
+}
+
+// The number that the first group of the pattern finds.
+int number(const std::string& text, const char* pattern) {
+    std::smatch m;
+    return std::regex_search(text, m, std::regex(pattern)) ? std::stoi(m[1]) : -999;
+}
+
+}  // namespace
+
+TEST_CASE("report 1: memory that was already freed") {
+    std::string report(report_1);
+    CHECK_MESSAGE((read_in_line == number(after(report, "READ of size"), R"(#0 .*inbox\.cpp:(\d+))")),
+                  "question 1: wrong. Look at frame #0 below 'READ of size'");
+    CHECK_MESSAGE((freed_by_main_in_line == number(after(report, "freed by"), R"(in main .*inbox\.cpp:(\d+))")),
+                  "question 2: wrong. The list below 'freed by' ends in main");
+    CHECK_MESSAGE((freed_bytes == number(report, R"((\d+)-byte region)")),
+                  "question 3: wrong. The report describes the region it lies in");
+}
+
+TEST_CASE("report 2: one step too far") {
+    std::string report(report_2);
+    int from = number(report, R"(\[(\d+), \d+\) 'hours')");
+    int to = number(report, R"(\[\d+, (\d+)\) 'hours')");
+    int access = number(report, R"(Memory access at offset (\d+))");
+    CHECK_MESSAGE((overflow_in_line == number(report, R"(#0 .*week\.cpp:(\d+))")),
+                  "question 1: wrong. Look at frame #0 of the first list");
+    CHECK_MESSAGE((array_bytes == to - from), "question 2: wrong. Subtract the two numbers in front of 'hours'");
+    CHECK_MESSAGE((value_of_i == (access - from) / 4),
+                  "question 3: wrong. How far from the start of the array was the access, in ints?");
+}
+
+TEST_CASE("report 3: a null pointer on a journey") {
+    std::string report(report_3);
+    int own = -1;
+    int receiver = -1;  // the outermost frame that received a null pointer
+    std::regex frame(R"(#(\d+) +.*\((.*)\) at (\S+):)");
+    for (std::sregex_iterator it(report.begin(), report.end(), frame), end; it != end; ++it) {
+        int n = std::stoi((*it)[1]);
+        if (own < 0 && (*it)[3] == "shop.cpp") own = n;
+        if ((*it)[2].str().find("=0x0") != std::string::npos) receiver = n;
+    }
+    CHECK_MESSAGE((first_own_frame == own), "question 1: wrong. Go down from #0 until the file is shop.cpp");
+    CHECK_MESSAGE((guilty_frame == receiver + 1),
+                  "question 2: wrong. A function with the parameter 0x0 only received it. Who called with it first?");
+}
+-- exercises/20_undefined_behaviour/07_crash_reports/reports.hpp --
+// Three programs and their reports. Nothing to change here: read, and write
+// your answers into crash_reports.hpp. (Only some boring lines about the
+// inside of the standard library were left out.)
+#pragma once
+
+#include <string_view>
+
+// ===== 1: inbox.cpp =====
+
+inline constexpr std::string_view program_1 = R"(
+  1 | #include <iostream>
+  2 | #include <vector>
+  3 | 
+  4 | struct Inbox {
+  5 |     std::vector<int> ids;
+  6 | 
+  7 |     void receive(int id) {
+  8 |         ids.push_back(id);
+  9 |     }
+ 10 | };
+ 11 | 
+ 12 | void print(const int& id) {
+ 13 |     std::cout << "message " << id << '\n';
+ 14 | }
+ 15 | 
+ 16 | int main() {
+ 17 |     Inbox inbox;
+ 18 |     inbox.receive(100);
+ 19 |     const int& first = inbox.ids.front();
+ 20 |     print(first);
+ 21 |     inbox.receive(200);
+ 22 |     print(first);
+ 23 | }
+)";
+
+inline constexpr std::string_view report_1 = R"!(
+=================================================================
+==11809==ERROR: AddressSanitizer: heap-use-after-free on address 0x502000000010 at pc 0x55e690b0f44d bp 0x7ffd436c8b90 sp 0x7ffd436c8b80
+READ of size 4 at 0x502000000010 thread T0
+    #0 0x55e690b0f44c in print(int const&) inbox.cpp:13
+    #1 0x55e690b0f567 in main inbox.cpp:22
+
+0x502000000010 is located 0 bytes inside of 4-byte region [0x502000000010,0x502000000014)
+freed by thread T0 here:
+    #0 0x7f12d22ff5e8 in operator delete(void*, unsigned long) asan_new_delete.cpp:164
+    #1 0x55e690b101b8 in std::vector<int>::_M_realloc_insert(...) vector.tcc:519
+    #2 0x55e690b0f9d1 in std::vector<int>::push_back(int const&) stl_vector.h:1292
+    #3 0x55e690b0f72e in Inbox::receive(int) inbox.cpp:8
+    #4 0x55e690b0f558 in main inbox.cpp:21
+
+previously allocated by thread T0 here:
+    #0 0x7f12d22fe548 in operator new(unsigned long) asan_new_delete.cpp:95
+    #1 0x55e690b0ff61 in std::vector<int>::_M_realloc_insert(...) vector.tcc:459
+    #2 0x55e690b0f9d1 in std::vector<int>::push_back(int const&) stl_vector.h:1292
+    #3 0x55e690b0f72e in Inbox::receive(int) inbox.cpp:8
+    #4 0x55e690b0f525 in main inbox.cpp:18
+)!";
+
+// ===== 2: week.cpp =====
+
+inline constexpr std::string_view program_2 = R"(
+  1 | #include <iostream>
+  2 | 
+  3 | int sum(const int* values, int count) {
+  4 |     int total = 0;
+  5 |     for (int i = 0; i <= count; ++i)
+  6 |         total += values[i];
+  7 |     return total;
+  8 | }
+  9 | 
+ 10 | int main() {
+ 11 |     int hours[7] = {8, 8, 7, 8, 6, 0, 0};
+ 12 |     std::cout << sum(hours, 7) << '\n';
+ 13 | }
+)";
+
+inline constexpr std::string_view report_2 = R"!(
+=================================================================
+==11820==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7fdb0de0003c at pc 0x5579354e92d8 bp 0x7ffd18184e60 sp 0x7ffd18184e50
+READ of size 4 at 0x7fdb0de0003c thread T0
+    #0 0x5579354e92d7 in sum(int const*, int) week.cpp:6
+    #1 0x5579354e954e in main week.cpp:12
+
+Address 0x7fdb0de0003c is located in stack of thread T0 at offset 60 in frame
+    #0 0x5579354e92fd in main week.cpp:10
+
+  This frame has 1 object(s):
+    [32, 60) 'hours' (line 11) <== Memory access at offset 60 overflows this variable
+)!";
+
+// ===== 3: shop.cpp =====
+
+inline constexpr std::string_view program_3 = R"(
+  1 | #include <cstring>
+  2 | #include <map>
+  3 | #include <string>
+  4 | 
+  5 | std::map<std::string, const char*> labels{{"tea", "Green tea"}};
+  6 | 
+  7 | std::size_t text_width(const char* text) {
+  8 |     return std::strlen(text) + 2;
+  9 | }
+ 10 | 
+ 11 | std::size_t box_width(const char* label, int copies) {
+ 12 |     return text_width(label) * copies;
+ 13 | }
+ 14 | 
+ 15 | std::size_t price_tag(const std::string& item) {
+ 16 |     const char* label = labels[item];
+ 17 |     return box_width(label, 2);
+ 18 | }
+ 19 | 
+ 20 | int main() {
+ 21 |     return price_tag("coffee") > 40;
+ 22 | }
+)";
+
+inline constexpr std::string_view report_3 = R"!(
+Program received signal SIGSEGV, Segmentation fault.
+(gdb) bt
+#0  __strlen_evex () at ../sysdeps/x86_64/multiarch/strlen-evex-base.S:81
+#1  0x00005555555564a5 in text_width (text=0x0) at shop.cpp:8
+#2  0x00005555555564ca in box_width (label=0x0, copies=2) at shop.cpp:12
+#3  0x0000555555556514 in price_tag (item="coffee") at shop.cpp:17
+#4  0x0000555555556562 in main () at shop.cpp:21
+)!";
+-- exercises/20_undefined_behaviour/08_static_analysis/static_analysis.hpp --
+// static_analysis: The compiler warned you
+//
+// A sanitizer needs a test that runs into the bug. Static analysis reads the
+// code without running it, and the first such tool is the compiler itself.
+// Teams switch on many warnings, and turn them into errors, so that nobody can
+// overlook them. This exercise is compiled with, among others:
+//
+//     -Werror=shadow             a variable hides another one
+//     -Werror=conversion         a value may not survive a conversion
+//     -Werror=sign-compare       comparing signed with unsigned numbers
+//     -Werror=parentheses        if (a = b), and similar suspects
+//     -Werror=implicit-fallthrough    a case that runs into the next one
+//     -Werror=non-virtual-dtor   a base class that can't be deleted safely
+//
+// Next steps in real projects: clang-tidy with its hundreds of checks, and
+// CodeQL or Coverity in the CI.
+//
+// YOUR TASK: repair everything the compiler complains about. Behind every
+// message here is a real bug, and the tests check that. So think about what was
+// MEANT: a quick cast makes the compiler silent, and the bug stays.
+//
+// Check it:  ./cppling check static_analysis
+// Stuck?     ./cppling hint static_analysis
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+enum class Level { info, warning, error };
+
+// info: 1 point, warning: 5 points, error: 50 points
+inline int points(Level level) {
+    int result = 0;
+    switch (level) {
+        case Level::info: result = 1; break;
+        case Level::warning: result = 5;
+        case Level::error: result = 50; break;
+    }
+    return result;
+}
+
+// The largest value. The list isn't empty, but all values may be negative.
+inline int largest(const std::vector<int>& values) {
+    int best = values.front();
+    for (int value : values) {
+        if (value > best) {
+            int best = value;
+            (void)best;
+        }
+    }
+    return best;
+}
+
+// Is there a customer with this number?
+inline bool is_customer(const std::vector<int>& numbers, int wanted) {
+    for (int number : numbers)
+        if (number = wanted) return true;
+    return false;
+}
+
+// True if the text has more than `limit` characters. A negative limit means:
+// everything is too long.
+inline bool too_long(const std::string& text, int limit) { return text.size() > limit; }
+
+// The size of a file in whole kilobytes, rounded down. Files can be huge.
+inline std::int64_t kilobytes(std::int64_t bytes) {
+    int whole = bytes / 1024;
+    return whole;
+}
+
+struct Sink {
+    virtual void write(const std::string& line) = 0;
+};
+
+// Counts in `closed` how many files were closed.
+struct FileSink : Sink {
+    explicit FileSink(int& closed) : closed_(closed) {}
+    ~FileSink() { ++closed_; }
+    void write(const std::string&) override {}
+
+private:
+    int& closed_;
+};
+
+inline std::unique_ptr<Sink> open_file(int& closed) { return std::make_unique<FileSink>(closed); }
+-- exercises/20_undefined_behaviour/08_static_analysis/static_analysis_test.cpp --
+#include "static_analysis.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <string>
+
+TEST_CASE("every level has its points") {
+    CHECK(points(Level::info) == 1);
+    CHECK(points(Level::warning) == 5);
+    CHECK(points(Level::error) == 50);
+}
+
+TEST_CASE("the largest value can be anywhere") {
+    CHECK(largest({3}) == 3);
+    CHECK(largest({3, 9, 4}) == 9);
+    CHECK(largest({-5, -2, -7}) == -2);
+}
+
+TEST_CASE("looking for a customer") {
+    CHECK(is_customer({10, 20, 30}, 20));
+    CHECK_FALSE(is_customer({10, 20, 30}, 40));
+    CHECK_FALSE(is_customer({10, 20}, 0));
+    CHECK(is_customer({5, 0}, 0));
+}
+
+TEST_CASE("texts that are too long") {
+    CHECK(too_long("hello", 4));
+    CHECK_FALSE(too_long("hello", 5));
+    CHECK_FALSE(too_long("", 0));
+    CHECK_MESSAGE(too_long("", -1), "with a negative limit everything is too long, even an empty text");
+}
+
+TEST_CASE("the size of a file of 5 terabytes") {
+    CHECK(kilobytes(2047) == 1);
+    CHECK(kilobytes(std::int64_t{5'000'000'000'000}) == 4'882'812'500);
+}
+
+TEST_CASE("a file is closed when its sink is deleted") {
+    int closed = 0;
+    {
+        auto sink = open_file(closed);
+        sink->write("hello");
+        CHECK(closed == 0);
+    }
+    CHECK(closed == 1);
+}
+-- exercises/20_undefined_behaviour/09_contract_checks/contract_checks.hpp --
+// contract_checks: Say what you expect
+//
+// Two kinds of trouble need two kinds of answers. A missing file or a typo by
+// the user is an ERROR: the program must handle it. Calling pop() on an empty
+// queue is a BUG in the calling code, and nobody can handle that sensibly. The
+// best answer is to stop, loudly and at once, before the damage spreads.
+//
+// Such rules are called contracts:
+//     precondition    what the caller must guarantee       expects(...)
+//     postcondition   what the function guarantees         ensures(...)
+//
+// The macro assert() does the same in debug builds. Here we build something
+// better: it knows who called, and the program decides what happens. It uses
+//
+//     void log(std::string text, std::source_location where = std::source_location::current());
+//
+// As a DEFAULT ARGUMENT, current() means the line of the caller. (C++26 brings
+// contracts into the language. The ideas are the same.)
+//
+// YOUR TASK:
+// 1. expects and ensures: if the condition is false, call the handler with a
+//    Violation. If the handler comes back, the program goes on.
+// 2. BoundedQueue: check the contracts in the comments, before any damage is
+//    done. A violation must report the line of the CALLER of push, pop, ...
+//
+// Check it:  ./cppling check contract_checks
+// Stuck?     ./cppling hint contract_checks
+#pragma once
+
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <source_location>
+#include <string>
+#include <vector>
+
+struct Violation {
+    std::string kind;  // "precondition" or "postcondition"
+    std::string rule;  // the text, such as "the queue isn't empty"
+    std::source_location where;
+};
+
+using ViolationHandler = void (*)(const Violation&);
+
+[[noreturn]] inline void print_and_abort(const Violation& v) {
+    std::fprintf(stderr, "%s:%u: %s violated: %s\n", v.where.file_name(), static_cast<unsigned>(v.where.line()),
+                 v.kind.c_str(), v.rule.c_str());
+    std::abort();
+}
+
+// Tests and servers can install another one.
+inline ViolationHandler violation_handler = print_and_abort;
+
+inline void expects(bool condition, const char* rule) {
+    // TODO
+    (void)condition;
+    (void)rule;
+}
+
+inline void ensures(bool condition, const char* rule) {
+    // TODO
+    (void)condition;
+    (void)rule;
+}
+
+// First in, first out, with a fixed capacity. A ring in a vector.
+class BoundedQueue {
+public:
+    // Precondition "the capacity is positive"
+    explicit BoundedQueue(std::size_t capacity) : slots_(capacity) {}
+
+    std::size_t size() const { return size_; }
+    bool full() const { return size_ == slots_.size(); }
+
+    // Precondition "the queue isn't full"
+    // Postcondition "the queue has grown by one"
+    void push(int value) {
+        slots_[(first_ + size_) % slots_.size()] = value;
+        ++size_;
+    }
+
+    // Precondition "the queue isn't empty"
+    int pop() {
+        int value = slots_[first_];
+        first_ = (first_ + 1) % slots_.size();
+        --size_;
+        return value;
+    }
+
+private:
+    std::vector<int> slots_;
+    std::size_t first_ = 0;
+    std::size_t size_ = 0;
+};
+-- exercises/20_undefined_behaviour/09_contract_checks/contract_checks_test.cpp --
+#include "contract_checks.hpp"
+
+#include <doctest/doctest.h>
+
+#include <source_location>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+struct Stopped {
+    Violation violation;
+};
+
+// In tests, a violation throws, so that we can look at it.
+struct ThrowOnViolation {
+    ViolationHandler before = violation_handler;
+    ThrowOnViolation() {
+        violation_handler = [](const Violation& v) { throw Stopped{v}; };
+    }
+    ~ThrowOnViolation() { violation_handler = before; }
+};
+
+template <class F>
+std::vector<Violation> violations(F f) {
+    ThrowOnViolation guard;
+    try {
+        f();
+    } catch (const Stopped& s) {
+        return {s.violation};
+    }
+    return {};
+}
+
+bool is_this_file(const std::source_location& where) {
+    return std::string_view(where.file_name()).ends_with("contract_checks_test.cpp");
+}
+
+}  // namespace
+
+TEST_CASE("a rule that holds does nothing") {
+    CHECK(violations([] { expects(true, "fine"); }).empty());
+    CHECK(violations([] { ensures(true, "fine"); }).empty());
+}
+
+TEST_CASE("a broken rule reaches the handler, with the line of the caller") {
+    auto line = std::source_location::current().line();
+    auto found = violations([] { expects(false, "x is positive"); });  // one line below
+    REQUIRE_MESSAGE(found.size() == 1, "expects(false, ...) didn't call the handler");
+    CHECK(found[0].kind == "precondition");
+    CHECK(found[0].rule == "x is positive");
+    CHECK(is_this_file(found[0].where));
+    CHECK(found[0].where.line() == line + 1);
+
+    found = violations([] { ensures(false, "sorted"); });
+    REQUIRE_MESSAGE(found.size() == 1, "ensures(false, ...) didn't call the handler");
+    CHECK(found[0].kind == "postcondition");
+}
+
+TEST_CASE("if the handler comes back, the program goes on") {
+    static int calls;
+    calls = 0;
+    auto before = violation_handler;
+    violation_handler = [](const Violation&) { ++calls; };
+    expects(false, "one");
+    expects(true, "two");
+    ensures(false, "three");
+    violation_handler = before;
+    CHECK(calls == 2);
+}
+
+TEST_CASE("a queue that is used correctly") {
+    auto found = violations([] {
+        BoundedQueue q(2);
+        q.push(1);
+        q.push(2);
+        CHECK(q.full());
+        CHECK(q.pop() == 1);
+        q.push(3);
+        CHECK(q.pop() == 2);
+        CHECK(q.pop() == 3);
+        CHECK(q.size() == 0);
+    });
+    CHECK_MESSAGE(found.empty(), "correct use was reported as a violation");
+}
+
+TEST_CASE("pop from an empty queue blames the caller") {
+    BoundedQueue q(2);
+    auto line = std::source_location::current().line();
+    auto found = violations([&] { q.pop(); });  // one line below
+    REQUIRE_MESSAGE(found.size() == 1, "pop() accepted an empty queue");
+    CHECK(found[0].kind == "precondition");
+    CHECK(found[0].rule == "the queue isn't empty");
+    CHECK_MESSAGE(is_this_file(found[0].where), "the violation should point to the code that called pop()");
+    CHECK(found[0].where.line() == line + 1);
+    CHECK_MESSAGE(q.size() == 0, "the check came after the damage");
+}
+
+TEST_CASE("push into a full queue blames the caller") {
+    BoundedQueue q(1);
+    q.push(7);
+    auto line = std::source_location::current().line();
+    auto found = violations([&] { q.push(8); });  // one line below
+    REQUIRE_MESSAGE(found.size() == 1, "push() accepted a full queue");
+    CHECK(found[0].rule == "the queue isn't full");
+    CHECK(is_this_file(found[0].where));
+    CHECK(found[0].where.line() == line + 1);
+    CHECK(q.size() == 1);
+    CHECK_MESSAGE(q.pop() == 7, "the check came after the damage");
+}
+
+TEST_CASE("a queue without any room makes no sense") {
+    auto line = std::source_location::current().line();
+    auto found = violations([] { BoundedQueue q(0); });  // one line below
+    REQUIRE_MESSAGE(found.size() == 1, "the constructor accepted the capacity 0");
+    CHECK(found[0].rule == "the capacity is positive");
+    CHECK(is_this_file(found[0].where));
+    CHECK(found[0].where.line() == line + 1);
+}
+-- exercises/20_undefined_behaviour/10_hostile_packets/hostile_packets.hpp --
+// hostile_packets: Checkpoint: a parser that fears nothing
+//
+// Most security holes in C and C++ programs are in code that reads data from
+// strangers: a length that lies, a sum that overflows, a pointer that outlives
+// its buffer. Here you write such code, and the tests play the attacker. They
+// cut packets off, flip bits and send noise, with the sanitizers switched on.
+//
+// A packet from a weather station. Numbers are big-endian (highest byte first):
+//
+//     'W' 'S'   version   count   record ... record   checksum
+//      1   1       1        1                             1       bytes
+//
+//     record:   type   length   payload
+//                1       2      `length` bytes
+//
+//     type 1, name:      the payload is a text, possibly empty. The last one wins.
+//     type 2, reading:   int32 thousandths of a degree, uint32 time. length is 8
+//     other types:       from the future. Skip the payload.
+//
+// The checksum is the sum of all bytes before it, modulo 256.
+//
+// YOUR TASK: write parse and average.
+// - parse reads from front to back and reports the FIRST problem it meets.
+//   Errors are described at enum class PacketError.
+// - The Packet must stay valid when the buffer is gone.
+// - average: the mean of all temperatures in thousandths, rounded toward zero,
+//   and nothing if there are no readings. Also for extreme values.
+//
+// Check it:  ./cppling check hostile_packets
+// Stuck?     ./cppling hint hostile_packets
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+struct Reading {
+    std::int32_t millidegrees = 0;
+    std::uint32_t time = 0;
+    bool operator==(const Reading&) const = default;
+};
+
+struct Packet {
+    std::string name;
+    std::vector<Reading> readings;
+    bool operator==(const Packet&) const = default;
+};
+
+enum class PacketError {
+    truncated,     // the data ends too early, anywhere
+    bad_magic,     // doesn't start with 'W' 'S'
+    bad_version,   // the version isn't 1
+    bad_reading,   // a reading whose length isn't 8
+    trailing,      // more data after the checksum
+    bad_checksum,  // everything is in its place, but the sum is wrong
+};
+
+inline std::expected<Packet, PacketError> parse(std::span<const std::byte> data) {
+    // TODO
+    (void)data;
+    return Packet{};
+}
+
+inline std::optional<std::int32_t> average(const std::vector<Reading>& readings) {
+    // TODO
+    (void)readings;
+    return std::nullopt;
+}
+-- exercises/20_undefined_behaviour/10_hostile_packets/hostile_packets_test.cpp --
+#include "hostile_packets.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Bytes = std::vector<std::uint8_t>;
+
+std::string show(const std::expected<Packet, PacketError>& r) {
+    if (r) return "a packet named '" + r->name + "' with " + std::to_string(r->readings.size()) + " readings";
+    static const char* names[] = {"truncated", "bad_magic", "bad_version", "bad_reading", "trailing", "bad_checksum"};
+    return names[static_cast<int>(r.error())];
+}
+
+// The data lies in a block of exactly the right size, so reading a single byte
+// too far is noticed. The block is gone when this function returns.
+std::expected<Packet, PacketError> feed(const Bytes& bytes) {
+    std::unique_ptr<std::byte[]> block(new std::byte[bytes.size()]);
+    if (!bytes.empty()) std::memcpy(block.get(), bytes.data(), bytes.size());
+    return parse(std::span<const std::byte>(block.get(), bytes.size()));
+}
+
+void fails_with(const Bytes& bytes, PacketError expected) {
+    auto result = feed(bytes);
+    std::string got = show(result), wanted = show(std::unexpected(expected));
+    REQUIRE(got == wanted);
+}
+
+void add_u32(Bytes& b, std::uint32_t v) {
+    for (int shift = 24; shift >= 0; shift -= 8) b.push_back(static_cast<std::uint8_t>(v >> shift));
+}
+
+void add_record(Bytes& b, std::uint8_t type, const Bytes& payload) {
+    b.push_back(type);
+    b.push_back(static_cast<std::uint8_t>(payload.size() >> 8));
+    b.push_back(static_cast<std::uint8_t>(payload.size()));
+    b.insert(b.end(), payload.begin(), payload.end());
+}
+
+void add_reading(Bytes& b, std::int32_t temperature, std::uint32_t time) {
+    Bytes p;
+    add_u32(p, static_cast<std::uint32_t>(temperature));
+    add_u32(p, time);
+    add_record(b, 2, p);
+}
+
+void add_checksum(Bytes& b) {
+    unsigned sum = 0;
+    for (std::uint8_t byte : b) sum += byte;
+    b.push_back(static_cast<std::uint8_t>(sum));
+}
+
+Bytes sample() {
+    Bytes b{'W', 'S', 1, 4};
+    add_record(b, 1, {'R', 'o', 'o', 'f'});
+    add_reading(b, 21500, 1'000);
+    add_record(b, 99, {1, 2, 3});  // a type we don't know
+    add_reading(b, -4250, 4'000'000'000u);
+    add_checksum(b);
+    return b;
+}
+
+}  // namespace
+
+TEST_CASE("a complete packet") {
+    auto result = feed(sample());
+    REQUIRE_MESSAGE(result.has_value(), show(result));
+    CHECK(result->name == "Roof");
+    REQUIRE(result->readings.size() == 2);
+    CHECK(result->readings[0].millidegrees == 21500);
+    CHECK(result->readings[0].time == 1000u);
+    CHECK(result->readings[1].millidegrees == -4250);
+    CHECK(result->readings[1].time == 4'000'000'000u);
+}
+
+TEST_CASE("a packet without records") {
+    Bytes b{'W', 'S', 1, 0};
+    add_checksum(b);
+    auto result = feed(b);
+    REQUIRE_MESSAGE(result.has_value(), show(result));
+    CHECK(*result == Packet{});
+}
+
+TEST_CASE("long names, empty names, and the last one wins") {
+    Bytes b{'W', 'S', 1, 2};
+    add_record(b, 1, {});
+    add_record(b, 1, Bytes(700, 'x'));
+    add_checksum(b);
+    auto result = feed(b);
+    REQUIRE_MESSAGE(result.has_value(), show(result));
+    CHECK(result->name == std::string(700, 'x'));
+}
+
+TEST_CASE("wrong beginnings") {
+    Bytes b = sample();
+    b[0] = 'X';
+    fails_with(b, PacketError::bad_magic);
+    b = sample();
+    b[1] = 's';
+    fails_with(b, PacketError::bad_magic);
+    b = sample();
+    b[2] = 2;
+    fails_with(b, PacketError::bad_version);
+    fails_with({'H', 'T', 'T', 'P'}, PacketError::bad_magic);
+}
+
+TEST_CASE("a packet that is cut off, at every possible place") {
+    Bytes whole = sample();
+    for (std::size_t n = 0; n < whole.size(); ++n) {
+        CAPTURE(n);
+        fails_with(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n)), PacketError::truncated);
+    }
+}
+
+TEST_CASE("a length that lies") {
+    Bytes b{'W', 'S', 1, 1, 1, 0xFF, 0xFF, 'h', 'i'};
+    add_checksum(b);
+    fails_with(b, PacketError::truncated);
+    Bytes unknown{'W', 'S', 1, 1, 77, 0x80, 0x00, 0};
+    fails_with(unknown, PacketError::truncated);
+}
+
+TEST_CASE("a reading with a wrong length") {
+    for (std::size_t length : {0u, 7u, 9u}) {
+        CAPTURE(length);
+        Bytes b{'W', 'S', 1, 1};
+        add_record(b, 2, Bytes(length, 0));
+        add_checksum(b);
+        fails_with(b, PacketError::bad_reading);
+    }
+}
+
+TEST_CASE("too much data, and a wrong checksum") {
+    Bytes b = sample();
+    b.push_back(0);
+    fails_with(b, PacketError::trailing);
+    b = sample();
+    b.back() ^= 1;
+    fails_with(b, PacketError::bad_checksum);
+    b = sample();
+    b[7] = 'r';  // Roof -> roof
+    fails_with(b, PacketError::bad_checksum);
+}
+
+TEST_CASE("no single flipped bit goes unnoticed") {
+    Bytes whole = sample();
+    for (std::size_t i = 0; i < whole.size() * 8; ++i) {
+        CAPTURE(i);
+        Bytes b = whole;
+        b[i / 8] ^= static_cast<std::uint8_t>(1u << (i % 8));
+        REQUIRE_FALSE(feed(b).has_value());
+    }
+}
+
+TEST_CASE("noise is never accepted as something it isn't, and never crashes") {
+    std::mt19937 random(2024);
+    for (int round = 0; round < 20'000; ++round) {
+        Bytes b(random() % 60);
+        for (auto& byte : b) byte = static_cast<std::uint8_t>(random() % 4 == 0 ? random() : random() % 12);
+        if (b.size() > 3 && round % 8 != 0) {
+            b[0] = 'W';
+            b[1] = 'S';
+            b[2] = 1;
+        }
+        if (auto r = feed(b)) CHECK(r->readings.size() <= b.size() / 11);
+    }
+}
+
+TEST_CASE("the average temperature") {
+    CHECK(average({}) == std::nullopt);
+    CHECK(average({{10, 0}, {21, 0}}) == 15);
+    CHECK(average({{-10, 0}, {-21, 0}}) == -15);
+    CHECK(average({{INT32_MAX, 0}, {INT32_MAX, 0}, {INT32_MAX, 0}}) == INT32_MAX);
+    CHECK(average({{INT32_MIN, 0}, {INT32_MIN, 0}}) == INT32_MIN);
+}

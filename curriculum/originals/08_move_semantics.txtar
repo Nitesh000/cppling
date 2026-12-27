@@ -1,0 +1,1697 @@
+-- exercises/08_move_semantics/01_copy_or_move/copy_or_move.hpp --
+// copy_or_move: Quiz: copy or move?
+//
+// Copying a book means printing it again. Moving it means handing it over: fast,
+// but now you don't have it any more. C++ knows both for objects. A class can
+// have a copy constructor and a move constructor:
+//
+//     Book(const Book& other);    // copy: `other` stays as it is
+//     Book(Book&& other);         // move: may take everything out of `other`
+//
+// `Book&&` is an "rvalue reference". It accepts objects that are about to go
+// away: temporaries, and objects you mark with std::move. And here is the
+// surprise: std::move moves NOTHING. It is only a label, "you may take this".
+// The constructor that is chosen because of the label does the work.
+//
+// YOUR TASK: a Probe counts how often it is copied and moved. For each function
+// below, write down how many copies and moves happen during one call. Change
+// only the answers.
+//
+// Check it:  ./cppling check copy_or_move
+// Stuck?     ./cppling hint copy_or_move
+
+#pragma once
+
+#include <utility>
+
+struct Count {
+    int copies;
+    int moves;
+    bool operator==(const Count&) const = default;
+};
+inline Count counted{0, 0};
+
+struct Probe {
+    Probe() = default;
+    Probe(const Probe&) { ++counted.copies; }
+    Probe(Probe&&) noexcept { ++counted.moves; }
+};
+
+// ---------------------------------------------------------------- question 1
+inline void from_a_variable() {
+    Probe a;
+    Probe b = a;
+    (void)b;
+}
+inline constexpr Count answer1{-1, -1};
+
+// ---------------------------------------------------------------- question 2
+inline void with_std_move() {
+    Probe a;
+    Probe b = std::move(a);
+    (void)b;
+}
+inline constexpr Count answer2{-1, -1};
+
+// ---------------------------------------------------------------- question 3
+inline void only_a_reference() {
+    Probe a;
+    Probe&& r = std::move(a);
+    (void)r;
+}
+inline constexpr Count answer3{-1, -1};
+
+// ---------------------------------------------------------------- question 4
+inline void from_a_const() {
+    const Probe a;
+    Probe b = std::move(a);
+    (void)b;
+}
+inline constexpr Count answer4{-1, -1};
+
+// ---------------------------------------------------------------- question 5
+inline Probe make_probe() { return Probe(); }
+
+inline void from_a_function() {
+    Probe a = make_probe();
+    (void)a;
+}
+inline constexpr Count answer5{-1, -1};
+
+// ---------------------------------------------------------------- question 6
+inline void take(Probe p) { (void)p; }
+
+inline void into_a_function() {
+    Probe a;
+    take(a);
+    take(std::move(a));
+    take(Probe());
+}
+inline constexpr Count answer6{-1, -1};
+
+// ---------------------------------------------------------------- question 7
+inline void take_reference(Probe&& p) {
+    Probe mine = p;
+    (void)mine;
+}
+
+inline void through_a_name() {
+    take_reference(Probe());
+}
+inline constexpr Count answer7{-1, -1};
+-- exercises/08_move_semantics/01_copy_or_move/copy_or_move_test.cpp --
+#include "copy_or_move.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+namespace {
+void ask(Count answer, void (*run)(), const std::string& message) {
+    counted = {0, 0};
+    run();
+    const bool right = counted == answer;
+    CHECK_MESSAGE(right, message);
+}
+}  // namespace
+
+TEST_CASE("question 1: from a variable") {
+    ask(answer1, from_a_variable, "question 1: wrong, `a` has a name and nobody gave permission to empty it");
+}
+TEST_CASE("question 2: with std::move") {
+    ask(answer2, with_std_move, "question 2: wrong, which constructor accepts something labelled with std::move?");
+}
+TEST_CASE("question 3: only a reference") {
+    ask(answer3, only_a_reference, "question 3: wrong, how many Probe objects are there in this function?");
+}
+TEST_CASE("question 4: from a const object") {
+    ask(answer4, from_a_const, "question 4: wrong, can anybody take something out of an object that is const?");
+}
+TEST_CASE("question 5: from a function") {
+    ask(answer5, from_a_function,
+        "question 5: wrong, since C++17 a returned temporary is built directly in its final place");
+}
+TEST_CASE("question 6: into a function") {
+    ask(answer6, into_a_function, "question 6: wrong, look at each of the three calls: how is the parameter p made?");
+}
+TEST_CASE("question 7: through a name") {
+    ask(answer7, through_a_name,
+        "question 7: wrong, inside the function p has a name. Is anything that has a name \"about to go away\"?");
+}
+-- exercises/08_move_semantics/02_move_members/move_members.hpp --
+// move_members: Take the house keys
+//
+// How do you move a house with a million things in it? You hand over the key.
+// Moving an object works the same way. The new object takes the POINTER to the
+// data, and the old one gets an empty state:
+//
+//     before:   a ──► [ 1000000 samples ]      b  (new)
+//     after:    a ──► nothing                  b ──► [ 1000000 samples ]
+//
+// No memory is requested and nothing is copied, whatever the size.
+//
+//     Jar(Jar&& other) noexcept               // Jar b = std::move(a);
+//     Jar& operator=(Jar&& other) noexcept    // b = std::move(a);
+//
+// The moved-from object still exists, and its destructor will run! So leave it
+// valid: empty, safe to destroy, safe to reuse. std::exchange(x, 0) from
+// <utility> returns the old value of x and sets x to 0, all in one.
+//
+// `noexcept` promises that no exception comes out. A later exercise shows why
+// that matters so much for moves.
+//
+// YOUR TASK: SoundClip has a destructor and both copy functions. Add the two
+// move functions, which completes the "rule of five".
+//   - They allocate nothing, and the source is an empty clip afterwards.
+//   - Move assignment frees what the target had before.
+//   - Moving a clip to itself must not lose its content.
+//
+// Check it:  ./cppling check move_members
+// Stuck?     ./cppling hint move_members
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+
+class SoundClip {
+public:
+    SoundClip() = default;
+    explicit SoundClip(std::size_t size) : samples_(allocate(size)), size_(size) { std::fill_n(samples_, size, 0.0f); }
+
+    ~SoundClip() { delete[] samples_; }
+
+    SoundClip(const SoundClip& other) : samples_(allocate(other.size_)), size_(other.size_) {
+        std::copy_n(other.samples_, size_, samples_);
+    }
+
+    SoundClip& operator=(const SoundClip& other) {
+        if (this == &other) return *this;
+        float* fresh = allocate(other.size_);
+        std::copy_n(other.samples_, other.size_, fresh);
+        delete[] samples_;
+        samples_ = fresh;
+        size_ = other.size_;
+        return *this;
+    }
+
+    // TODO: move constructor and move assignment
+
+    std::size_t size() const { return size_; }
+    float* data() { return samples_; }
+    float& operator[](std::size_t i) { return samples_[i]; }
+
+    static inline int allocations = 0;  // for the tests
+
+private:
+    static float* allocate(std::size_t size) {
+        ++allocations;
+        return new float[size];
+    }
+
+    float* samples_ = nullptr;
+    std::size_t size_ = 0;
+};
+-- exercises/08_move_semantics/02_move_members/move_members_test.cpp --
+#include "move_members.hpp"
+
+#include <doctest/doctest.h>
+
+#include <type_traits>
+#include <utility>
+
+TEST_CASE("moving into a new clip hands the samples over") {
+    SoundClip a(1000);
+    a[7] = 0.5f;
+    const float* samples = a.data();
+    SoundClip::allocations = 0;
+    SoundClip b = std::move(a);
+    CHECK_MESSAGE(SoundClip::allocations == 0, "a move should take the existing memory, not request new memory");
+    CHECK(b.size() == 1000);
+    CHECK_MESSAGE(b.data() == samples, "b should have the very same samples a had");
+    CHECK(b[7] == 0.5f);
+    CHECK_MESSAGE(a.size() == 0, "the old clip should be empty");
+    CHECK_MESSAGE(a.data() == nullptr, "the old clip must let go of the samples, or both will delete them");
+}
+
+TEST_CASE("move assignment hands the samples over") {
+    SoundClip a(1000);
+    a[7] = 0.5f;
+    const float* samples = a.data();
+    SoundClip b(10);
+    SoundClip::allocations = 0;
+    b = std::move(a);
+    CHECK_MESSAGE(SoundClip::allocations == 0, "a move should take the existing memory, not request new memory");
+    CHECK(b.size() == 1000);
+    CHECK(b.data() == samples);
+    CHECK_MESSAGE(a.data() != samples, "both clips point to the same samples now");
+    CHECK_MESSAGE(a.size() == 0, "the task asks for an empty source");
+}
+
+TEST_CASE("a moved-from clip can be used again") {
+    SoundClip a(5);
+    SoundClip b = std::move(a);
+    a = SoundClip(3);
+    CHECK(a.size() == 3);
+    a[2] = 1.0f;
+    CHECK(a[2] == 1.0f);
+    CHECK(b.size() == 5);
+}
+
+TEST_CASE("moving a clip to itself keeps the content") {
+    SoundClip a(5);
+    a[4] = 0.25f;
+    SoundClip& same = a;
+    a = std::move(same);
+    REQUIRE_MESSAGE(a.size() == 5, "the clip lost its own content");
+    CHECK(a[4] == 0.25f);
+}
+
+TEST_CASE("std::swap needs no allocation") {
+    SoundClip a(1), b(2);
+    SoundClip::allocations = 0;
+    std::swap(a, b);
+    CHECK(a.size() == 2);
+    CHECK(b.size() == 1);
+    CHECK_MESSAGE(SoundClip::allocations == 0, "std::swap is made of three moves");
+}
+
+TEST_CASE("copies are still real copies") {
+    SoundClip a(3);
+    a[0] = 1.0f;
+    SoundClip b = a;
+    b[0] = 2.0f;
+    CHECK(a[0] == 1.0f);
+    a = b;
+    CHECK(a[0] == 2.0f);
+    CHECK(a.data() != b.data());
+}
+
+TEST_CASE("the moves promise not to throw") {
+    CHECK(std::is_nothrow_move_constructible_v<SoundClip>);
+    CHECK(std::is_nothrow_move_assignable_v<SoundClip>);
+}
+-- exercises/08_move_semantics/03_use_after_move/use_after_move.hpp --
+// use_after_move: Bug hunt: the empty letters
+//
+// After `std::move(x)` was handed to somebody, x is "valid but unspecified".
+// You may destroy it or give it a new value. Its old value is probably gone:
+//
+//     std::string a = "a long letter to my grandmother";
+//     std::string b = std::move(a);
+//     std::cout << a;          // compiles, but prints nothing useful
+//     a = "a new letter";      // fine again
+//
+// The compiler doesn't warn about it, so this bug is common even in good teams.
+//
+// The mail program below was made faster by adding std::move in many places.
+// Since then people receive empty letters, and the log is full of blanks.
+//
+// YOUR TASK: find and fix the bugs. There are three.
+//   - Every public function does what its comment says.
+//   - Keep the moves that are right. Copy only where the data is needed again.
+//
+// Check it:  ./cppling check use_after_move
+// Stuck?     ./cppling hint use_after_move
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Mail {
+    std::string to;
+    std::string body;
+};
+
+// Delivers a mail and says whether it worked.
+using Server = std::function<bool(Mail)>;
+
+class Outbox {
+public:
+    explicit Outbox(Server server) : server_(std::move(server)) {}
+
+    // Puts a mail into the queue and writes "queued: <to>" into the log.
+    void add(Mail mail) {
+        queue_.push_back(std::move(mail));
+        log_.push_back("queued: " + mail.to);
+    }
+
+    // Queues one mail with this body for each recipient.
+    void add_for_all(const std::vector<std::string>& recipients, std::string body) {
+        for (const auto& to : recipients) add(Mail{to, std::move(body)});
+    }
+
+    // Tries to send each queued mail once, in order. Those that fail stay in
+    // the queue, unchanged, for the next time. Returns how many were sent.
+    std::size_t send() {
+        std::vector<Mail> failed;
+        std::size_t sent = 0;
+        for (auto& mail : queue_) {
+            if (server_(std::move(mail)))
+                ++sent;
+            else
+                failed.push_back(std::move(mail));
+        }
+        queue_ = std::move(failed);
+        return sent;
+    }
+
+    std::size_t waiting() const { return queue_.size(); }
+    const std::vector<std::string>& log() const { return log_; }
+
+private:
+    Server server_;
+    std::vector<Mail> queue_;
+    std::vector<std::string> log_;
+};
+-- exercises/08_move_semantics/03_use_after_move/use_after_move_test.cpp --
+#include "use_after_move.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+const std::string long_text = "a text that is long enough to live on the heap, so that moving it really takes it away";
+
+struct Inbox {
+    std::vector<Mail> mails;
+    int failures = 0;  // so many deliveries fail first
+
+    Server server() {
+        return [this](Mail m) {
+            if (failures > 0) {
+                --failures;
+                return false;
+            }
+            mails.push_back(std::move(m));
+            return true;
+        };
+    }
+};
+}  // namespace
+
+TEST_CASE("a mail arrives as it was written") {
+    Inbox in;
+    Outbox out(in.server());
+    out.add({"ada@example.com", long_text});
+    CHECK(out.waiting() == 1);
+    CHECK(out.send() == 1);
+    CHECK(out.waiting() == 0);
+    REQUIRE(in.mails.size() == 1);
+    CHECK(in.mails[0].to == "ada@example.com");
+    CHECK(in.mails[0].body == long_text);
+}
+
+TEST_CASE("the log names the recipient") {
+    Inbox in;
+    Outbox out(in.server());
+    out.add({"somebody.with.a.long.address@example.com", "hi"});
+    out.add({"bob@example.com", "hi"});
+    REQUIRE(out.log().size() == 2);
+    CHECK(out.log()[0] == "queued: somebody.with.a.long.address@example.com");
+    CHECK(out.log()[1] == "queued: bob@example.com");
+}
+
+TEST_CASE("every recipient gets the whole body") {
+    Inbox in;
+    Outbox out(in.server());
+    out.add_for_all({"a", "b", "c"}, long_text);
+    CHECK(out.send() == 3);
+    REQUIRE(in.mails.size() == 3);
+    for (const auto& m : in.mails) {
+        CAPTURE(m.to);
+        CHECK(m.body == long_text);
+    }
+}
+
+TEST_CASE("nobody to write to is fine") {
+    Inbox in;
+    Outbox out(in.server());
+    out.add_for_all({}, long_text);
+    CHECK(out.waiting() == 0);
+    CHECK(out.send() == 0);
+}
+
+TEST_CASE("a mail that failed is complete at the next try") {
+    Inbox in;
+    in.failures = 2;
+    Outbox out(in.server());
+    out.add({"first@example.com", long_text});
+    out.add({"second@example.com", "short"});
+    out.add({"third@example.com", "third"});
+    CHECK(out.send() == 1);
+    CHECK(out.waiting() == 2);
+    CHECK(out.send() == 2);
+    REQUIRE(in.mails.size() == 3);
+    CHECK_MESSAGE(in.mails[1].to == "first@example.com", "the failed mail lost its address");
+    CHECK_MESSAGE(in.mails[1].body == long_text, "the failed mail lost its text");
+    CHECK(in.mails[2].to == "second@example.com");
+    CHECK(in.mails[2].body == "short");
+}
+-- exercises/08_move_semantics/04_sink_parameters/sink_parameters.hpp --
+// sink_parameters: Read it or keep it?
+//
+// How should a function take its parameters? Ask one question: does it only
+// READ the value, or does it KEEP it?
+//
+//     void print(const Cake& c);     // reads: a const reference, no copy
+//
+//     void store(Cake c) {           // keeps: by value, and then
+//         shelf_ = std::move(c);     // moved to its place
+//     }
+//
+// Why by value? The CALLER decides then what it costs:
+//
+//     store(cake);               // one copy: the caller wants to keep its cake
+//     store(std::move(cake));    // no copy at all
+//     store(bake());             // no copy at all
+//
+// With `const Cake&` the function has to copy, even from a temporary that
+// nobody needs any more.
+//
+// YOUR TASK: AddressBook is right, but it copies far too much. Text (in
+// text.hpp) counts its copies. Get rid of the needless ones:
+//   - Contact and AddressBook::add: no copy for temporaries and moved values,
+//     exactly one copy for each variable the caller keeps.
+//   - find and has_tag only look: no copies. longest may copy its result once.
+//   - The behaviour stays the same. You may change parameter and return types.
+//
+// Check it:  ./cppling check sink_parameters
+// Stuck?     ./cppling hint sink_parameters
+
+#pragma once
+
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+#include "text.hpp"
+
+class Contact {
+public:
+    Contact(const Text& name, const Text& mail) : name_(name), mail_(mail) {}
+
+    Text name() const { return name_; }
+    Text mail() const { return mail_; }
+
+    void add_tag(const Text& tag) { tags_.push_back(tag); }
+
+    bool has_tag(Text tag) const {
+        for (auto t : tags_)
+            if (t == tag) return true;
+        return false;
+    }
+
+private:
+    Text name_;
+    Text mail_;
+    std::vector<Text> tags_;
+};
+
+class AddressBook {
+public:
+    void add(const Contact& contact) { contacts_.push_back(contact); }
+
+    // The contact with this name, or nullptr.
+    const Contact* find(Text name) const {
+        for (std::size_t i = 0; i < contacts_.size(); ++i) {
+            auto c = contacts_[i];
+            if (c.name() == name) return &contacts_[i];
+        }
+        return nullptr;
+    }
+
+    // The longest name in the book, empty if there is none.
+    Text longest() const {
+        Text best;
+        for (auto c : contacts_)
+            if (c.name().str().size() > best.str().size()) best = c.name();
+        return best;
+    }
+
+private:
+    std::vector<Contact> contacts_;
+};
+-- exercises/08_move_semantics/04_sink_parameters/sink_parameters_test.cpp --
+#include "sink_parameters.hpp"
+
+#include <doctest/doctest.h>
+
+#include <utility>
+
+namespace {
+template <class F>
+int copies_in(F f) {
+    Text::copies = 0;
+    f();
+    return Text::copies;
+}
+}  // namespace
+
+TEST_CASE("the address book works") {
+    AddressBook book;
+    CHECK(book.longest() == Text(""));
+    CHECK(book.find("Ada") == nullptr);
+    Contact ada("Ada", "ada@example.com");
+    ada.add_tag("maths");
+    book.add(ada);
+    book.add(Contact("Grace Hopper", "grace@example.com"));
+    book.add(Contact("Bob", "bob@example.com"));
+    const Contact* found = book.find("Ada");
+    REQUIRE(found != nullptr);
+    CHECK(found->mail() == Text("ada@example.com"));
+    CHECK(found->has_tag("maths"));
+    CHECK_FALSE(found->has_tag("music"));
+    CHECK(book.longest() == Text("Grace Hopper"));
+    CHECK(ada.name() == Text("Ada"));
+}
+
+TEST_CASE("creating a contact") {
+    Text name("Ada"), mail("ada@example.com");
+    const int kept = copies_in([&] { Contact c(name, mail); });
+    CHECK_MESSAGE(kept == 2, "the caller keeps both variables, so exactly one copy for each");
+    CHECK(name == Text("Ada"));
+    CHECK(mail == Text("ada@example.com"));
+
+    const int temporaries = copies_in([] { Contact c("Ada", "ada@example.com"); });
+    CHECK_MESSAGE(temporaries == 0, "temporaries can be moved into place");
+
+    const int moved = copies_in([&] { Contact c(std::move(name), std::move(mail)); });
+    CHECK_MESSAGE(moved == 0, "the caller gave both texts away");
+}
+
+TEST_CASE("adding a tag") {
+    Contact c("Ada", "ada@example.com");
+    Text tag("maths");
+    CHECK_MESSAGE(copies_in([&] { c.add_tag(tag); }) == 1, "the caller keeps the variable: one copy");
+    CHECK_MESSAGE(copies_in([&] { c.add_tag("music"); }) == 0, "a temporary needs no copy");
+    CHECK_MESSAGE(copies_in([&] { c.add_tag(std::move(tag)); }) == 0, "a moved tag needs no copy");
+    CHECK(c.has_tag("maths"));
+    CHECK(c.has_tag("music"));
+}
+
+TEST_CASE("adding a contact to the book") {
+    AddressBook book;
+    Contact ada("Ada", "ada@example.com");
+    CHECK_MESSAGE(copies_in([&] { book.add(ada); }) == 2, "one copy of the contact has two texts");
+    CHECK_MESSAGE(copies_in([&] { book.add(std::move(ada)); }) == 0, "the contact was given away");
+    CHECK(copies_in([&] { book.add(Contact("Bob", "bob@example.com")); }) == 0);
+}
+
+TEST_CASE("looking costs nothing") {
+    AddressBook book;
+    for (const char* n : {"Ada", "Grace Hopper", "Bob"}) {
+        Contact c(n, "x@example.com");
+        c.add_tag("a");
+        c.add_tag("b");
+        book.add(std::move(c));
+    }
+    const Text name("Bob"), tag("b");
+    CHECK_MESSAGE(copies_in([&] { (void)book.find(name); }) == 0, "find only reads the names");
+    CHECK_MESSAGE(copies_in([&] { (void)book.find("Bob")->has_tag(tag); }) == 0, "has_tag only reads the tags");
+    CHECK_MESSAGE(copies_in([&] { (void)book.longest(); }) <= 1,
+                  "longest may copy the winner for its result, but nothing else");
+}
+-- exercises/08_move_semantics/04_sink_parameters/text.hpp --
+// A string that counts its copies. Don't change it.
+
+#pragma once
+
+#include <string>
+#include <utility>
+
+class Text {
+public:
+    Text() = default;
+    Text(const char* s) : s_(s) {}
+    Text(const Text& o) : s_(o.s_) { ++copies; }
+    Text(Text&& o) noexcept : s_(std::move(o.s_)) { o.s_.clear(); }
+    Text& operator=(const Text& o) {
+        s_ = o.s_;
+        ++copies;
+        return *this;
+    }
+    Text& operator=(Text&& o) noexcept {
+        std::swap(s_, o.s_);
+        return *this;
+    }
+
+    const std::string& str() const { return s_; }
+    bool operator==(const Text& o) const { return s_ == o.s_; }
+
+    static inline int copies = 0;
+
+private:
+    std::string s_;
+};
+-- exercises/08_move_semantics/05_return_values/report.hpp --
+// A document that counts its copies and moves. Don't change it.
+
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+class Report {
+public:
+    Report() = default;
+    Report(const Report& o) : lines_(o.lines_) { ++copies; }
+    Report(Report&& o) noexcept : lines_(std::move(o.lines_)) { ++moves; }
+    Report& operator=(const Report& o) {
+        lines_ = o.lines_;
+        ++copies;
+        return *this;
+    }
+    Report& operator=(Report&& o) noexcept {
+        lines_ = std::move(o.lines_);
+        ++moves;
+        return *this;
+    }
+
+    void add(std::string line) { lines_.push_back(std::move(line)); }
+    const std::vector<std::string>& lines() const { return lines_; }
+
+    static inline int copies = 0;
+    static inline int moves = 0;
+
+private:
+    std::vector<std::string> lines_;
+};
+-- exercises/08_move_semantics/05_return_values/return_values.hpp --
+// return_values: Don't help the compiler
+//
+// Returning a big object by value looks expensive. It isn't. The compiler builds
+// a local variable directly in the place where the caller wants the result:
+//
+//     Poem write() {
+//         Poem p;             // p IS already the caller's variable
+//         p.add("Roses are red");
+//         return p;           // no copy and no move
+//     }
+//
+// This is called NRVO, "named return value optimisation". It works when all
+// return statements name the same local variable. If it isn't possible, `return
+// p;` still moves by itself.
+//
+// But it looks only at the plain name of a local variable. `return
+// std::move(p);` is no plain name, and `return box.poem;` is not a variable but
+// a part of one.
+//
+// YOUR TASK: a Report counts its copies and moves. Reach the budgets:
+//
+//     daily       0 copies, 0 moves
+//     weekly      0 copies, 0 moves, for both kinds of week
+//     extract     0 copies, 1 move
+//
+// The results stay the same. Don't change report.hpp.
+//
+// Check it:  ./cppling check return_values
+// Stuck?     ./cppling hint return_values
+
+#pragma once
+
+#include <string>
+#include <utility>
+
+#include "report.hpp"
+
+inline Report daily(int orders) {
+    Report r;
+    r.add("orders: " + std::to_string(orders));
+    if (orders == 0) r.add("a quiet day");
+    return std::move(r);
+}
+
+// In a holiday week there is only a short note.
+inline Report weekly(int orders, bool holiday) {
+    Report full;
+    full.add("weekly report");
+    full.add("orders: " + std::to_string(orders));
+
+    Report note;
+    note.add("closed for holidays");
+
+    if (holiday) return note;
+    return full;
+}
+
+struct Envelope {
+    std::string address;
+    Report report;
+};
+
+inline Envelope pack(int orders) {
+    Envelope e;
+    e.address = "boss@example.com";
+    e.report.add("orders: " + std::to_string(orders));
+    return e;
+}
+
+// The report from a packed envelope. The envelope itself isn't needed.
+inline Report extract(int orders) {
+    Envelope e = pack(orders);
+    return e.report;
+}
+-- exercises/08_move_semantics/05_return_values/return_values_test.cpp --
+#include "return_values.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+using Lines = std::vector<std::string>;
+
+void reset() {
+    Report::copies = 0;
+    Report::moves = 0;
+}
+}  // namespace
+
+TEST_CASE("daily") {
+    reset();
+    Report busy = daily(12);
+    CHECK_MESSAGE(Report::copies == 0, "daily: copies");
+    CHECK_MESSAGE(Report::moves == 0, "daily: the report could be built right in the caller's variable");
+    CHECK(busy.lines() == Lines{"orders: 12"});
+    CHECK(daily(0).lines() == Lines{"orders: 0", "a quiet day"});
+}
+
+TEST_CASE("weekly, normal week") {
+    reset();
+    Report r = weekly(70, false);
+    CHECK_MESSAGE(Report::copies == 0, "weekly: copies");
+    CHECK_MESSAGE(Report::moves == 0,
+                  "weekly: two local reports compete for one place, and the compiler can't put both there");
+    CHECK(r.lines() == Lines{"weekly report", "orders: 70"});
+}
+
+TEST_CASE("weekly, holiday week") {
+    reset();
+    Report r = weekly(0, true);
+    CHECK_MESSAGE(Report::copies == 0, "weekly: copies");
+    CHECK_MESSAGE(Report::moves == 0, "weekly in a holiday week should need no move either");
+    CHECK(r.lines() == Lines{"closed for holidays"});
+}
+
+TEST_CASE("extract") {
+    reset();
+    Report r = extract(5);
+    CHECK_MESSAGE(Report::copies == 0, "extract: the envelope is thrown away anyway, so its report needn't be copied");
+    CHECK_MESSAGE(Report::moves == 1, "extract: one move out of the envelope is needed, and enough");
+    CHECK(r.lines() == Lines{"orders: 5"});
+}
+-- exercises/08_move_semantics/06_copy_and_swap/cell.hpp --
+// A number whose copy can fail, as if there were no memory left. Don't change it.
+
+#pragma once
+
+#include <stdexcept>
+
+struct Cell {
+    int value = 0;
+
+    Cell() = default;
+    Cell(int v) : value(v) {}
+    Cell(const Cell& o) : value(o.value) { count(); }
+    Cell& operator=(const Cell& o) {
+        count();
+        value = o.value;
+        return *this;
+    }
+
+    // The copy with this number throws. -1 means that no copy ever fails.
+    static inline int fail_at = -1;
+
+private:
+    static void count() {
+        if (fail_at > 0 && --fail_at == 0) {
+            fail_at = -1;
+            throw std::runtime_error("no room for another cell");
+        }
+    }
+};
+-- exercises/08_move_semantics/06_copy_and_swap/copy_and_swap.hpp --
+// copy_and_swap: First the copy, then the swap
+//
+// What if a copy fails half way? Then the target of the assignment should keep
+// its old value. This is the "strong guarantee": it works, or nothing happened.
+//
+// There is a famous trick to get it, and it replaces both assignment operators
+// by one. The parameter comes BY VALUE:
+//
+//     friend void swap(Bag& a, Bag& b) noexcept;   // exchange all members
+//
+//     Bag& operator=(Bag other) noexcept {
+//         swap(*this, other);
+//         return *this;
+//     }
+//
+// Read it slowly. All the dangerous work, the copy, happens while `other` is
+// made, before anything in *this is touched. The swap can't fail. Then `other`
+// dies and takes the OLD content with it. If the caller gives a temporary,
+// `other` is made with a move, so this is the move assignment as well.
+//
+// YOUR TASK: refactor Row, whose copy assignment leaves a mess when a copy fails.
+//   1. Write a friend function swap for Row: noexcept, and it copies no cell.
+//   2. Replace BOTH assignment operators by a single one, as above.
+// The constructors stay as they are.
+//
+// Check it:  ./cppling check copy_and_swap
+// Stuck?     ./cppling hint copy_and_swap
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
+#include <utility>
+
+#include "cell.hpp"
+
+class Row {
+public:
+    Row() = default;
+    Row(std::initializer_list<int> values) : size_(values.size()), cells_(std::make_unique<Cell[]>(size_)) {
+        std::size_t i = 0;
+        for (int v : values) cells_[i++].value = v;
+    }
+
+    Row(const Row& other) : size_(other.size_), cells_(std::make_unique<Cell[]>(other.size_)) {
+        std::copy_n(other.cells_.get(), size_, cells_.get());
+    }
+    Row(Row&& other) noexcept : size_(std::exchange(other.size_, 0)), cells_(std::move(other.cells_)) {}
+
+    Row& operator=(const Row& other) {
+        if (this == &other) return *this;
+        size_ = other.size_;
+        cells_ = std::make_unique<Cell[]>(size_);
+        std::copy_n(other.cells_.get(), size_, cells_.get());
+        return *this;
+    }
+    Row& operator=(Row&& other) noexcept {
+        size_ = std::exchange(other.size_, 0);
+        cells_ = std::move(other.cells_);
+        return *this;
+    }
+
+    std::size_t size() const { return size_; }
+    int operator[](std::size_t i) const { return cells_[i].value; }
+
+private:
+    std::size_t size_ = 0;
+    std::unique_ptr<Cell[]> cells_;
+};
+-- exercises/08_move_semantics/06_copy_and_swap/copy_and_swap_test.cpp --
+#include "copy_and_swap.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+std::vector<int> values(const Row& r) {
+    std::vector<int> out;
+    for (std::size_t i = 0; i < r.size(); ++i) out.push_back(r[i]);
+    return out;
+}
+using V = std::vector<int>;
+}  // namespace
+
+TEST_CASE("copies and moves work") {
+    Row a{1, 2, 3};
+    Row b;
+    b = a;
+    CHECK(values(b) == V{1, 2, 3});
+    CHECK(values(a) == V{1, 2, 3});
+    Row c{9};
+    c = std::move(a);
+    CHECK(values(c) == V{1, 2, 3});
+    c = Row{4, 5};
+    CHECK(values(c) == V{4, 5});
+    const Row& same = c;
+    c = same;
+    CHECK(values(c) == V{4, 5});
+    Row d;
+    c = d;
+    CHECK(c.size() == 0);
+}
+
+TEST_CASE("an assignment that fails changes nothing") {
+    const Row source{10, 20, 30, 40};
+    for (int nth = 1; nth <= 4; ++nth) {
+        CAPTURE(nth);
+        Row target{1, 2};
+        Cell::fail_at = nth;
+        CHECK_THROWS_AS(target = source, std::runtime_error);
+        Cell::fail_at = -1;
+        CHECK_MESSAGE((values(target) == V{1, 2}), "the copy failed at cell " << nth << ", so the old content should still be there");
+        CHECK(values(source) == V{10, 20, 30, 40});
+    }
+}
+
+TEST_CASE("swap exchanges two rows and can't fail") {
+    Row a{1, 2, 3}, b{7};
+    using std::swap;
+    Cell::fail_at = 1;
+    swap(a, b);
+    CHECK_MESSAGE(Cell::fail_at == 1, "swap copied a cell. It should exchange the pointers only");
+    Cell::fail_at = -1;
+    CHECK(values(a) == V{7});
+    CHECK(values(b) == V{1, 2, 3});
+    CHECK_MESSAGE(noexcept(swap(a, b)), "swap should be marked noexcept");
+}
+
+TEST_CASE("a temporary is moved, not copied") {
+    Row a{1};
+    Row b{5, 6, 7};
+    Cell::fail_at = 1;
+    CHECK_NOTHROW(a = std::move(b));
+    Cell::fail_at = -1;
+    CHECK(values(a) == V{5, 6, 7});
+}
+
+TEST_CASE("Row has its own swap and a single assignment operator") {
+    std::ifstream in("copy_and_swap.hpp");
+    std::string code;
+    for (std::string line; std::getline(in, line);) code += line.substr(0, line.find("//")) + "\n";
+    const std::regex assignment(R"(operator\s*=\s*\()");
+    const auto n = std::distance(std::sregex_iterator(code.begin(), code.end(), assignment), std::sregex_iterator());
+    CHECK_MESSAGE(n == 1, "one assignment operator, taking its parameter by value, does the work of both");
+    CHECK_MESSAGE(std::regex_search(code, std::regex(R"(friend\s+(constexpr\s+)?void\s+swap\s*\(\s*Row\s*&)")),
+                  "Row should have a friend function `void swap(Row& a, Row& b) noexcept`");
+}
+-- exercises/08_move_semantics/07_noexcept_growth/noexcept_growth.hpp --
+// noexcept_growth: The vector that doesn't trust you
+//
+// When a std::vector is full, it gets a bigger block and brings its elements
+// there. Moving them would be fast. But imagine a move throws in the middle:
+//
+//     old block:  [ gone ][ gone ][ C ][ D ]
+//     new block:  [  A   ][  B   ][ ! ]          neither block is complete
+//
+// push_back promises that after an exception the vector is unchanged. So the
+// vector moves only if your move constructor is marked `noexcept`, a promise
+// that it never throws. Otherwise it plays safe and COPIES everything. Your
+// program is right, but slow, and nobody tells you.
+//
+//     Egg(Egg&& other) noexcept;
+//
+// A second trap has the same effect. If you write a destructor, a copy
+// constructor or a copy assignment (even with `= default`), the compiler no
+// longer makes the move functions, and std::move quietly copies.
+//
+// YOUR TASK: Photo and Album are copied when vectors of them grow. Change them
+// so that no Pixels are copied, only moved.
+//   - Copying photos and albums must still be possible.
+//   - Album still tells `closed_albums` when it is destroyed.
+//   - Don't change pixels.hpp.
+//
+// Check it:  ./cppling check noexcept_growth
+// Stuck?     ./cppling hint noexcept_growth
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "pixels.hpp"
+
+class Photo {
+public:
+    Photo(std::string title, std::size_t size) : title_(std::move(title)), pixels_(size) {}
+
+    Photo(const Photo& other) : title_(other.title_), pixels_(other.pixels_) {}
+    Photo& operator=(const Photo& other) {
+        title_ = other.title_;
+        pixels_ = other.pixels_;
+        return *this;
+    }
+
+    Photo(Photo&& other) : title_(std::move(other.title_)), pixels_(std::move(other.pixels_)) {}
+    Photo& operator=(Photo&& other) {
+        title_ = std::move(other.title_);
+        pixels_ = std::move(other.pixels_);
+        return *this;
+    }
+
+    const std::string& title() const { return title_; }
+    std::size_t size() const { return pixels_.size(); }
+
+private:
+    std::string title_;
+    Pixels pixels_;
+};
+
+inline int closed_albums = 0;
+
+class Album {
+public:
+    explicit Album(std::string name) : name_(std::move(name)) {}
+    ~Album() { ++closed_albums; }
+
+    void add(Photo photo) { photos_.push_back(std::move(photo)); }
+
+    const std::string& name() const { return name_; }
+    const std::vector<Photo>& photos() const { return photos_; }
+
+private:
+    std::string name_;
+    std::vector<Photo> photos_;
+};
+-- exercises/08_move_semantics/07_noexcept_growth/noexcept_growth_test.cpp --
+#include "noexcept_growth.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+TEST_CASE("a growing vector of photos copies no pixels") {
+    std::vector<Photo> photos;
+    Pixels::copies = 0;
+    for (int i = 0; i < 100; ++i) photos.emplace_back("photo " + std::to_string(i), 10);
+    CHECK_MESSAGE(Pixels::copies == 0, "each time the vector grew, it copied all photos it had. Copies: " << Pixels::copies);
+    CHECK(photos[0].title() == "photo 0");
+    CHECK(photos[99].size() == 10);
+}
+
+TEST_CASE("moving an album copies no pixels") {
+    Album a("holidays");
+    a.add(Photo("beach", 10));
+    a.add(Photo("dinner", 20));
+    Pixels::copies = 0;
+    Album b = std::move(a);
+    CHECK_MESSAGE(Pixels::copies == 0, "std::move(a) ended up in a copy. Copies: " << Pixels::copies);
+    CHECK(b.name() == "holidays");
+    CHECK(b.photos().size() == 2);
+    Album c("other");
+    c = std::move(b);
+    CHECK(Pixels::copies == 0);
+    CHECK(c.photos().size() == 2);
+}
+
+TEST_CASE("a growing vector of albums copies no pixels") {
+    std::vector<Album> albums;
+    Pixels::copies = 0;
+    for (int i = 0; i < 20; ++i) {
+        Album a("album " + std::to_string(i));
+        a.add(Photo("one", 5));
+        albums.push_back(std::move(a));
+    }
+    CHECK_MESSAGE(Pixels::copies == 0, "albums were copied on the way. Copies: " << Pixels::copies);
+    CHECK(albums[0].photos().size() == 1);
+}
+
+TEST_CASE("the types promise it") {
+    CHECK_MESSAGE(std::is_nothrow_move_constructible_v<Photo>, "vector asks exactly this question about Photo");
+    CHECK(std::is_nothrow_move_assignable_v<Photo>);
+    CHECK_MESSAGE(std::is_nothrow_move_constructible_v<Album>, "vector asks exactly this question about Album");
+    CHECK(std::is_nothrow_move_assignable_v<Album>);
+}
+
+TEST_CASE("copies still work, and are independent") {
+    REQUIRE_MESSAGE(std::is_copy_constructible_v<Album>, "copying albums must still be possible");
+    REQUIRE_MESSAGE(std::is_copy_assignable_v<Album>, "assigning albums must still be possible");
+    REQUIRE(std::is_copy_constructible_v<Photo>);
+    REQUIRE(std::is_copy_assignable_v<Photo>);
+    std::vector<Album> one;
+    one.emplace_back("a");
+    one[0].add(Photo("p", 3));
+    if constexpr (std::is_copy_constructible_v<Album> && std::is_copy_constructible_v<Photo>) {
+        std::vector<Album> two = one;
+        two[0].add(Photo("q", 4));
+        CHECK(one[0].photos().size() == 1);
+        CHECK(two[0].photos().size() == 2);
+    }
+}
+
+TEST_CASE("a destroyed album is counted") {
+    closed_albums = 0;
+    { Album a("short life"); }
+    CHECK(closed_albums == 1);
+}
+-- exercises/08_move_semantics/07_noexcept_growth/pixels.hpp --
+// Picture data that counts its copies. Don't change it.
+
+#pragma once
+
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+class Pixels {
+public:
+    explicit Pixels(std::size_t size) : data_(size) {}
+    Pixels(const Pixels& o) : data_(o.data_) { ++copies; }
+    Pixels(Pixels&& o) noexcept : data_(std::move(o.data_)) {}
+    Pixels& operator=(const Pixels& o) {
+        data_ = o.data_;
+        ++copies;
+        return *this;
+    }
+    Pixels& operator=(Pixels&& o) noexcept {
+        data_ = std::move(o.data_);
+        return *this;
+    }
+
+    std::size_t size() const { return data_.size(); }
+
+    static inline int copies = 0;
+
+private:
+    std::vector<unsigned char> data_;
+};
+-- exercises/08_move_semantics/08_perfect_forwarding/book.hpp --
+// A book that counts its copies. Don't change it.
+
+#pragma once
+
+#include <string>
+#include <utility>
+
+struct Book {
+    std::string title;
+
+    Book(std::string t) : title(std::move(t)) {}
+    Book(const Book& o) : title(o.title) { ++copies; }
+    Book(Book&& o) noexcept : title(std::move(o.title)) { o.title = "(moved away)"; }
+    Book& operator=(const Book& o) {
+        title = o.title;
+        ++copies;
+        return *this;
+    }
+    Book& operator=(Book&& o) noexcept {
+        title = std::move(o.title);
+        o.title = "(moved away)";
+        return *this;
+    }
+
+    static inline int copies = 0;
+};
+-- exercises/08_move_semantics/08_perfect_forwarding/perfect_forwarding.hpp --
+// perfect_forwarding: Pass it on, untouched
+//
+// Some functions only pass their arguments on: emplace_back, make_unique,
+// wrappers that log or measure. They should be invisible. What came in as a
+// variable goes on as a variable, and what came in as a temporary goes on as
+// something that may be moved.
+//
+// In a TEMPLATE, `T&&` is special. It is called a forwarding reference and
+// accepts everything, and T remembers what it was. std::forward<T> gives the
+// argument on exactly as it came:
+//
+//     template <class T>
+//     void hand_over(T&& gift) {               // a template: any type T
+//         receive(std::forward<T>(gift));      // copy or move, as it arrived
+//     }
+//
+// std::move would be wrong here: it would rob the caller's variables. And
+// without anything, `gift` has a name, so it would always be copied.
+//
+// For any number of arguments you put three dots at the right places:
+//
+//     template <class... Args>
+//     void hand_over_all(Args&&... gifts) {
+//         receive(std::forward<Args>(gifts)...);
+//     }
+//
+// YOUR TASK: the three templates below work, but they copy. Make them forward.
+//   1. Shelf::add puts a book on the shelf.
+//   2. build creates a T on the heap from any constructor arguments.
+//   3. traced calls any function with any arguments, counts the call, and
+//      returns what the function returned, also when that is a reference. Its
+//      return type `decltype(auto)` is ready for that.
+//
+// Check it:  ./cppling check perfect_forwarding
+// Stuck?     ./cppling hint perfect_forwarding
+
+#pragma once
+
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "book.hpp"
+
+class Shelf {
+public:
+    template <class T>
+    void add(T book) {
+        books_.push_back(book);
+    }
+
+    const std::vector<Book>& books() const { return books_; }
+
+private:
+    std::vector<Book> books_;
+};
+
+template <class T, class... Args>
+std::unique_ptr<T> build(Args... args) {
+    return std::make_unique<T>(args...);
+}
+
+inline int traced_calls = 0;
+
+template <class F, class... Args>
+decltype(auto) traced(F function, Args... args) {
+    ++traced_calls;
+    return function(args...);
+}
+-- exercises/08_move_semantics/08_perfect_forwarding/perfect_forwarding_test.cpp --
+#include "perfect_forwarding.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <utility>
+
+namespace {
+struct Gift {
+    Book book;
+    std::string card;
+    int* counter;
+    Gift(Book b, std::string c, int& n) : book(std::move(b)), card(std::move(c)), counter(&n) { ++n; }
+};
+
+int first(const std::string& s) { return s.empty() ? 0 : s[0]; }
+void bump(int& n) { ++n; }
+int& same(int& n) { return n; }
+std::string title_of(Book b) { return b.title; }
+
+struct Reader {
+    int calls = 0;
+    int operator()(int pages) {
+        ++calls;
+        return pages;
+    }
+};
+}  // namespace
+
+TEST_CASE("add copies a variable once and leaves it alone") {
+    Shelf shelf;
+    Book mine("Dune");
+    Book::copies = 0;
+    shelf.add(mine);
+    CHECK_MESSAGE(Book::copies == 1, "the shelf needs one copy, as I keep my book");
+    CHECK_MESSAGE(mine.title == "Dune", "my own book was emptied, although I never said std::move");
+    REQUIRE(shelf.books().size() == 1);
+    CHECK(shelf.books()[0].title == "Dune");
+}
+
+TEST_CASE("add moves what may be moved") {
+    Shelf shelf;
+    Book mine("Dune");
+    Book::copies = 0;
+    shelf.add(std::move(mine));
+    shelf.add(Book("Emma"));
+    CHECK_MESSAGE(Book::copies == 0, "neither book is needed any more by the caller");
+    REQUIRE(shelf.books().size() == 2);
+    CHECK(shelf.books()[0].title == "Dune");
+    CHECK(shelf.books()[1].title == "Emma");
+}
+
+TEST_CASE("build passes each argument on as it came") {
+    int gifts = 0;
+    Book kept("Dune");
+    const std::string card = "Happy birthday";
+    Book::copies = 0;
+    auto a = build<Gift>(kept, card, gifts);
+    CHECK_MESSAGE(Book::copies == 1, "`kept` is a variable: exactly one copy");
+    CHECK_MESSAGE(kept.title == "Dune", "build emptied the caller's variable");
+    CHECK_MESSAGE(gifts == 1, "the constructor takes int&, and it should get the caller's own number");
+    CHECK(a->counter == &gifts);
+    CHECK(a->card == "Happy birthday");
+
+    Book::copies = 0;
+    auto b = build<Gift>(Book("Emma"), "Bye", gifts);
+    CHECK_MESSAGE(Book::copies == 0, "a temporary should be moved all the way");
+    CHECK(b->book.title == "Emma");
+    CHECK(gifts == 2);
+}
+
+TEST_CASE("traced calls functions of all kinds") {
+    traced_calls = 0;
+    CHECK(traced(first, "A") == 65);
+    CHECK(traced([](int a, int b) { return a * b; }, 6, 7) == 42);
+    CHECK(traced([] { return 1; }) == 1);
+    CHECK(traced_calls == 3);
+}
+
+TEST_CASE("traced reaches the caller's variables") {
+    int n = 1;
+    traced(bump, n);
+    CHECK_MESSAGE(n == 2, "bump takes int&, but it changed only a copy of n");
+    Reader reader;
+    CHECK(traced(reader, 5) == 5);
+    CHECK_MESSAGE(reader.calls == 1, "the function object itself shouldn't be copied either");
+}
+
+TEST_CASE("traced returns references as references") {
+    int n = 1;
+    int& r = traced(same, n);
+    const bool is_n = &r == &n;
+    CHECK_MESSAGE(is_n, "same returns a reference to its argument, and that should be n itself");
+}
+
+TEST_CASE("traced moves temporaries") {
+    Book mine("Dune");
+    Book::copies = 0;
+    CHECK(traced(title_of, Book("Emma")) == "Emma");
+    CHECK(Book::copies == 0);
+    CHECK(traced(title_of, mine) == "Dune");
+    CHECK(Book::copies == 1);
+    CHECK(mine.title == "Dune");
+}
+-- exercises/08_move_semantics/09_move_checkpoint/move_checkpoint.hpp --
+// move_checkpoint: Checkpoint: the video pipeline
+//
+// Checkpoint! A camera makes 60 big pictures per second. A program that copies
+// them is lost, and one that asks for new memory for each is slow. You build a
+// pipeline in which every Frame is only handed on:
+//
+//     FramePool ──acquire──► Frame ──► stage 1 ──► stage 2 ──► FrameQueue
+//        ▲                                                          │
+//        └──────────────────────── recycle ◄────────────────────────┘
+//
+// YOUR TASK:
+//   1. Frame can be moved, but not copied by accident: no copy functions. Who
+//      really wants a copy calls clone(). A moved-from frame has size 0.
+//   2. Pipeline::add stores a stage. Pipeline::run sends a frame through all
+//      stages in the order they were added and returns the result. No clones and
+//      no allocations.
+//   3. FramePool::acquire(size) returns a frame that is all zeros. If a recycled
+//      frame of exactly this size is waiting, use it instead of allocating.
+//      recycle takes a frame back. An empty (moved-from) frame is ignored.
+//   4. FrameQueue is first in, first out, and holds at most `capacity` frames.
+//      When it is full, push drops the OLDEST frame and returns it to the
+//      caller, who can recycle it. Otherwise push returns std::nullopt. pop
+//      returns std::nullopt if the queue is empty.
+//
+// Allocate pixels only with `allocate`, which counts for the tests. std::deque
+// from <deque> is a good basis for the queue: push_back, front, pop_front.
+//
+// Check it:  ./cppling check move_checkpoint
+// Stuck?     ./cppling hint move_checkpoint
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+class Frame {
+public:
+    explicit Frame(std::size_t size) : pixels_(allocate(size)), size_(size) {}
+
+    // TODO: moves, and no copies
+
+    Frame clone() const {
+        // TODO
+        return Frame(0);
+    }
+
+    std::size_t size() const { return size_; }
+    int& operator[](std::size_t i) { return pixels_[i]; }
+    int operator[](std::size_t i) const { return pixels_[i]; }
+    const int* data() const { return pixels_.get(); }
+
+    static inline int allocations = 0;  // for the tests
+
+private:
+    static std::unique_ptr<int[]> allocate(std::size_t size) {
+        ++allocations;
+        return std::make_unique<int[]>(size);  // all zeros
+    }
+
+    std::unique_ptr<int[]> pixels_;
+    std::size_t size_;
+};
+
+using Stage = std::function<Frame(Frame)>;
+
+class Pipeline {
+public:
+    void add(Stage stage) {
+        // TODO
+        (void)stage;
+    }
+
+    Frame run(Frame frame) const {
+        // TODO
+        return frame;
+    }
+};
+
+class FramePool {
+public:
+    Frame acquire(std::size_t size) {
+        // TODO
+        return Frame(size);
+    }
+
+    void recycle(Frame frame) {
+        // TODO
+        (void)frame;
+    }
+};
+
+class FrameQueue {
+public:
+    explicit FrameQueue(std::size_t capacity) : capacity_(capacity) {}
+
+    std::optional<Frame> push(Frame frame) {
+        // TODO
+        (void)frame;
+        return std::nullopt;
+    }
+
+    std::optional<Frame> pop() {
+        // TODO
+        return std::nullopt;
+    }
+
+    std::size_t size() const { return 0; }  // TODO
+
+private:
+    std::size_t capacity_;  // at least 1
+};
+-- exercises/08_move_semantics/09_move_checkpoint/move_checkpoint_test.cpp --
+#include "move_checkpoint.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <optional>
+#include <type_traits>
+#include <utility>
+
+namespace {
+Frame numbered(int n, std::size_t size = 4) {
+    Frame f(size);
+    f[0] = n;
+    return f;
+}
+}  // namespace
+
+TEST_CASE("part 1: a frame can be moved but not copied") {
+    CHECK_FALSE_MESSAGE(std::is_copy_constructible_v<Frame>, "copies should only be possible with clone()");
+    CHECK_FALSE(std::is_copy_assignable_v<Frame>);
+    CHECK(std::is_nothrow_move_constructible_v<Frame>);
+    CHECK(std::is_nothrow_move_assignable_v<Frame>);
+}
+
+TEST_CASE("part 1: a moved-from frame is empty") {
+    Frame a = numbered(7);
+    const int* pixels = a.data();
+    Frame b = std::move(a);
+    CHECK(b.data() == pixels);
+    CHECK(b.size() == 4);
+    CHECK_MESSAGE(a.size() == 0, "a says it has pixels, but they are gone: reading them would crash");
+    CHECK(a.data() == nullptr);
+
+    Frame c(2);
+    c = std::move(b);
+    CHECK(c.data() == pixels);
+    CHECK(c.size() == 4);
+    CHECK_MESSAGE(b.size() == 0, "move assignment must empty the source as well");
+    b = numbered(3, 9);
+    CHECK_MESSAGE(b.size() == 9, "a moved-from frame can get a new value");
+}
+
+TEST_CASE("part 1: clone makes an independent copy") {
+    const Frame a = numbered(7);
+    Frame b = a.clone();
+    REQUIRE(b.size() == 4);
+    CHECK(b[0] == 7);
+    b[0] = 8;
+    CHECK(a[0] == 7);
+}
+
+TEST_CASE("part 2: a pipeline without stages returns the frame") {
+    const Pipeline p;
+    Frame f = p.run(numbered(5));
+    REQUIRE(f.size() == 4);
+    CHECK(f[0] == 5);
+}
+
+TEST_CASE("part 2: the stages run in order, without allocations") {
+    Pipeline p;
+    p.add([](Frame f) {
+        f[0] += 1;
+        return f;
+    });
+    p.add([](Frame f) {
+        f[0] *= 10;
+        return f;
+    });
+    Frame in = numbered(4);
+    const int* pixels = in.data();
+    Frame::allocations = 0;
+    Frame out = p.run(std::move(in));
+    CHECK_MESSAGE(out[0] == 50, "first add 1, then multiply by 10");
+    CHECK_MESSAGE(out.data() == pixels, "it should be the same block of memory from the start to the end");
+    CHECK(Frame::allocations == 0);
+    CHECK_MESSAGE(p.run(numbered(0))[0] == 10, "a pipeline can be used many times");
+}
+
+TEST_CASE("part 2: a stage may return a different frame") {
+    Pipeline p;
+    p.add([](Frame f) { return numbered(f[0], f.size() / 2); });
+    p.add([](Frame f) {
+        f[1] = static_cast<int>(f.size());
+        return f;
+    });
+    Frame out = p.run(numbered(6, 8));
+    CHECK(out.size() == 4);
+    CHECK(out[0] == 6);
+    CHECK(out[1] == 4);
+}
+
+TEST_CASE("part 3: the pool reuses frames") {
+    FramePool pool;
+    Frame::allocations = 0;
+    Frame a = pool.acquire(100);
+    CHECK(Frame::allocations == 1);
+    CHECK(a.size() == 100);
+    const int* pixels = a.data();
+    a[99] = 1;
+    pool.recycle(std::move(a));
+    Frame b = pool.acquire(100);
+    CHECK_MESSAGE(Frame::allocations == 1, "a frame of this size was waiting in the pool");
+    CHECK(b.data() == pixels);
+    CHECK(b.size() == 100);
+    CHECK_MESSAGE(b[99] == 0, "a recycled frame still shows the old picture");
+    Frame c = pool.acquire(100);
+    CHECK_MESSAGE(Frame::allocations == 2, "one frame can't be given to two people");
+    CHECK(c.data() != b.data());
+}
+
+TEST_CASE("part 3: only a frame of the same size is reused") {
+    FramePool pool;
+    pool.recycle(Frame(10));
+    pool.recycle(Frame(20));
+    pool.recycle(Frame(30));
+    Frame::allocations = 0;
+    CHECK(pool.acquire(15).size() == 15);
+    CHECK(Frame::allocations == 1);
+    CHECK(pool.acquire(20).size() == 20);
+    CHECK_MESSAGE(Frame::allocations == 1, "the frame of size 20 was in the pool, between two others");
+    CHECK(pool.acquire(30).size() == 30);
+    CHECK(pool.acquire(10).size() == 10);
+    CHECK(Frame::allocations == 1);
+}
+
+TEST_CASE("part 3: empty frames are not worth keeping") {
+    FramePool pool;
+    Frame a(3);
+    Frame b = std::move(a);
+    pool.recycle(std::move(a));
+    pool.recycle(std::move(b));
+    Frame::allocations = 0;
+    Frame c = pool.acquire(3);
+    CHECK(c.size() == 3);
+    CHECK(c[2] == 0);
+    CHECK(Frame::allocations == 0);
+    Frame none = pool.acquire(0);
+    CHECK_MESSAGE(Frame::allocations == 1, "the moved-from frame should have been ignored by recycle");
+    CHECK(none.size() == 0);
+}
+
+TEST_CASE("part 4: first in, first out") {
+    FrameQueue q(3);
+    CHECK_FALSE(q.pop().has_value());
+    CHECK_FALSE(q.push(numbered(1)).has_value());
+    CHECK_FALSE(q.push(numbered(2)).has_value());
+    CHECK(q.size() == 2);
+    auto a = q.pop();
+    REQUIRE(a.has_value());
+    CHECK((*a)[0] == 1);
+    auto b = q.pop();
+    REQUIRE(b.has_value());
+    CHECK((*b)[0] == 2);
+    CHECK(q.size() == 0);
+    CHECK_FALSE(q.pop().has_value());
+}
+
+TEST_CASE("part 4: a full queue gives the oldest frame back") {
+    FrameQueue q(2);
+    q.push(numbered(1));
+    q.push(numbered(2));
+    auto dropped = q.push(numbered(3));
+    REQUIRE_MESSAGE(dropped.has_value(), "the queue is full, so somebody has to go");
+    CHECK((*dropped)[0] == 1);
+    CHECK(q.size() == 2);
+    auto next = q.pop();
+    REQUIRE(next.has_value());
+    CHECK((*next)[0] == 2);
+}
+
+TEST_CASE("all together: a long video needs only a handful of frames") {
+    FramePool pool;
+    Pipeline p;
+    p.add([](Frame f) {
+        f[1] = f[0] * 2;
+        return f;
+    });
+    FrameQueue q(3);
+    Frame::allocations = 0;
+    for (int i = 0; i < 1000; ++i) {
+        Frame f = pool.acquire(64);
+        f[0] = i;
+        if (auto old = q.push(p.run(std::move(f)))) pool.recycle(std::move(*old));
+    }
+    CHECK_MESSAGE(Frame::allocations == 4, "three in the queue and one in work, used again and again");
+    auto f = q.pop();
+    REQUIRE(f.has_value());
+    CHECK((*f)[0] == 997);
+    CHECK((*f)[1] == 1994);
+}

@@ -1,0 +1,1783 @@
+-- exercises/07_raii_ownership/01_destructor_order/destructor_order.hpp --
+// destructor_order: Quiz: who leaves first?
+//
+// A destructor, written `~Name()`, runs automatically when an object's life
+// ends. You never call it yourself. That one rule carries most of modern C++:
+// files close, locks open and memory returns without anybody remembering to.
+//
+//     {
+//         Lamp lamp;      // the constructor runs here
+//     }                   // ~Lamp() runs here, at the closing brace
+//
+// To rely on it you must know exactly WHEN it runs, and in which order.
+//
+// YOUR TASK: read each function below without running it. A Noisy object adds
+// its letter to `trace` when it is destroyed. Write into each answer what the
+// trace contains after the call. Change only the answers, not the functions.
+//
+// Check it:  ./cppling check destructor_order
+// Stuck?     ./cppling hint destructor_order
+
+#pragma once
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+inline std::string trace;
+
+struct Noisy {
+    char letter;
+    explicit Noisy(char c) : letter(c) {}
+    Noisy(const Noisy&) = delete;
+    Noisy& operator=(const Noisy&) = delete;
+    ~Noisy() { trace += letter; }
+};
+
+// ---------------------------------------------------------------- question 1
+inline void three_locals() {
+    Noisy a('a');
+    Noisy b('b');
+    Noisy c('c');
+}
+inline constexpr std::string_view answer1 = "?";
+
+// ---------------------------------------------------------------- question 2
+inline void inner_scope() {
+    Noisy a('a');
+    {
+        Noisy b('b');
+    }
+    Noisy c('c');
+}
+inline constexpr std::string_view answer2 = "?";
+
+// ---------------------------------------------------------------- question 3
+struct Car {
+    Noisy engine{'e'};
+    Noisy wheels{'w'};
+    ~Car() { trace += 'C'; }
+};
+inline void members() {
+    Car car;
+}
+inline constexpr std::string_view answer3 = "?";
+
+// ---------------------------------------------------------------- question 4
+inline void no_name() {
+    Noisy k('k');
+    Noisy('t');  // an object without a name: a temporary
+    trace += '!';
+}
+inline constexpr std::string_view answer4 = "?";
+
+// ---------------------------------------------------------------- question 5
+inline void risky() {
+    Noisy a('a');
+    throw std::runtime_error("oh no");
+    Noisy b('b');
+}
+inline void exception() {
+    try {
+        Noisy x('x');
+        risky();
+        trace += '?';
+    } catch (const std::exception&) {
+        trace += '#';
+    }
+}
+inline constexpr std::string_view answer5 = "?";
+
+// ---------------------------------------------------------------- question 6
+// std::unique_ptr owns an object on the heap and deletes it in its own
+// destructor. `reset()` deletes the object right away.
+inline void owners() {
+    auto p = std::make_unique<Noisy>('p');
+    auto q = std::make_unique<Noisy>('q');
+    auto r = std::make_unique<Noisy>('r');
+    q.reset();
+    trace += '-';
+}
+inline constexpr std::string_view answer6 = "?";
+-- exercises/07_raii_ownership/01_destructor_order/destructor_order_test.cpp --
+#include "destructor_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+
+namespace {
+void ask(std::string_view answer, void (*run)(), const std::string& message) {
+    trace.clear();
+    run();
+    const bool right = trace == answer;
+    CHECK_MESSAGE(right, message);
+}
+}  // namespace
+
+TEST_CASE("question 1: three local variables") {
+    ask(answer1, three_locals, "question 1: wrong, think about a stack of plates: which one can you take away first?");
+}
+TEST_CASE("question 2: a block inside a function") {
+    ask(answer2, inner_scope, "question 2: wrong, look for the closing brace that ends the life of each variable");
+}
+TEST_CASE("question 3: members of a class") {
+    ask(answer3, members,
+        "question 3: wrong, the destructor's own body may still use the members, so what must come last? And in which order "
+        "do the members go?");
+}
+TEST_CASE("question 4: an object without a name") {
+    ask(answer4, no_name, "question 4: wrong, how long does a temporary live if nobody gives it a name?");
+}
+TEST_CASE("question 5: an exception flies through") {
+    ask(answer5, exception,
+        "question 5: wrong, follow the exception outwards: which objects exist already, and are they gone before or after the "
+        "catch block runs?");
+}
+TEST_CASE("question 6: unique_ptr") {
+    ask(answer6, owners, "question 6: wrong, one object goes early. What about the owners that remain at the closing brace?");
+}
+-- exercises/07_raii_ownership/02_raii_file/raii_file.hpp --
+// raii_file: The file that closes itself
+//
+// The C library opens files with `std::fopen` and wants you to call
+// `std::fclose` later. Forget it, return early or throw in between, and the
+// file stays open and the last lines may never reach the disk.
+//
+// C++ has a cure with a terrible name: RAII, "resource acquisition is
+// initialisation". The constructor takes the resource, the destructor gives it
+// back. The object IS the open file, and the closing brace closes it:
+//
+//     class Umbrella {
+//     public:
+//         Umbrella()  { open_up(); }
+//         ~Umbrella() { fold(); }
+//     };
+//
+// One danger: a copy of the object would close the same file a second time. So
+// such classes forbid copies, by writing `= delete` after the copy functions:
+//
+//     Umbrella(const Umbrella&) = delete;
+//     Umbrella& operator=(const Umbrella&) = delete;
+//
+// YOUR TASK: finish the class File.
+//   1. The constructor opens `path` with `mode` ("r", "w", "a") using
+//      std::fopen. If that returns nullptr, throw std::runtime_error with a
+//      message that contains the path.
+//   2. write_line writes the text and a '\n' (std::fwrite, std::fputc).
+//   3. read_line reads up to the next '\n' and returns false when nothing is
+//      left. The '\n' is not part of `line`. std::fgetc returns EOF at the end.
+//   4. The destructor closes the file.
+//   5. File can't be copied.
+//
+// Check it:  ./cppling check raii_file
+// Stuck?     ./cppling hint raii_file
+
+#pragma once
+
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+class File {
+public:
+    File(const std::string& path, const std::string& mode) {
+        // TODO
+        (void)path;
+        (void)mode;
+    }
+
+    // TODO: a destructor, and no copies
+
+    void write_line(std::string_view text) {
+        // TODO
+        (void)text;
+    }
+
+    bool read_line(std::string& line) {
+        // TODO
+        (void)line;
+        return false;
+    }
+
+private:
+    std::FILE* file_ = nullptr;
+};
+-- exercises/07_raii_ownership/02_raii_file/raii_file_test.cpp --
+#include "raii_file.hpp"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+
+namespace {
+// A folder of its own for each test, removed at the end. RAII as well!
+struct TempDir {
+    fs::path path;
+    TempDir() {
+        static int counter = 0;
+        path = fs::temp_directory_path() / ("cppling_raii_file_" + std::to_string(getpid()) + "_" + std::to_string(counter++));
+        fs::create_directories(path);
+    }
+    ~TempDir() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    std::string file(const std::string& name) const { return (path / name).string(); }
+};
+
+std::string content(const std::string& path) {
+    std::ifstream in(path);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+}  // namespace
+
+TEST_CASE("a file that can't be opened throws an exception naming the path") {
+    TempDir dir;
+    const auto path = dir.file("no_such_folder/poem.txt");
+    std::string message = "(nothing was thrown)";
+    try {
+        File f(path, "r");
+    } catch (const std::runtime_error& e) {
+        message = e.what();
+    }
+    CAPTURE(message);
+    CHECK_MESSAGE(message.find("poem.txt") != std::string::npos, "the message should say which file is the problem");
+}
+
+TEST_CASE("the text is on the disk as soon as the File is gone") {
+    TempDir dir;
+    const auto path = dir.file("log.txt");
+    {
+        File f(path, "w");
+        f.write_line("first");
+        f.write_line("");
+        f.write_line("third");
+    }
+    CHECK_MESSAGE(content(path) == "first\n\nthird\n",
+                  "text waits in a buffer until the file is closed. The file contains: \"" << content(path) << "\"");
+}
+
+TEST_CASE("the file is also closed when an exception leaves the block") {
+    TempDir dir;
+    const auto path = dir.file("log.txt");
+    try {
+        File f(path, "w");
+        f.write_line("before the storm");
+        throw std::logic_error("storm");
+    } catch (const std::logic_error&) {
+    }
+    CHECK(content(path) == "before the storm\n");
+}
+
+TEST_CASE("read_line returns one line after the other") {
+    TempDir dir;
+    const auto path = dir.file("in.txt");
+    std::ofstream(path) << "one\n\nthree without newline";
+    File f(path, "r");
+    std::string line = "old content";
+    REQUIRE(f.read_line(line));
+    CHECK(line == "one");
+    REQUIRE_MESSAGE(f.read_line(line), "an empty line is still a line");
+    CHECK(line == "");
+    REQUIRE_MESSAGE(f.read_line(line), "the last line counts even without a '\\n' behind it");
+    CHECK(line == "three without newline");
+    CHECK_FALSE_MESSAGE(f.read_line(line), "nothing is left, so read_line should return false");
+}
+
+TEST_CASE("append mode keeps what is there") {
+    TempDir dir;
+    const auto path = dir.file("log.txt");
+    { File(path, "w").write_line("a"); }
+    { File(path, "a").write_line("b"); }
+    CHECK(content(path) == "a\nb\n");
+}
+
+TEST_CASE("a File can't be copied") {
+    CHECK_FALSE_MESSAGE(std::is_copy_constructible_v<File>, "File b = a; would close the same file twice");
+    CHECK_FALSE_MESSAGE(std::is_copy_assignable_v<File>, "b = a; would lose b's file and close a's twice");
+}
+-- exercises/07_raii_ownership/03_unique_ownership/unique_ownership.hpp --
+// unique_ownership: One robot, one owner
+//
+// Who deletes an object made with `new`? With raw pointers the answer is a
+// comment nobody reads. std::unique_ptr puts it into the type: this pointer is
+// the ONLY owner, and when it goes, the object goes too.
+//
+//     auto cake = std::make_unique<Cake>("lemon");   // creates and owns a Cake
+//     cake->slice();                                 // used like any pointer
+//     Cake* look = cake.get();                       // look, but don't own
+//
+// A unique_ptr can't be copied, as then there would be two owners. It can be
+// moved: `std::move(cake)` says "I give it away", and `cake` is empty after it.
+//
+//     eat(std::move(cake));      // a function taking std::unique_ptr<Cake>
+//
+// So the types in a function's signature tell the whole story:
+//
+//     std::unique_ptr<Cake>   ownership changes hands
+//     Cake& or Cake*          only borrowed, never delete it (* may be null)
+//
+// YOUR TASK: finish build_robot and the class Garage. The comments say what
+// each function does. No `new` and no `delete` anywhere.
+//
+// Check it:  ./cppling check unique_ownership
+// Stuck?     ./cppling hint unique_ownership
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Robot {
+    std::string name;
+    int battery;
+
+    Robot(std::string n, int b) : name(std::move(n)), battery(b) { ++alive; }
+    ~Robot() { --alive; }
+    Robot(const Robot&) = delete;
+    Robot& operator=(const Robot&) = delete;
+
+    static inline int alive = 0;  // for the tests
+};
+
+// Creates a robot with a full battery (100) and gives it to the caller.
+inline std::unique_ptr<Robot> build_robot(const std::string& name) {
+    // TODO
+    (void)name;
+    return nullptr;
+}
+
+class Garage {
+public:
+    // Takes over the robot. An empty pointer is ignored.
+    void park(std::unique_ptr<Robot> robot) {
+        // TODO
+        (void)robot;
+    }
+
+    // Lends the robot with this name, or returns nullptr if there is none. The
+    // garage stays the owner.
+    Robot* find(const std::string& name) const {
+        // TODO
+        (void)name;
+        return nullptr;
+    }
+
+    // Gives the robot away: the caller becomes the owner, and the robot is no
+    // longer in the garage. Returns an empty pointer if there is none.
+    std::unique_ptr<Robot> release(const std::string& name) {
+        // TODO
+        (void)name;
+        return nullptr;
+    }
+
+    std::size_t size() const { return robots_.size(); }
+
+private:
+    std::vector<std::unique_ptr<Robot>> robots_;
+};
+-- exercises/07_raii_ownership/03_unique_ownership/unique_ownership_test.cpp --
+#include "unique_ownership.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <utility>
+
+TEST_CASE("build_robot gives you a charged robot") {
+    auto r = build_robot("Marvin");
+    REQUIRE_MESSAGE(r != nullptr, "build_robot returned an empty pointer");
+    CHECK(r->name == "Marvin");
+    CHECK(r->battery == 100);
+}
+
+TEST_CASE("a parked robot belongs to the garage") {
+    REQUIRE(Robot::alive == 0);
+    {
+        Garage g;
+        auto r = std::make_unique<Robot>("Wall-E", 40);
+        const Robot* address = r.get();
+        g.park(std::move(r));
+        CHECK(g.size() == 1);
+        CHECK_MESSAGE(Robot::alive == 1, "the robot should live on inside the garage");
+        CHECK_MESSAGE(g.find("Wall-E") == address, "it must be the same robot, not a new one");
+    }
+    CHECK_MESSAGE(Robot::alive == 0, "when the garage goes, its robots go too");
+}
+
+TEST_CASE("the garage has no parking spots for nobody") {
+    Garage g;
+    g.park(nullptr);
+    CHECK(g.size() == 0);
+    CHECK(g.find("anybody") == nullptr);
+}
+
+TEST_CASE("find only lends the robot") {
+    Garage g;
+    g.park(std::make_unique<Robot>("A", 10));
+    g.park(std::make_unique<Robot>("B", 20));
+    Robot* b = g.find("B");
+    REQUIRE(b != nullptr);
+    CHECK(b->battery == 20);
+    b->battery = 99;
+    REQUIRE(g.find("B") != nullptr);
+    CHECK_MESSAGE(g.find("B")->battery == 99, "changes through the borrowed pointer reach the robot in the garage");
+    CHECK(g.find("C") == nullptr);
+    CHECK(g.size() == 2);
+}
+
+TEST_CASE("release hands the robot over") {
+    REQUIRE(Robot::alive == 0);
+    std::unique_ptr<Robot> mine;
+    {
+        Garage g;
+        g.park(std::make_unique<Robot>("A", 10));
+        g.park(std::make_unique<Robot>("B", 20));
+        g.park(std::make_unique<Robot>("C", 30));
+        mine = g.release("B");
+        REQUIRE(mine != nullptr);
+        CHECK(mine->name == "B");
+        CHECK_MESSAGE(g.size() == 2, "no empty pointer should stay behind in the vector");
+        CHECK(g.find("B") == nullptr);
+        CHECK(g.find("A") != nullptr);
+        CHECK(g.find("C") != nullptr);
+        CHECK_MESSAGE(g.release("B") == nullptr, "it is gone already");
+        CHECK(Robot::alive == 3);
+    }
+    CHECK_MESSAGE(Robot::alive == 1, "the released robot outlives the garage");
+    CHECK(mine->battery == 20);
+}
+-- exercises/07_raii_ownership/04_custom_deleter/custom_deleter.hpp --
+// custom_deleter: Borrowed from C
+//
+// Many libraries are written in C: SQLite, OpenSSL, SDL, graphics drivers. They
+// give you a pointer and a function to give it back. `delete` would be wrong,
+// as only the library knows how to clean up its objects.
+//
+// You could write a whole class for each, like File in the exercise before. It
+// is shorter with std::unique_ptr, whose second template argument says HOW to
+// delete. It is a small struct that can be called like a function:
+//
+//     struct WindowCloser {
+//         void operator()(Window* w) const { close_window(w); }
+//     };
+//     using WindowPtr = std::unique_ptr<Window, WindowCloser>;
+//
+//     WindowPtr w(open_window());    // close_window(w) runs by itself
+//
+// YOUR TASK: wrap the library in sensor_api.hpp (read it first).
+//   1. SensorCloser returns a sensor with sensor_close, and FreeDeleter returns
+//      memory with std::free.
+//   2. open_sensor opens a port, and throws std::runtime_error if the library
+//      returns nullptr.
+//   3. average opens the port, reads `count` values and returns their mean. It
+//      throws std::runtime_error when a read fails (a negative value), and
+//      std::invalid_argument when count is below 1.
+//   4. label returns the sensor's label as a std::string, without a leak.
+// Call sensor_close and std::free only inside the two deleters.
+//
+// Check it:  ./cppling check custom_deleter
+// Stuck?     ./cppling hint custom_deleter
+
+#pragma once
+
+#include <cstdlib>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include "sensor_api.hpp"
+
+struct SensorCloser {
+    void operator()(sensor* s) const {
+        // TODO
+        (void)s;
+    }
+};
+using SensorPtr = std::unique_ptr<sensor, SensorCloser>;
+
+struct FreeDeleter {
+    void operator()(char* text) const {
+        // TODO
+        (void)text;
+    }
+};
+using CString = std::unique_ptr<char, FreeDeleter>;
+
+inline SensorPtr open_sensor(int port) {
+    // TODO
+    (void)port;
+    return nullptr;
+}
+
+inline double average(int port, int count) {
+    // TODO
+    (void)port;
+    (void)count;
+    return 0;
+}
+
+inline std::string label(const sensor& s) {
+    // TODO
+    (void)s;
+    return "";
+}
+-- exercises/07_raii_ownership/04_custom_deleter/custom_deleter_test.cpp --
+#include "custom_deleter.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+TEST_CASE("an opened sensor is closed at the end of the block") {
+    REQUIRE(sensors_open_now() == 0);
+    {
+        auto s = open_sensor(3);
+        REQUIRE_MESSAGE(s != nullptr, "port 3 has a sensor, so open_sensor must return it");
+        CHECK(sensors_open_now() == 1);
+        CHECK(sensor_read(s.get()) == 30);
+    }
+    CHECK_MESSAGE(sensors_open_now() == 0, "the sensor is still open after its owner has gone");
+}
+
+TEST_CASE("moving the owner does not close the sensor twice") {
+    {
+        auto a = open_sensor(1);
+        auto b = std::move(a);
+        CHECK(sensors_open_now() == 1);
+    }
+    CHECK(sensors_open_now() == 0);
+    CHECK(sensors_wrongly_closed() == 0);
+}
+
+TEST_CASE("a port without a sensor throws") {
+    CHECK_THROWS_AS(open_sensor(42), std::runtime_error);
+    CHECK_THROWS_AS(average(0, 5), std::runtime_error);
+    CHECK_MESSAGE(sensors_wrongly_closed() == 0, "the library was asked to close a sensor that was never open");
+}
+
+TEST_CASE("average reads the mean of several values") {
+    CHECK(average(2, 1) == doctest::Approx(20));
+    CHECK_MESSAGE(average(2, 4) == doctest::Approx(21.5), "(20 + 21 + 22 + 23) / 4 is 21.5, and not a whole number");
+    CHECK(sensors_open_now() == 0);
+}
+
+TEST_CASE("average needs at least one value") {
+    CHECK_THROWS_AS(average(2, 0), std::invalid_argument);
+    CHECK_THROWS_AS(average(2, -3), std::invalid_argument);
+}
+
+TEST_CASE("the sensor is closed when a read fails") {
+    sensor_fail_after(2);
+    CHECK_THROWS_AS(average(5, 10), std::runtime_error);
+    sensor_fail_after(-1);
+    CHECK_MESSAGE(sensors_open_now() == 0, "the exception left the sensor open");
+}
+
+TEST_CASE("the label arrives as a std::string") {
+    auto s = open_sensor(7);
+    REQUIRE(s != nullptr);
+    CHECK(label(*s) == "sensor on port 7");
+}
+
+TEST_CASE("the safety costs nothing") {
+    CHECK_MESSAGE(sizeof(SensorPtr) == sizeof(sensor*), "a deleter without members needs no space");
+}
+-- exercises/07_raii_ownership/04_custom_deleter/sensor_api.cpp --
+#include "sensor_api.hpp"
+
+#include <set>
+#include <string>
+
+struct sensor {
+    int port;
+    int reads;
+};
+
+namespace {
+std::set<const sensor*>& open_ones() {
+    static std::set<const sensor*> all;
+    return all;
+}
+int wrong = 0;
+int fail_after = -1;
+}  // namespace
+
+sensor* sensor_open(int port) {
+    if (port < 1 || port > 9) return nullptr;
+    auto* s = new sensor{port, 0};
+    open_ones().insert(s);
+    return s;
+}
+
+void sensor_close(sensor* s) {
+    if (open_ones().erase(s) == 0) {
+        ++wrong;  // closed twice, or nullptr
+        return;
+    }
+    delete s;
+}
+
+int sensor_read(sensor* s) {
+    if (fail_after >= 0 && s->reads >= fail_after) return -1;
+    return s->port * 10 + s->reads++;
+}
+
+char* sensor_label(const sensor* s) {
+    const std::string text = "sensor on port " + std::to_string(s->port);
+    auto* out = static_cast<char*>(std::malloc(text.size() + 1));
+    std::memcpy(out, text.c_str(), text.size() + 1);
+    return out;
+}
+
+int sensors_open_now() { return static_cast<int>(open_ones().size()); }
+int sensors_wrongly_closed() { return wrong; }
+void sensor_fail_after(int reads) { fail_after = reads; }
+-- exercises/07_raii_ownership/04_custom_deleter/sensor_api.hpp --
+// A sensor library in the style of C, as you get it from a hardware vendor.
+// Don't change it.
+
+#pragma once
+
+#include <cstdlib>
+#include <cstring>
+
+struct sensor;  // "opaque": users only ever see pointers to it
+
+// Returns nullptr when nothing is connected to the port. Every sensor must be
+// closed with sensor_close, exactly once.
+sensor* sensor_open(int port);
+void sensor_close(sensor* s);
+
+// Reads the next value. Negative means the read failed.
+int sensor_read(sensor* s);
+
+// Returns text in memory from std::malloc. The caller must std::free it.
+char* sensor_label(const sensor* s);
+
+// For the tests.
+int sensors_open_now();
+int sensors_wrongly_closed();
+void sensor_fail_after(int reads);
+-- exercises/07_raii_ownership/05_shared_ownership/shared_ownership.hpp --
+// shared_ownership: Two owners who never met
+//
+// Sometimes several parts of a program need the same object, and nobody knows
+// who will be the last one. std::shared_ptr counts its owners. Every copy adds
+// one, every destructor removes one, and at zero the object is deleted.
+//
+//     auto a = std::make_shared<Song>("Help!");    // 1 owner
+//     auto b = a;                                  // 2 owners, one Song
+//     a.reset();                                   // 1 owner, the Song lives on
+//
+//       a ──┐
+//           ├──► [ count: 2 | Song ]
+//       b ──┘
+//
+// The counter lives next to the object. Copies of a shared_ptr know it. A
+// shared_ptr made from a RAW pointer knows nothing and starts a new counter.
+//
+// The music library below crashes: a track is deleted more than once.
+//
+// YOUR TASK: repair Library so that the library and the playlists really share
+// each track.
+//   - A track lives as long as the library or any playlist holds it.
+//   - Removing a track from the library doesn't disturb the playlists.
+//   - Keep the public functions as they are. No `new` and no `delete`.
+//
+// Check it:  ./cppling check shared_ownership
+// Stuck?     ./cppling hint shared_ownership
+
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Track {
+    std::string title;
+    int seconds;
+
+    Track(std::string t, int s) : title(std::move(t)), seconds(s) { ++alive; }
+    ~Track() { --alive; }
+    Track(const Track&) = delete;
+    Track& operator=(const Track&) = delete;
+
+    static inline int alive = 0;  // for the tests
+};
+
+struct Playlist {
+    std::vector<std::shared_ptr<Track>> tracks;
+
+    int seconds() const {
+        int sum = 0;
+        for (const auto& t : tracks) sum += t->seconds;
+        return sum;
+    }
+};
+
+class Library {
+public:
+    // Adds a track. One with the same title is replaced.
+    void add(const std::string& title, int seconds) {
+        remove(title);
+        tracks_[title] = new Track(title, seconds);
+    }
+
+    // Returns the track, or an empty pointer if the title is unknown.
+    std::shared_ptr<Track> get(const std::string& title) const {
+        auto it = tracks_.find(title);
+        if (it == tracks_.end()) return nullptr;
+        return std::shared_ptr<Track>(it->second);
+    }
+
+    void remove(const std::string& title) {
+        auto it = tracks_.find(title);
+        if (it == tracks_.end()) return;
+        delete it->second;
+        tracks_.erase(it);
+    }
+
+private:
+    std::map<std::string, Track*> tracks_;
+};
+-- exercises/07_raii_ownership/05_shared_ownership/shared_ownership_test.cpp --
+#include "shared_ownership.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("an unknown title gives an empty pointer") {
+    Library lib;
+    CHECK(lib.get("4'33\"") == nullptr);
+    lib.remove("never added");
+}
+
+TEST_CASE("everybody gets the same track") {
+    Library lib;
+    lib.add("Help!", 138);
+    auto a = lib.get("Help!");
+    auto b = lib.get("Help!");
+    REQUIRE(a != nullptr);
+    CHECK(a == b);
+    CHECK_MESSAGE(a.use_count() == 3, "the library, a and b own the track together. Owners counted: " << a.use_count());
+}
+
+TEST_CASE("the library deletes tracks nobody else wants") {
+    REQUIRE(Track::alive == 0);
+    {
+        Library lib;
+        lib.add("One", 100);
+        lib.add("Two", 200);
+        CHECK(Track::alive == 2);
+        lib.remove("One");
+        CHECK(Track::alive == 1);
+    }
+    CHECK_MESSAGE(Track::alive == 0, "tracks are left over after the library has gone");
+}
+
+TEST_CASE("a playlist survives changes in the library") {
+    Playlist party;
+    {
+        Library lib;
+        lib.add("One", 100);
+        lib.add("Two", 200);
+        party.tracks = {lib.get("One"), lib.get("Two"), lib.get("One")};
+        CHECK(party.seconds() == 400);
+
+        lib.remove("One");
+        CHECK(lib.get("One") == nullptr);
+        CHECK_MESSAGE(party.seconds() == 400, "the playlist still owns the removed track");
+
+        lib.add("Two", 999);
+        CHECK_MESSAGE(party.seconds() == 400, "replacing a track in the library doesn't change the old one");
+        CHECK(lib.get("Two")->seconds == 999);
+    }
+    CHECK_MESSAGE(party.seconds() == 400, "the playlist also outlives the library");
+    CHECK(Track::alive == 2);
+    party.tracks.clear();
+    CHECK(Track::alive == 0);
+}
+
+TEST_CASE("a copied library shares its tracks") {
+    Library a;
+    a.add("One", 100);
+    Library b = a;
+    a.remove("One");
+    REQUIRE(b.get("One") != nullptr);
+    CHECK(b.get("One")->seconds == 100);
+}
+-- exercises/07_raii_ownership/06_cycle_hunt/cycle_hunt.hpp --
+// cycle_hunt: Bug hunt: they hold each other
+//
+// shared_ptr deletes an object when its last owner goes. Now think of two
+// objects that own each other. Everybody else lets go, but each of them is
+// still kept alive by the other one, forever. That is a memory leak, and it is
+// the classic bug with shared_ptr:
+//
+//     ┌──────┐ ──owns──► ┌──────────┐
+//     │ Team │           │ Employee │      nobody else needs them,
+//     └──────┘ ◄──owns── └──────────┘      but both counters are 1
+//
+// The cure is std::weak_ptr: it knows the object, but doesn't own it. Before
+// using it you ask for a real shared_ptr with lock(), which is empty if the
+// object is already gone:
+//
+//     std::weak_ptr<Cat> maybe = cat;          // the counter doesn't change
+//     if (auto c = maybe.lock()) c->purr();    // safe: c is an owner for now
+//
+// YOUR TASK: the tests say that teams and employees are never deleted. Find
+// out who should own whom, and break the cycle.
+//   - A team keeps its members alive, but no employee keeps a team alive.
+//   - team_name() returns "no team" if there is no team, or if it is gone.
+//
+// Check it:  ./cppling check cycle_hunt
+// Stuck?     ./cppling hint cycle_hunt
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Team;
+
+class Employee {
+public:
+    explicit Employee(std::string name) : name_(std::move(name)) { ++alive; }
+    ~Employee() { --alive; }
+    Employee(const Employee&) = delete;
+    Employee& operator=(const Employee&) = delete;
+
+    const std::string& name() const { return name_; }
+    std::string team_name() const;
+
+    static inline int alive = 0;  // for the tests
+
+private:
+    friend void join(const std::shared_ptr<Employee>& who, const std::shared_ptr<Team>& team);
+
+    std::string name_;
+    std::shared_ptr<Team> team_;
+};
+
+class Team {
+public:
+    explicit Team(std::string name) : name_(std::move(name)) { ++alive; }
+    ~Team() { --alive; }
+    Team(const Team&) = delete;
+    Team& operator=(const Team&) = delete;
+
+    const std::string& name() const { return name_; }
+    std::size_t size() const { return members_.size(); }
+
+    static inline int alive = 0;  // for the tests
+
+private:
+    friend void join(const std::shared_ptr<Employee>& who, const std::shared_ptr<Team>& team);
+
+    std::string name_;
+    std::vector<std::shared_ptr<Employee>> members_;
+};
+
+// Makes an employee a member of the team, and lets them know about it. Somebody
+// who changes teams leaves the old one.
+inline void join(const std::shared_ptr<Employee>& who, const std::shared_ptr<Team>& team) {
+    if (who->team_) std::erase(who->team_->members_, who);
+    team->members_.push_back(who);
+    who->team_ = team;
+}
+
+inline std::string Employee::team_name() const {
+    return team_ ? team_->name() : "no team";
+}
+-- exercises/07_raii_ownership/06_cycle_hunt/cycle_hunt_test.cpp --
+#include "cycle_hunt.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+
+TEST_CASE("an employee without a team") {
+    auto ada = std::make_shared<Employee>("Ada");
+    CHECK(ada->team_name() == "no team");
+}
+
+TEST_CASE("joining connects both sides") {
+    auto ada = std::make_shared<Employee>("Ada");
+    auto compilers = std::make_shared<Team>("Compilers");
+    join(ada, compilers);
+    CHECK(compilers->size() == 1);
+    CHECK(ada->team_name() == "Compilers");
+}
+
+TEST_CASE("everything is deleted when nobody needs it any more") {
+    Team::alive = 0;
+    Employee::alive = 0;
+    {
+        auto team = std::make_shared<Team>("Kernel");
+        auto a = std::make_shared<Employee>("Ada");
+        auto b = std::make_shared<Employee>("Bob");
+        join(a, team);
+        join(b, team);
+    }
+    CHECK_MESSAGE(Team::alive == 0, "the team is still alive, so somebody must still own it");
+    CHECK_MESSAGE(Employee::alive == 0, "employees are still alive, so somebody must still own them");
+}
+
+TEST_CASE("an employee outlives the team") {
+    auto ada = std::make_shared<Employee>("Ada");
+    {
+        auto startup = std::make_shared<Team>("Startup");
+        join(ada, startup);
+        CHECK(ada->team_name() == "Startup");
+    }
+    CHECK_MESSAGE(ada->team_name() == "no team", "nobody owned the team any more, and Ada shouldn't keep it alive");
+}
+
+TEST_CASE("a team keeps its members alive") {
+    auto team = std::make_shared<Team>("Tools");
+    std::weak_ptr<Employee> watch;
+    {
+        auto bob = std::make_shared<Employee>("Bob");
+        watch = bob;
+        join(bob, team);
+    }
+    REQUIRE_MESSAGE(!watch.expired(), "Bob is a member, so the team should own him");
+    CHECK(watch.lock()->team_name() == "Tools");
+}
+
+TEST_CASE("changing teams") {
+    auto ada = std::make_shared<Employee>("Ada");
+    auto one = std::make_shared<Team>("One");
+    auto two = std::make_shared<Team>("Two");
+    join(ada, one);
+    join(ada, two);
+    CHECK(one->size() == 0);
+    CHECK(two->size() == 1);
+    CHECK(ada->team_name() == "Two");
+
+    one.reset();
+    CHECK(ada->team_name() == "Two");
+    two.reset();
+    auto three = std::make_shared<Team>("Three");
+    join(ada, three);
+    CHECK_MESSAGE(ada->team_name() == "Three", "joining must also work when the old team is gone");
+}
+-- exercises/07_raii_ownership/07_rule_of_three/rule_of_three.hpp --
+// rule_of_three: The copy that shares too much
+//
+// If you don't write a copy constructor, the compiler makes one that copies
+// member by member. For numbers and strings that is right. For a raw pointer it
+// copies the ADDRESS, and then two objects believe they own the same memory:
+//
+//     a.cells_ ──┐
+//                ├──► [ 0 0 0 0 0 0 ]      deleted by a AND by b
+//     b.cells_ ──┘
+//
+// Hence the "rule of three": a class that needs its own destructor almost
+// certainly needs its own copy constructor and copy assignment as well.
+//
+//     Book(const Book& other);               // Book b = a;   makes a new object
+//     Book& operator=(const Book& other);    // b = a;        b exists already!
+//
+// (With the two move functions from the next chapter it is the rule of five.)
+//
+// YOUR TASK: Grid is a game board of `width` times `height` numbers. Give it a
+// copy constructor and a copy assignment, so each Grid has its own cells.
+//   - Assignment also works between grids of different sizes, returns *this,
+//     leaks nothing and survives `g = g;`.
+//   - If making room for the copy fails, the target keeps its old content. So
+//     allocate first and delete afterwards.
+//   - Keep the int* member for this exercise. The next one gets rid of it.
+//
+// Check it:  ./cppling check rule_of_three
+// Stuck?     ./cppling hint rule_of_three
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+
+class Grid {
+public:
+    Grid(std::size_t width, std::size_t height)
+        : width_(width), height_(height), cells_(new int[width * height]{}) {}
+
+    ~Grid() { delete[] cells_; }
+
+    std::size_t width() const { return width_; }
+    std::size_t height() const { return height_; }
+
+    int& at(std::size_t x, std::size_t y) { return cells_[y * width_ + x]; }
+    int at(std::size_t x, std::size_t y) const { return cells_[y * width_ + x]; }
+
+private:
+    std::size_t width_;
+    std::size_t height_;
+    int* cells_;
+};
+-- exercises/07_raii_ownership/07_rule_of_three/rule_of_three_test.cpp --
+#include "rule_of_three.hpp"
+
+#include <doctest/doctest.h>
+
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+TEST_CASE("a grid starts with zeros") {
+    Grid g(3, 2);
+    CHECK(g.width() == 3);
+    CHECK(g.height() == 2);
+    CHECK(g.at(2, 1) == 0);
+}
+
+// The two grids are deleted by hand here, so a mistake gives a clear message and not a crash.
+TEST_CASE("a copy has cells of its own") {
+    auto* a = new Grid(2, 2);
+    a->at(1, 1) = 7;
+    auto* b = new Grid(*a);
+    b->at(1, 1) = 99;
+    const int original = a->at(1, 1);
+    const bool shared = &a->at(0, 0) == &b->at(0, 0);
+    if (!shared) {
+        delete a;
+        CHECK_MESSAGE(b->at(1, 1) == 99, "the copy must stay valid when the original goes");
+        delete b;
+    }
+    REQUIRE_FALSE_MESSAGE(shared, "the copy points to the very same memory as the original");
+    CHECK_MESSAGE(original == 7, "writing to the copy changed the original");
+}
+
+TEST_CASE("a copy has the same size and content") {
+    Grid a(3, 2);
+    for (std::size_t y = 0; y < 2; ++y)
+        for (std::size_t x = 0; x < 3; ++x) a.at(x, y) = static_cast<int>(10 * y + x);
+    const Grid b = a;
+    CHECK(b.width() == 3);
+    CHECK(b.height() == 2);
+    for (std::size_t y = 0; y < 2; ++y)
+        for (std::size_t x = 0; x < 3; ++x) {
+            CAPTURE(x);
+            CAPTURE(y);
+            CHECK(b.at(x, y) == static_cast<int>(10 * y + x));
+        }
+}
+
+TEST_CASE("assignment replaces a grid of another size") {
+    Grid small(1, 1);
+    small.at(0, 0) = 5;
+    Grid big(40, 30);
+    big.at(39, 29) = 8;
+
+    Grid g(2, 2);
+    g = big;
+    CHECK(g.width() == 40);
+    CHECK(g.height() == 30);
+    CHECK(g.at(39, 29) == 8);
+    g.at(0, 0) = 1;
+    CHECK_MESSAGE(big.at(0, 0) == 0, "after the assignment the two grids must be independent");
+
+    g = small;
+    CHECK(g.width() == 1);
+    CHECK(g.height() == 1);
+    CHECK(g.at(0, 0) == 5);
+}
+
+TEST_CASE("assigning a grid to itself changes nothing") {
+    Grid g(2, 1);
+    g.at(1, 0) = 42;
+    const Grid& same = g;
+    g = same;
+    CHECK(g.width() == 2);
+    CHECK(g.at(1, 0) == 42);
+}
+
+TEST_CASE("assignments can be chained") {
+    static_assert(std::is_same_v<decltype(std::declval<Grid&>() = std::declval<const Grid&>()), Grid&>,
+                  "operator= should return Grid&");
+    Grid a(1, 1), b(2, 2), c(3, 3);
+    c.at(2, 2) = 3;
+    a = b = c;
+    CHECK(a.at(2, 2) == 3);
+    CHECK(b.at(2, 2) == 3);
+}
+
+TEST_CASE("grids can live in a vector") {
+    std::vector<Grid> levels;
+    for (int i = 0; i < 10; ++i) {
+        Grid g(2, 2);
+        g.at(0, 0) = i;
+        levels.push_back(g);
+    }
+    for (int i = 0; i < 10; ++i) CHECK(levels[static_cast<std::size_t>(i)].at(0, 0) == i);
+}
+-- exercises/07_raii_ownership/08_rule_of_zero/rule_of_zero.hpp --
+// rule_of_zero: The best code is no code
+//
+// The class below works. Its author followed the rule of three and wrote the
+// destructor, the copy constructor and the copy assignment by hand. That is 40
+// lines in which every new member needs four changes, and a mistake crashes.
+//
+// The "rule of zero" says: don't. Let every member take care of itself, like
+// std::string, std::vector and std::unique_ptr do. Then the functions the
+// compiler makes are all correct, and you write none of them:
+//
+//     struct Recipe {
+//         std::string title;
+//         std::vector<std::string> steps;
+//     };                     // copies, moves and cleans up perfectly
+//
+// There is a bonus: a class with a hand-written destructor or copy gets no
+// automatic MOVE functions, so the class below is copied where it could be
+// moved cheaply. More about this in the next chapter.
+//
+// YOUR TASK: refactor Player to the rule of zero.
+//   - Its public functions behave exactly as before.
+//   - No `new`, no `delete`, no destructor, no copy functions. The constructor
+//     that takes a name stays.
+//
+// Check it:  ./cppling check rule_of_zero
+// Stuck?     ./cppling hint rule_of_zero
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <string>
+
+class Player {
+public:
+    explicit Player(const std::string& name)
+        : name_(new char[name.size() + 1]), scores_(nullptr), count_(0), capacity_(0) {
+        std::memcpy(name_, name.c_str(), name.size() + 1);
+    }
+
+    Player(const Player& other)
+        : name_(new char[std::strlen(other.name_) + 1]),
+          scores_(new int[other.capacity_]),
+          count_(other.count_),
+          capacity_(other.capacity_) {
+        std::strcpy(name_, other.name_);
+        std::copy_n(other.scores_, count_, scores_);
+    }
+
+    Player& operator=(const Player& other) {
+        if (this == &other) return *this;
+        char* name = new char[std::strlen(other.name_) + 1];
+        std::strcpy(name, other.name_);
+        int* scores = new int[other.capacity_];
+        std::copy_n(other.scores_, other.count_, scores);
+        delete[] name_;
+        delete[] scores_;
+        name_ = name;
+        scores_ = scores;
+        count_ = other.count_;
+        capacity_ = other.capacity_;
+        return *this;
+    }
+
+    ~Player() {
+        delete[] name_;
+        delete[] scores_;
+    }
+
+    std::string name() const { return name_; }
+
+    void add_score(int score) {
+        if (count_ == capacity_) {
+            capacity_ = capacity_ == 0 ? 4 : capacity_ * 2;
+            int* bigger = new int[capacity_];
+            std::copy_n(scores_, count_, bigger);
+            delete[] scores_;
+            scores_ = bigger;
+        }
+        scores_[count_++] = score;
+    }
+
+    std::size_t games() const { return count_; }
+
+    // The best score, or 0 before the first game.
+    int best() const {
+        return count_ == 0 ? 0 : *std::max_element(scores_, scores_ + count_);
+    }
+
+private:
+    char* name_;
+    int* scores_;
+    std::size_t count_;
+    std::size_t capacity_;
+};
+-- exercises/07_raii_ownership/08_rule_of_zero/rule_of_zero_test.cpp --
+#include "rule_of_zero.hpp"
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <regex>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace {
+// The learner's file without its // comments.
+std::string code() {
+    std::ifstream in("rule_of_zero.hpp");
+    std::string all;
+    for (std::string line; std::getline(in, line);) all += line.substr(0, line.find("//")) + "\n";
+    return all;
+}
+bool has(const std::string& pattern) { return std::regex_search(code(), std::regex(pattern)); }
+}  // namespace
+
+TEST_CASE("a player remembers name and scores") {
+    Player p("Ada");
+    CHECK(p.name() == "Ada");
+    CHECK(p.games() == 0);
+    CHECK_MESSAGE(p.best() == 0, "without a game the best score is 0");
+    for (int s : {30, 70, 50, 10, 60}) p.add_score(s);
+    CHECK(p.games() == 5);
+    CHECK(p.best() == 70);
+}
+
+TEST_CASE("the best score can be negative") {
+    Player p("Unlucky");
+    p.add_score(-5);
+    p.add_score(-2);
+    CHECK(p.best() == -2);
+}
+
+TEST_CASE("copies are independent") {
+    Player a("Ada");
+    a.add_score(10);
+    Player b = a;
+    b.add_score(99);
+    CHECK(a.games() == 1);
+    CHECK(a.best() == 10);
+    CHECK(b.games() == 2);
+    Player c("Somebody with a rather long name");
+    c = b;
+    CHECK(c.name() == "Ada");
+    CHECK(c.best() == 99);
+}
+
+TEST_CASE("a player can be moved cheaply") {
+    CHECK_MESSAGE(std::is_nothrow_move_constructible_v<Player>,
+                  "the compiler makes move functions only for classes without a hand-written destructor or copy");
+    CHECK(std::is_nothrow_move_assignable_v<Player>);
+    Player a("Ada");
+    a.add_score(1);
+    Player b = std::move(a);
+    CHECK(b.name() == "Ada");
+    CHECK(b.games() == 1);
+}
+
+TEST_CASE("nothing is managed by hand") {
+    REQUIRE_FALSE(code().empty());
+    CHECK_FALSE_MESSAGE(has(R"(\bnew\b)"), "there is still a `new`");
+    CHECK_FALSE_MESSAGE(has(R"(\b(delete|malloc|free)\b)"), "there is still a `delete` (or something like it)");
+    CHECK_FALSE_MESSAGE(has(R"(~\s*Player)"), "there is still a destructor");
+    CHECK_FALSE_MESSAGE(has(R"(Player\s*\(\s*(const\s+Player|Player\s+const)\s*&)"), "there is still a copy constructor");
+    CHECK_FALSE_MESSAGE(has(R"(operator\s*=\s*\()"), "there is still an assignment operator");
+}
+-- exercises/07_raii_ownership/09_scope_guard/scope_guard.hpp --
+// scope_guard: Undo unless all goes well
+//
+// Destructors clean up even when an exception flies by. Sometimes you want
+// that for a single action which doesn't deserve a class of its own, such as
+// "undo the first step if the second one fails". A scope guard is an object
+// that keeps a function and calls it in its destructor:
+//
+//     lights_on();
+//     ScopeGuard off([] { lights_off(); });
+//     rehearse();          // may throw: the lights go off anyway
+//
+// For an undo you need one thing more. When everything has worked, you tell the
+// guard to do nothing. That is called dismissing it.
+//
+// The order is: do a step, create its guard, do the next step. Then there is no
+// moment in which a step is done and nobody is ready to undo it.
+//
+// YOUR TASK:
+//   1. Finish ScopeGuard: its destructor calls the function, except after
+//      dismiss(). A guard can't be copied, or the function would run twice.
+//   2. transfer moves money in two steps, and the second may throw (see
+//      Account). It must be all or nothing: if anything throws, both accounts
+//      are as before, and the exception still reaches the caller. Use a
+//      ScopeGuard, without try and catch.
+//
+// Check it:  ./cppling check scope_guard
+// Stuck?     ./cppling hint scope_guard
+
+#pragma once
+
+#include <functional>
+#include <stdexcept>
+#include <utility>
+
+class ScopeGuard {
+public:
+    explicit ScopeGuard(std::function<void()> action) : action_(std::move(action)) {}
+
+    // TODO: the destructor, no copies
+
+    void dismiss() {
+        // TODO
+    }
+
+private:
+    std::function<void()> action_;
+};
+
+// Don't change Account.
+struct Account {
+    int balance = 0;
+    bool frozen = false;
+
+    void withdraw(int amount) {
+        if (amount > balance) throw std::runtime_error("not enough money");
+        balance -= amount;
+    }
+    void deposit(int amount) {
+        if (frozen) throw std::runtime_error("this account is frozen");
+        balance += amount;
+    }
+};
+
+inline void transfer(Account& from, Account& to, int amount) {
+    // TODO: make it all or nothing
+    from.withdraw(amount);
+    to.deposit(amount);
+}
+-- exercises/07_raii_ownership/09_scope_guard/scope_guard_test.cpp --
+#include "scope_guard.hpp"
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+TEST_CASE("the guard acts at the end of the block, not earlier") {
+    std::string log;
+    {
+        ScopeGuard g([&] { log += "undo"; });
+        log += "work,";
+    }
+    CHECK(log == "work,undo");
+}
+
+TEST_CASE("the guard acts when an exception passes") {
+    int undone = 0;
+    try {
+        ScopeGuard g([&] { ++undone; });
+        throw std::runtime_error("boom");
+    } catch (const std::runtime_error&) {
+    }
+    CHECK(undone == 1);
+}
+
+TEST_CASE("a dismissed guard does nothing") {
+    int undone = 0;
+    {
+        ScopeGuard g([&] { ++undone; });
+        g.dismiss();
+        g.dismiss();
+    }
+    CHECK(undone == 0);
+}
+
+TEST_CASE("several guards undo the last step first") {
+    std::string log;
+    {
+        ScopeGuard a([&] { log += "a"; });
+        ScopeGuard b([&] { log += "b"; });
+        ScopeGuard c([&] { log += "c"; });
+        b.dismiss();
+    }
+    CHECK(log == "ca");
+}
+
+TEST_CASE("a guard can't be copied") {
+    CHECK_FALSE(std::is_copy_constructible_v<ScopeGuard>);
+    CHECK_FALSE(std::is_copy_assignable_v<ScopeGuard>);
+}
+
+TEST_CASE("a transfer moves the money") {
+    Account a{100}, b{5};
+    transfer(a, b, 30);
+    CHECK_MESSAGE(a.balance == 70, "a successful transfer must not be undone");
+    CHECK(b.balance == 35);
+}
+
+TEST_CASE("a failed deposit undoes the withdrawal") {
+    Account a{100}, b{5, true};
+    CHECK_THROWS_WITH_AS(transfer(a, b, 30), "this account is frozen", std::runtime_error);
+    CHECK_MESSAGE(a.balance == 100, "30 have left one account and never arrived in the other");
+    CHECK(b.balance == 5);
+}
+
+TEST_CASE("a failed withdrawal has nothing to undo") {
+    Account a{10}, b{5};
+    CHECK_THROWS_WITH_AS(transfer(a, b, 30), "not enough money", std::runtime_error);
+    CHECK_MESSAGE(a.balance == 10, "the guard must not give back money that was never taken");
+    CHECK(b.balance == 5);
+}
+
+TEST_CASE("transfer uses a guard instead of try and catch") {
+    std::ifstream in("scope_guard.hpp");
+    std::string code;
+    for (std::string line; std::getline(in, line);) code += line.substr(0, line.find("//")) + "\n";
+    CHECK_FALSE(std::regex_search(code, std::regex(R"(\bcatch\b)")));
+}
+-- exercises/07_raii_ownership/10_raii_checkpoint/gfx.cpp --
+#include "gfx.hpp"
+
+#include <cstring>
+#include <set>
+
+struct gfx_texture {
+    int width;
+};
+
+namespace {
+std::set<const gfx_texture*>& live() {
+    static std::set<const gfx_texture*> all;
+    return all;
+}
+int loads = 0;
+int wrong_frees = 0;
+}  // namespace
+
+gfx_texture* gfx_load(const char* path) {
+    // Only .png files exist here. The "picture" is as wide as its path is long.
+    const auto n = std::strlen(path);
+    if (n < 5 || std::strcmp(path + n - 4, ".png") != 0) return nullptr;
+    auto* t = new gfx_texture{static_cast<int>(n)};
+    live().insert(t);
+    ++loads;
+    return t;
+}
+
+void gfx_free(gfx_texture* t) {
+    if (live().erase(t) == 0) {
+        ++wrong_frees;
+        return;
+    }
+    delete t;
+}
+
+int gfx_width(const gfx_texture* t) { return t->width; }
+int gfx_loads() { return loads; }
+int gfx_live() { return static_cast<int>(live().size()); }
+int gfx_wrong_frees() { return wrong_frees; }
+-- exercises/07_raii_ownership/10_raii_checkpoint/gfx.hpp --
+// A graphics library in the style of C. Don't change it.
+
+#pragma once
+
+struct gfx_texture;
+
+// Loads a picture into video memory. Returns nullptr when there is no such
+// file. Every texture must be given to gfx_free, exactly once.
+gfx_texture* gfx_load(const char* path);
+void gfx_free(gfx_texture* t);
+int gfx_width(const gfx_texture* t);
+
+// For the tests.
+int gfx_loads();         // successful loads so far
+int gfx_live();          // textures that aren't freed yet
+int gfx_wrong_frees();   // freed twice, or something that is no texture
+-- exercises/07_raii_ownership/10_raii_checkpoint/raii_checkpoint.hpp --
+// raii_checkpoint: Checkpoint: the asset manager
+//
+// Checkpoint! You build the heart of a small game engine: pictures from a C
+// library, a cache that shares them, and a tree of things on the screen.
+//
+//     TextureCache ┄┄weak┄┄► Texture ◄──shared── Node "hero"
+//                                                 │ unique (children)
+//                                                 ▼
+//                                                Node "sword" ┄┄parent┄┄► "hero"
+//
+// Decide for each arrow who owns, who shares and who only looks.
+//
+// YOUR TASK:
+//   1. Texture owns one gfx_texture (see gfx.hpp). The constructor throws
+//      std::runtime_error, naming the path, if loading fails. No copies.
+//   2. TextureCache::get loads each picture once and shares it while anybody
+//      uses it. The cache itself doesn't keep pictures alive: when the last
+//      user is gone, the picture is freed, and the next get loads it again.
+//   3. Node owns its children and knows its parent (nullptr at the top).
+//        - add_child adds a child at the end and returns it. The reference
+//          stays valid when more children are added.
+//        - path returns the names from the top: "world/hero/sword".
+//        - remove_child takes the child with this name out and gives it to the
+//          caller. It has no parent then. Empty pointer if there is none.
+//   4. spawn_all adds one child per Spec to `parent`, all or nothing: if a
+//      picture is missing, the exception goes on to the caller, and `parent`
+//      has the same children as before.
+// You may add private members and helper types. gfx_free appears only once.
+//
+// Check it:  ./cppling check raii_checkpoint
+// Stuck?     ./cppling hint raii_checkpoint
+
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gfx.hpp"
+
+class Texture {
+public:
+    explicit Texture(const std::string& path) {
+        // TODO
+        (void)path;
+    }
+
+    int width() const { return 0; }  // TODO: ask gfx_width
+};
+
+class TextureCache {
+public:
+    std::shared_ptr<const Texture> get(const std::string& path) {
+        // TODO
+        (void)path;
+        return nullptr;
+    }
+};
+
+class Node {
+public:
+    explicit Node(std::string name, std::shared_ptr<const Texture> texture = nullptr)
+        : name_(std::move(name)), texture_(std::move(texture)) {}
+
+    // Children point to their parent, so a node must stay where it is.
+    Node(const Node&) = delete;
+    Node& operator=(const Node&) = delete;
+
+    const std::string& name() const { return name_; }
+    const std::shared_ptr<const Texture>& texture() const { return texture_; }
+    const Node* parent() const { return nullptr; }  // TODO
+    std::size_t child_count() const { return 0; }   // TODO
+
+    Node& add_child(std::string name, std::shared_ptr<const Texture> texture = nullptr) {
+        // TODO
+        (void)name;
+        (void)texture;
+        return *this;
+    }
+
+    std::unique_ptr<Node> remove_child(const std::string& name) {
+        // TODO
+        (void)name;
+        return nullptr;
+    }
+
+    std::string path() const {
+        // TODO
+        return name_;
+    }
+
+private:
+    std::string name_;
+    std::shared_ptr<const Texture> texture_;
+};
+
+struct Spec {
+    std::string name;
+    std::string picture;
+};
+
+inline void spawn_all(Node& parent, TextureCache& cache, const std::vector<Spec>& specs) {
+    // TODO
+    (void)parent;
+    (void)cache;
+    (void)specs;
+}
+-- exercises/07_raii_ownership/10_raii_checkpoint/raii_checkpoint_test.cpp --
+#include "raii_checkpoint.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+TEST_CASE("part 1: a texture is loaded and freed") {
+    REQUIRE(gfx_live() == 0);
+    {
+        Texture t("cat.png");
+        CHECK(gfx_live() == 1);
+        CHECK(t.width() == 7);
+    }
+    CHECK(gfx_live() == 0);
+    CHECK(gfx_wrong_frees() == 0);
+}
+
+TEST_CASE("part 1: a missing picture throws and names the path") {
+    std::string message = "(nothing was thrown)";
+    try {
+        Texture t("cat.gif");
+    } catch (const std::runtime_error& e) {
+        message = e.what();
+    }
+    CAPTURE(message);
+    CHECK(message.find("cat.gif") != std::string::npos);
+    CHECK_MESSAGE(gfx_wrong_frees() == 0, "nothing was loaded, so nothing may be freed");
+}
+
+TEST_CASE("part 1: a texture can't be copied") {
+    CHECK_FALSE(std::is_copy_constructible_v<Texture>);
+    CHECK_FALSE(std::is_copy_assignable_v<Texture>);
+}
+
+TEST_CASE("part 2: the cache loads a picture once while it is in use") {
+    TextureCache cache;
+    const int before = gfx_loads();
+    auto a = cache.get("dog.png");
+    auto b = cache.get("dog.png");
+    auto c = cache.get("bird.png");
+    REQUIRE(a != nullptr);
+    CHECK(a == b);
+    CHECK(a != c);
+    CHECK_MESSAGE(gfx_loads() - before == 2, "two different pictures should need exactly two loads");
+}
+
+TEST_CASE("part 2: the cache doesn't keep pictures alive") {
+    TextureCache cache;
+    const int before = gfx_loads();
+    auto a = cache.get("dog.png");
+    auto b = a;
+    a.reset();
+    CHECK_MESSAGE(gfx_live() == 1, "b still uses it");
+    b.reset();
+    CHECK_MESSAGE(gfx_live() == 0, "nobody uses the picture, but it is still in video memory");
+    auto again = cache.get("dog.png");
+    REQUIRE(again != nullptr);
+    CHECK(again->width() == 7);
+    CHECK(gfx_loads() - before == 2);
+}
+
+TEST_CASE("part 2: a missing picture leaves the cache usable") {
+    TextureCache cache;
+    CHECK_THROWS_AS(cache.get("nope"), std::runtime_error);
+    CHECK_THROWS_AS(cache.get("nope"), std::runtime_error);
+    CHECK(cache.get("dog.png") != nullptr);
+}
+
+TEST_CASE("part 2: a picture outlives the cache") {
+    std::shared_ptr<const Texture> t;
+    {
+        TextureCache cache;
+        t = cache.get("dog.png");
+    }
+    REQUIRE(t != nullptr);
+    CHECK(t->width() == 7);
+}
+
+TEST_CASE("part 3: children know their parents") {
+    Node world("world");
+    Node& hero = world.add_child("hero");
+    Node& sword = hero.add_child("sword");
+    CHECK(world.parent() == nullptr);
+    CHECK(hero.parent() == &world);
+    CHECK(sword.parent() == &hero);
+    CHECK(world.child_count() == 1);
+    CHECK(sword.path() == "world/hero/sword");
+    CHECK(world.path() == "world");
+}
+
+TEST_CASE("part 3: references to children stay valid") {
+    Node world("world");
+    Node& first = world.add_child("first");
+    for (int i = 0; i < 100; ++i) world.add_child("n" + std::to_string(i));
+    CHECK(world.child_count() == 101);
+    CHECK_MESSAGE(first.path() == "world/first", "adding more children must not move the first one");
+}
+
+TEST_CASE("part 3: a removed child belongs to the caller") {
+    TextureCache cache;
+    std::unique_ptr<Node> hero;
+    {
+        Node world("world");
+        world.add_child("tree");
+        world.add_child("hero", cache.get("hero.png")).add_child("sword", cache.get("sword.png"));
+        world.add_child("rock");
+        CHECK(world.remove_child("dragon") == nullptr);
+        hero = world.remove_child("hero");
+        CHECK(world.child_count() == 2);
+        CHECK(world.remove_child("hero") == nullptr);
+    }
+    REQUIRE(hero != nullptr);
+    CHECK_MESSAGE(hero->parent() == nullptr, "the old parent is gone, so nobody may point to it");
+    CHECK(hero->path() == "hero");
+    CHECK(hero->child_count() == 1);
+    CHECK(gfx_live() == 2);
+    hero.reset();
+    CHECK_MESSAGE(gfx_live() == 0, "deleting a node frees its whole subtree");
+}
+
+TEST_CASE("part 4: spawn_all adds everything") {
+    TextureCache cache;
+    Node world("world");
+    const int before = gfx_loads();
+    spawn_all(world, cache, {{"a", "orc.png"}, {"b", "orc.png"}, {"c", "elf.png"}});
+    CHECK(world.child_count() == 3);
+    CHECK(gfx_loads() - before == 2);
+    auto b = world.remove_child("b");
+    REQUIRE(b != nullptr);
+    REQUIRE(b->texture() != nullptr);
+    CHECK(b->texture()->width() == 7);
+}
+
+TEST_CASE("part 4: spawn_all is all or nothing") {
+    TextureCache cache;
+    Node world("world");
+    world.add_child("a", cache.get("tree.png"));
+    CHECK_THROWS_AS(spawn_all(world, cache, {{"a", "orc.png"}, {"b", "elf.png"}, {"c", "missing"}}), std::runtime_error);
+    CHECK_MESSAGE(world.child_count() == 1, "the children before the missing picture must not stay behind");
+    CHECK_MESSAGE(gfx_live() == 1, "pictures of the failed attempt are still loaded");
+    auto a = world.remove_child("a");
+    REQUIRE(a != nullptr);
+    REQUIRE(a->texture() != nullptr);
+    CHECK_MESSAGE(a->texture()->width() == 8, "the child that was there before must survive, not a new one of the same name");
+}
+
+TEST_CASE("nothing is left at the end") {
+    CHECK(gfx_live() == 0);
+    CHECK(gfx_wrong_frees() == 0);
+}

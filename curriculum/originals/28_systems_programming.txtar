@@ -1,0 +1,2416 @@
+-- exercises/28_systems_programming/01_register_bits/register_bits.hpp --
+// register_bits: Talking to hardware, bit by bit
+//
+// A microcontroller controls its devices through REGISTERS: numbers at fixed
+// addresses, where every group of bits means something. This one belongs to a
+// serial port:
+//
+//     bit   31 ............ 16  15 ... 7  6 .. 3   2 .. 1   0
+//           [    divisor     ]  [unused]  [bits]  [parity]  [on]
+//
+// A group of bits is a FIELD: where it starts (shift) and how many bits it has
+// (width). A MASK has a 1 for each bit you care about. With a mask you can
+//
+//     x & m      keep only those bits          x | m    switch them on
+//     x & ~m     switch them off               m << 4   move the mask up
+//
+// Registers are not normal memory. The hardware notices EVERY read and write.
+// Writing a register in two steps would show the device a half-finished value,
+// and some flags react to being written: in a "write 1 to clear" register, a 1
+// clears that flag, and a 0 leaves it alone.
+//
+// YOUR TASK: complete the four functions. `Register` is anything that can be
+// read like a number and assigned a number.
+//   - `mask`: a 1 for each bit of the field. A field may be 32 bits wide, and
+//     shifting a 32-bit number by 32 is undefined behaviour.
+//   - `read_field`: the value of the field, moved down to bit 0.
+//   - `write_field`: change this field only. Bits of `value` that don't fit are
+//     dropped. Read the register exactly once and write it exactly once.
+//   - `clear_flags`: for a "write 1 to clear" register. Clear the given flags
+//     and no others.
+//
+// Check it:  ./cppling check register_bits
+// Stuck?     ./cppling hint register_bits
+
+#pragma once
+
+#include <cstdint>
+
+struct Field {
+    unsigned shift;
+    unsigned width;  // 1 to 32
+};
+
+namespace uart {
+inline constexpr Field enable{0, 1};
+inline constexpr Field parity{1, 2};
+inline constexpr Field data_bits{3, 4};
+inline constexpr Field divisor{16, 16};
+}  // namespace uart
+
+constexpr std::uint32_t mask(Field f) {
+    (void)f;
+    return 0;  // TODO
+}
+
+template <class Register>
+std::uint32_t read_field([[maybe_unused]] const Register& reg, [[maybe_unused]] Field f) {
+    return 0;  // TODO
+}
+
+template <class Register>
+void write_field([[maybe_unused]] Register& reg, [[maybe_unused]] Field f, [[maybe_unused]] std::uint32_t value) {
+    // TODO
+}
+
+template <class Register>
+void clear_flags([[maybe_unused]] Register& status, [[maybe_unused]] std::uint32_t flags) {
+    // TODO
+}
+-- exercises/28_systems_programming/01_register_bits/register_bits_test.cpp --
+#include "register_bits.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+
+namespace {
+// Behaves like a hardware register and counts how often it is touched.
+struct FakeRegister {
+    std::uint32_t value = 0;
+    mutable int reads = 0;
+    int writes = 0;
+
+    operator std::uint32_t() const {
+        ++reads;
+        return value;
+    }
+    FakeRegister& operator=(std::uint32_t v) {
+        ++writes;
+        value = v;
+        return *this;
+    }
+};
+
+// A status register: writing a 1 clears that flag.
+struct WriteOneToClear {
+    std::uint32_t value = 0;
+    operator std::uint32_t() const { return value; }
+    WriteOneToClear& operator=(std::uint32_t v) {
+        value &= ~v;
+        return *this;
+    }
+};
+}  // namespace
+
+TEST_CASE("a mask has a 1 for every bit of its field") {
+    CHECK(mask(uart::enable) == 0x1u);
+    CHECK(mask(uart::parity) == 0x6u);
+    CHECK(mask(uart::data_bits) == 0x78u);
+    CHECK(mask(uart::divisor) == 0xFFFF0000u);
+}
+
+TEST_CASE("a field may fill the whole register") {
+    CHECK(mask(Field{0, 32}) == 0xFFFFFFFFu);
+    CHECK(mask(Field{31, 1}) == 0x80000000u);
+}
+
+TEST_CASE("reading moves the field down to bit 0") {
+    const std::uint32_t reg = (208u << 16) | (8u << 3) | (2u << 1) | 1u;
+    CHECK(read_field(reg, uart::enable) == 1);
+    CHECK(read_field(reg, uart::parity) == 2);
+    CHECK(read_field(reg, uart::data_bits) == 8);
+    CHECK(read_field(reg, uart::divisor) == 208);
+}
+
+TEST_CASE("writing a field leaves all other bits alone") {
+    std::uint32_t reg = 0xFFFFFFFF;
+    write_field(reg, uart::parity, 1);
+    CHECK_MESSAGE(reg == 0xFFFFFFFBu, "only bits 1 and 2 may change: old bits of the field go, the others stay");
+    write_field(reg, uart::divisor, 0);
+    CHECK(reg == 0x0000FFFBu);
+}
+
+TEST_CASE("a value that is too big does not spill into the neighbours") {
+    std::uint32_t reg = 0;
+    write_field(reg, uart::parity, 0xFF);
+    CHECK(reg == 0x6u);
+}
+
+TEST_CASE("a volatile register works too") {
+    volatile std::uint32_t reg = 0;
+    write_field(reg, uart::data_bits, 9);
+    CHECK(read_field(reg, uart::data_bits) == 9);
+}
+
+TEST_CASE("the hardware sees one read and one write") {
+    FakeRegister reg;
+    write_field(reg, uart::divisor, 26);
+    CHECK(reg.value == 26u << 16);
+    CHECK_MESSAGE(reg.reads == 1, "read the register once, into a local variable");
+    CHECK_MESSAGE(reg.writes == 1, "write once, so the device never sees a half-finished value");
+}
+
+TEST_CASE("clearing one flag keeps the events nobody has handled yet") {
+    WriteOneToClear status{0b1011};
+    clear_flags(status, 0b0001);
+    CHECK_MESSAGE(status.value == 0b1010u, "only flag 0 should be cleared, the flags 1 and 3 are still waiting");
+}
+-- exercises/28_systems_programming/02_c_api_wrapper/c_api_wrapper.hpp --
+// c_api_wrapper: A C++ coat for a C library
+//
+// Operating systems, databases and graphics drivers speak C. C has no
+// destructors, no exceptions and no lambdas, so its libraries follow habits you
+// will meet everywhere:
+//
+//   - an opaque pointer from `xxx_open`, which you must give to `xxx_close`
+//   - an error code as the result
+//   - memory that must go back to THEIR free function
+//   - callbacks: a plain function pointer, plus a `void* user` that the library
+//     hands back unchanged. That pointer is how your own data gets in:
+//
+//         int count_one(const char*, const char*, void* user) {
+//             ++*static_cast<int*>(user);
+//             return 0;
+//         }
+//         int n = 0;
+//         kv_each(db, count_one, &n);
+//
+// A lambda WITHOUT captures converts to a function pointer, one with captures
+// doesn't. And one hard rule: an exception must never fly through C code. The C
+// code in the middle would be left half done, with its locks still held.
+//
+// YOUR TASK: read kv.h, then complete `Store`, so that its users never see C:
+//   - the constructor opens, the store closes itself, moving works, copying is
+//     impossible
+//   - `set` throws std::runtime_error with the text from kv_strerror on an error
+//   - `get` returns nullopt for a missing key, throws on other errors, and
+//     leaks nothing
+//   - `for_each` calls any callable with (std::string_view key, std::string_view
+//     value). If it throws, the iteration stops, and the caller of `for_each`
+//     gets that same exception, with the store still usable.
+//
+// Check it:  ./cppling check c_api_wrapper
+// Stuck?     ./cppling hint c_api_wrapper
+
+#pragma once
+
+#include "kv.h"
+
+#include <exception>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+class Store {
+public:
+    Store() {
+        // TODO
+    }
+
+    void set(const std::string& key, const std::string& value) {
+        (void)key, (void)value;  // TODO
+    }
+
+    std::optional<std::string> get(const std::string& key) const {
+        (void)key;
+        return std::nullopt;  // TODO
+    }
+
+    template <class F>
+    void for_each(F&& visit) const {
+        (void)visit;  // TODO
+    }
+
+private:
+    // TODO: who owns the kv*?
+};
+-- exercises/28_systems_programming/02_c_api_wrapper/c_api_wrapper_test.cpp --
+#include "c_api_wrapper.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+extern int kv_open_count;
+extern int kv_string_count;
+
+TEST_CASE("what goes in comes out again") {
+    Store store;
+    store.set("colour", "blue");
+    CHECK(store.get("colour").value_or("(nothing)") == "blue");
+    store.set("colour", "green");
+    CHECK(store.get("colour").value_or("(nothing)") == "green");
+}
+
+TEST_CASE("a missing key is nullopt, not an exception") {
+    Store store;
+    store.set("a", "");
+    CHECK_FALSE(store.get("b").has_value());
+    CHECK_MESSAGE(store.get("a").value_or("(nothing)") == "", "an empty value is still a value");
+}
+
+TEST_CASE("errors become exceptions with the text of the library") {
+    Store store;
+    CHECK_THROWS_WITH_AS(store.set("", "x"), "bad key", std::runtime_error);
+}
+
+TEST_CASE("the store is opened once and closed by itself") {
+    const int before = kv_open_count;
+    {
+        Store store;
+        CHECK_MESSAGE(kv_open_count == before + 1, "the constructor should call kv_open");
+    }
+    CHECK_MESSAGE(kv_open_count == before, "every kv_open needs exactly one kv_close");
+}
+
+TEST_CASE("a store can be moved but not copied") {
+    CHECK_FALSE(std::is_copy_constructible_v<Store>);
+    CHECK_FALSE(std::is_copy_assignable_v<Store>);
+    REQUIRE(std::is_move_constructible_v<Store>);
+
+    const int before = kv_open_count;
+    {
+        Store a;
+        a.set("k", "v");
+        Store b = std::move(a);
+        CHECK(b.get("k").value_or("(nothing)") == "v");
+    }
+    CHECK(kv_open_count == before);
+}
+
+TEST_CASE("strings from the library go back to the library") {
+    const int before = kv_string_count;
+    Store store;
+    store.set("k", "a value that is long enough not to be stored inside the string");
+    for (int i = 0; i < 10; ++i) (void)store.get("k");
+    CHECK_MESSAGE(kv_string_count == before, "strings from kv_get must be given to kv_free_string");
+}
+
+TEST_CASE("for_each accepts a lambda with captures") {
+    Store store;
+    store.set("b", "2");
+    store.set("a", "1");
+    std::string all;
+    store.for_each([&all](std::string_view k, std::string_view v) {
+        all += k;
+        all += '=';
+        all += v;
+        all += ';';
+    });
+    CHECK(all == "a=1;b=2;");
+}
+
+TEST_CASE("an exception from the callback arrives, and the store survives it") {
+    struct MyError : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+    Store store;
+    store.set("a", "1");
+    store.set("b", "2");
+    int calls = 0;
+    CHECK_THROWS_AS(store.for_each([&](std::string_view, std::string_view) {
+        ++calls;
+        throw MyError("stop");
+    }), MyError);
+    CHECK_MESSAGE(calls == 1, "after an exception the iteration should stop");
+    CHECK_NOTHROW_MESSAGE(store.set("c", "3"),
+                          "the store is still locked: the exception flew through the C code of kv_each");
+}
+
+TEST_CASE("calling the store inside for_each is reported by the library") {
+    Store store;
+    store.set("a", "1");
+    CHECK_THROWS_WITH_AS(
+        store.for_each([&](std::string_view, std::string_view) { store.set("b", "2"); }),
+        "store is busy", std::runtime_error);
+    CHECK_FALSE(store.get("b").has_value());
+}
+-- exercises/28_systems_programming/02_c_api_wrapper/kv.cpp --
+// The library behind kv.h. In real life you would only have the compiled version.
+#include "kv.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+
+int kv_open_count = 0;     // for the tests
+int kv_string_count = 0;   // for the tests
+
+struct kv {
+    std::map<std::string, std::string> data;
+    bool busy = false;
+};
+
+extern "C" {
+int kv_open(kv** out) {
+    *out = new kv;
+    ++kv_open_count;
+    return KV_OK;
+}
+void kv_close(kv* db) {
+    if (!db) return;
+    --kv_open_count;
+    delete db;
+}
+int kv_set(kv* db, const char* key, const char* value) {
+    if (db->busy) return KV_BUSY;
+    if (!*key) return KV_BAD_KEY;
+    db->data[key] = value;
+    return KV_OK;
+}
+int kv_get(kv* db, const char* key, char** out) {
+    if (db->busy) return KV_BUSY;
+    auto it = db->data.find(key);
+    if (it == db->data.end()) return KV_NOT_FOUND;
+    *out = static_cast<char*>(std::malloc(it->second.size() + 1));
+    std::memcpy(*out, it->second.c_str(), it->second.size() + 1);
+    ++kv_string_count;
+    return KV_OK;
+}
+void kv_free_string(char* s) {
+    if (s) --kv_string_count;
+    std::free(s);
+}
+int kv_each(kv* db, kv_visitor visit, void* user) {
+    if (db->busy) return KV_BUSY;
+    db->busy = true;  // C code has no destructors: this needs the loop to end normally
+    for (const auto& [key, value] : db->data)
+        if (visit(key.c_str(), value.c_str(), user) != 0) break;
+    db->busy = false;
+    return KV_OK;
+}
+const char* kv_strerror(int code) {
+    switch (code) {
+        case KV_OK: return "ok";
+        case KV_NOT_FOUND: return "key not found";
+        case KV_BUSY: return "store is busy";
+        case KV_BAD_KEY: return "bad key";
+        default: return "unknown error";
+    }
+}
+}
+-- exercises/28_systems_programming/02_c_api_wrapper/kv.h --
+/* A small key-value library, written in the style of many C libraries.
+   You don't change this file, and you should not need to read kv.cpp. */
+#ifndef KV_H
+#define KV_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct kv kv; /* opaque: users only ever hold a pointer */
+
+enum { KV_OK = 0, KV_NOT_FOUND = 1, KV_BUSY = 2, KV_BAD_KEY = 3 };
+
+/* Every kv from kv_open must go to kv_close, exactly once. */
+int kv_open(kv** out);
+void kv_close(kv* db);
+
+/* Keys must not be empty. */
+int kv_set(kv* db, const char* key, const char* value);
+
+/* On KV_OK, *out is a new string. The caller must release it with kv_free_string. */
+int kv_get(kv* db, const char* key, char** out);
+void kv_free_string(char* s);
+
+/* Calls `visit` for each pair, sorted by key, and passes `user` through to it.
+   Stops when `visit` returns something other than 0. While this runs, the
+   store is locked: other calls return KV_BUSY. */
+typedef int (*kv_visitor)(const char* key, const char* value, void* user);
+int kv_each(kv* db, kv_visitor visit, void* user);
+
+const char* kv_strerror(int code); /* a constant, never free it */
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+-- exercises/28_systems_programming/03_endian_records/endian_records.hpp --
+// endian_records: Bug hunt: the score from another planet
+//
+// The number 0x12345678 needs 4 bytes. In which order? There are two habits:
+//
+//     big endian      12 34 56 78     network protocols, many file formats
+//     little endian   78 56 34 12     the memory of almost every computer today
+//
+// So copying an int straight into a file or socket gives different bytes on
+// different machines. A format must DEFINE its order, and code should build the
+// numbers from bytes with shifts. Shifts work on values, not on memory, so the
+// same code is right on every machine:
+//
+//     unsigned value = (unsigned{first} << 8) | second;     // big endian, 2 bytes
+//
+// Three traps wait here. `char` may be signed, so the byte 0xF0 can turn into
+// -16. Small types become `int` before a shift, and an int has only 32 bits.
+// And data from outside may stop too early.
+//
+// YOUR TASK: the high score file below is big endian. Old test files come out
+// wrong, and a damaged file even crashed the game. Find the bugs. Keep the
+// function names. Reading past the end must throw std::out_of_range, and writing
+// a text that is too long for its 16-bit length must throw std::length_error.
+//
+// Check it:  ./cppling check endian_records
+// Stuck?     ./cppling hint endian_records
+
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// Appends numbers to a string of raw bytes, big endian.
+class ByteWriter {
+public:
+    void u8(std::uint8_t v) { bytes_ += static_cast<char>(v); }
+    void u16(std::uint16_t v) {
+        u8(static_cast<std::uint8_t>(v));
+        u8(static_cast<std::uint8_t>(v >> 8));
+    }
+    void u32(std::uint32_t v) {
+        u8(static_cast<std::uint8_t>(v >> 24));
+        u8(static_cast<std::uint8_t>(v >> 16));
+        u8(static_cast<std::uint8_t>(v >> 8));
+        u8(static_cast<std::uint8_t>(v));
+    }
+    void u64(std::uint64_t v) {
+        u32(static_cast<std::uint32_t>(v >> 32));
+        u32(static_cast<std::uint32_t>(v));
+    }
+    void f32(float v) { u32(static_cast<std::uint32_t>(v)); }
+    // A length (u16), then the characters.
+    void text(std::string_view s) {
+        u16(static_cast<std::uint16_t>(s.size()));
+        bytes_ += s;
+    }
+
+    const std::string& bytes() const { return bytes_; }
+
+private:
+    std::string bytes_;
+};
+
+// Takes the numbers out again, in the same order.
+class ByteReader {
+public:
+    explicit ByteReader(std::string_view bytes) : bytes_(bytes) {}
+
+    std::uint8_t u8() { return static_cast<std::uint8_t>(bytes_[pos_++]); }
+    std::uint16_t u16() {
+        const int high = bytes_[pos_++];
+        const int low = bytes_[pos_++];
+        return static_cast<std::uint16_t>(high << 8 | low);
+    }
+    std::uint32_t u32() {
+        const std::uint32_t high = u16();
+        const std::uint32_t low = u16();
+        return high << 16 | low;
+    }
+    std::uint64_t u64() {
+        const auto high = u32();
+        const auto low = u32();
+        return static_cast<std::uint64_t>(high << 16) << 16 | low;
+    }
+    float f32() { return static_cast<float>(u32()); }
+
+    std::string text() {
+        const std::size_t length = u16();
+        std::string result(bytes_.substr(pos_, length));
+        pos_ += length;
+        return result;
+    }
+
+private:
+
+    std::string_view bytes_;
+    std::size_t pos_ = 0;
+};
+
+struct Score {
+    std::string player;
+    std::uint64_t points = 0;
+    float accuracy = 0;
+    std::uint16_t level = 0;
+
+    bool operator==(const Score&) const = default;
+};
+
+inline std::string save(const Score& s) {
+    ByteWriter out;
+    out.text(s.player);
+    out.u64(s.points);
+    out.f32(s.accuracy);
+    out.u16(s.level);
+    return out.bytes();
+}
+
+inline Score load(std::string_view bytes) {
+    ByteReader in(bytes);
+    Score s;
+    s.player = in.text();
+    s.points = in.u64();
+    s.accuracy = in.f32();
+    s.level = in.u16();
+    return s;
+}
+-- exercises/28_systems_programming/03_endian_records/endian_records_test.cpp --
+#include "endian_records.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+std::string raw(std::initializer_list<int> values) {
+    std::string s;
+    for (int v : values) s += static_cast<char>(v);
+    return s;
+}
+std::string hex(std::string_view s) {
+    std::string out;
+    for (unsigned char c : s) {
+        out += "0123456789abcdef"[c >> 4];
+        out += "0123456789abcdef"[c & 15];
+        out += ' ';
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("numbers are written with the big end first") {
+    ByteWriter w;
+    w.u8(0x01);
+    w.u16(0x1234);
+    w.u32(0x56789ABC);
+    CHECK(hex(w.bytes()) == "01 12 34 56 78 9a bc ");
+    ByteWriter w64;
+    w64.u64(0x0102030405060708);
+    CHECK(hex(w64.bytes()) == "01 02 03 04 05 06 07 08 ");
+}
+
+TEST_CASE("numbers are read with the big end first") {
+    CHECK(ByteReader(raw({0x12, 0x34})).u16() == 0x1234);
+    CHECK(ByteReader(raw({0x01, 0x02, 0x03, 0x04})).u32() == 0x01020304u);
+}
+
+TEST_CASE("bytes above 0x7f are not negative") {
+    CHECK_MESSAGE(ByteReader(raw({0x01, 0xF0})).u16() == 0x01F0, "the byte 0xf0 should count as 240");
+    CHECK(ByteReader(raw({0x00, 0x80, 0x00, 0xFF})).u32() == 0x008000FFu);
+}
+
+TEST_CASE("a 64-bit number keeps its upper half") {
+    CHECK(ByteReader(raw({0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45, 0x67})).u64() == 0x89ABCDEF01234567ull);
+}
+
+TEST_CASE("a float travels as its 32 bits") {
+    ByteWriter w;
+    w.f32(0.75f);
+    CHECK_MESSAGE(hex(w.bytes()) == "3f 40 00 00 ", "0.75f is stored as the bits 0x3f400000");
+    CHECK(ByteReader(raw({0xC0, 0x20, 0x00, 0x00})).f32() == -2.5f);
+}
+
+TEST_CASE("a score survives saving and loading") {
+    const Score s{"Zoë", 9'876'543'210'123ull, 0.985f, 200};
+    CHECK(load(save(s)) == s);
+}
+
+TEST_CASE("a damaged file throws, whatever byte it stops at") {
+    const std::string good = save({"Ada", 1000, 0.5f, 3});
+    for (std::size_t n = 0; n < good.size(); ++n) {
+        CAPTURE(n);
+        // An exact copy on the heap, so that the sanitizer sees every wrong byte.
+        const auto cut = std::make_unique<char[]>(n + 1);
+        good.copy(cut.get(), n);
+        CHECK_THROWS_AS(load(std::string_view(cut.get(), n)), std::out_of_range);
+    }
+}
+
+TEST_CASE("a length that promises too much throws") {
+    CHECK_THROWS_AS(ByteReader(raw({0x00, 0x05, 'a', 'b'})).text(), std::out_of_range);
+}
+
+TEST_CASE("a text that is too long for its length field is refused") {
+    ByteWriter w;
+    CHECK_THROWS_AS(w.text(std::string(65'536, 'x')), std::length_error);
+    CHECK_NOTHROW(w.text(std::string(65'535, 'x')));
+}
+-- exercises/28_systems_programming/04_varint_tests/varint.hpp --
+// Variable-length integers, as used by Protocol Buffers, SQLite and WebAssembly.
+//
+// Each byte carries 7 bits of the number, the lowest bits first. The top bit of
+// a byte says "more bytes follow".
+//
+//     5      ->  05
+//     300    ->  ac 02          300 = 0b10'0101100
+//
+// A uint64_t needs at most 10 bytes.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+inline std::string encode_varint(std::uint64_t value) {
+    std::string out;
+    while (value >= 0x80) {
+        out += static_cast<char>((value & 0x7F) | 0x80);
+        value >>= 7;
+    }
+    out += static_cast<char>(value);
+    return out;
+}
+
+struct Decoded {
+    std::uint64_t value;
+    std::size_t length;  // how many bytes were used
+};
+
+// Reads one number from the start of `bytes`. More data may follow it.
+// nullopt if the data stops in the middle, or if the number needs more than 64 bits.
+inline std::optional<Decoded> decode_varint(std::string_view bytes) {
+    std::uint64_t value = 0;
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        const auto byte = static_cast<unsigned char>(bytes[i]);
+        const std::uint64_t part = byte & 0x7F;
+        if (i == 9 && byte > 1) return std::nullopt;  // the tenth byte has room for 1 bit
+        value |= part << (7 * i);
+        if ((byte & 0x80) == 0) return Decoded{value, i + 1};
+    }
+    return std::nullopt;
+}
+-- exercises/28_systems_programming/04_varint_tests/varint_test.cpp --
+// varint_tests: Tests for a wire format
+//
+// Most numbers are small, so many formats store them in fewer bytes. varint.hpp
+// has such an encoding. Open it and read how it works.
+//
+// Encoders and decoders look easy to test: encode, decode, compare. That is a
+// "round trip". It is a good test, but it has a blind spot: if both sides have
+// the same mistake, the round trip still works, and only OTHER programs can't
+// read your data. So professionals combine three things:
+//
+//     round trips     for many values, above all around the borders
+//     known bytes     CHECK(encode_varint(5) == "\x05");
+//     bad input       data that is cut off, or too long, or random
+//
+// YOUR TASK: write tests for `encode_varint` and `decode_varint`. They must pass
+// for the real code. Then the checker plants a bug in varint.hpp, one after the
+// other, and your tests must notice every one of them. Don't change varint.hpp.
+//
+// Check it:  ./cppling check varint_tests
+// Stuck?     ./cppling hint varint_tests
+
+#include "varint.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <limits>
+#include <string>
+
+TEST_CASE("a small number fits into one byte") {
+    CHECK(encode_varint(5) == "\x05");
+}
+
+// TODO: more tests
+-- exercises/28_systems_programming/05_run_program/run_program.hpp --
+// run_program: Starting another program
+//
+// How does a shell start `ls`? On Linux and macOS it takes three system calls:
+//
+//     fork()      makes a copy of this process. Both copies continue after the
+//                 call: in the child it returns 0, in the parent the child's id.
+//     execvp()    replaces the program in this process by another one. It only
+//                 returns if that failed.
+//     waitpid()   waits for a child and tells how it ended.
+//
+//     parent ──fork──┬─────────── waitpid ──> status
+//                    └─ child ─ execvp("ls") ─ ... ─ exit
+//
+// The status packs two cases into one int: WIFEXITED(s) and WEXITSTATUS(s) for
+// a normal end, WIFSIGNALED(s) and WTERMSIG(s) for a child killed by a signal.
+//
+// One question is harder: exec fails in the CHILD, how does the parent learn
+// about it? With a pipe that has the flag "close on exec". The child writes
+// errno into it if exec fails. If exec works, the system closes the pipe, and
+// the parent reads "end of file", which means: all good.
+//
+// YOUR TASK: complete `run_program`. args[0] is the program, found through PATH.
+//   - Return how the program ended. Leave no zombies and no open files behind.
+//   - If the program can't be started, throw std::system_error with the errno of
+//     the child, for example ENOENT.
+//   - In the child, leave with `_exit`, never with `return`, `exit` or an
+//     exception: it is a copy of YOUR program, and must not run its cleanup.
+//   - Repeat waitpid and read if they fail with EINTR.
+//
+// Check it:  ./cppling check run_program
+// Stuck?     ./cppling hint run_program
+
+#pragma once
+
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+struct ExitStatus {
+    int code = -1;   // the exit code, or -1 if the program was killed
+    int signal = 0;  // the signal that killed it, or 0
+
+    bool operator==(const ExitStatus&) const = default;
+};
+
+[[noreturn]] inline void throw_errno(int error, const std::string& what) {
+    throw std::system_error(error, std::generic_category(), what);
+}
+
+inline ExitStatus run_program(const std::vector<std::string>& args) {
+    if (args.empty()) throw std::invalid_argument("no program given");
+
+    // exec wants a C array of char*, with a null pointer at the end.
+    std::vector<char*> argv;
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+
+    // TODO: pipe, fork, exec, read, wait
+    return {};
+}
+-- exercises/28_systems_programming/05_run_program/run_program_test.cpp --
+#include "run_program.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace {
+std::string text(const ExitStatus& s) { return "code " + std::to_string(s.code) + ", signal " + std::to_string(s.signal); }
+
+// open() always returns the lowest free number, so a leak makes it go up.
+int lowest_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+}  // namespace
+
+TEST_CASE("the exit code comes back") {
+    CHECK(run_program({"true"}).code == 0);
+    CHECK(text(run_program({"sh", "-c", "exit 7"})) == text(ExitStatus{7, 0}));
+}
+
+TEST_CASE("arguments arrive one by one, spaces included") {
+    CHECK(run_program({"sh", "-c", "[ \"$1\" = 'two words' ] && [ $# = 2 ]", "sh", "two words", ""}).code == 0);
+}
+
+TEST_CASE("a killed program reports its signal") {
+    CHECK(text(run_program({"sh", "-c", "kill -9 $$"})) == text(ExitStatus{-1, SIGKILL}));
+}
+
+TEST_CASE("exit code 127 is not the same as a missing program") {
+    CHECK(text(run_program({"sh", "-c", "exit 127"})) == text(ExitStatus{127, 0}));
+}
+
+TEST_CASE("a program that does not exist throws ENOENT") {
+    try {
+        run_program({"/no/such/program"});
+        FAIL("run_program should throw std::system_error");
+    } catch (const std::system_error& e) {
+        CHECK_MESSAGE(e.code().value() == ENOENT, "got: ", std::string(e.what()));
+    }
+}
+
+TEST_CASE("a file that is not a program throws EACCES") {
+    try {
+        run_program({"/dev/null"});
+        FAIL("run_program should throw std::system_error");
+    } catch (const std::system_error& e) {
+        CHECK_MESSAGE(e.code().value() == EACCES, "got: ", std::string(e.what()));
+    }
+}
+
+TEST_CASE("no zombies and no open files stay behind") {
+    const int before = lowest_free_fd();
+    for (int i = 0; i < 5; ++i) {
+        CHECK(run_program({"true"}).code == 0);
+        CHECK_THROWS_AS(run_program({"/no/such/program"}), std::system_error);
+    }
+    CHECK_MESSAGE(lowest_free_fd() == before, "some file descriptors were not closed");
+    errno = 0;
+    const pid_t left = ::waitpid(-1, nullptr, WNOHANG);
+    CHECK_MESSAGE((left == -1 && errno == ECHILD), "there is still a child that nobody waited for");
+}
+-- exercises/28_systems_programming/06_capture_output/capture_output.hpp --
+// capture_output: Bug hunt: the log that stops at 64 KiB
+//
+// A PIPE is a small buffer inside the operating system, with two ends:
+//
+//     child: write(fds[1]) ──> [ about 64 KiB ] ──> read(fds[0]) :parent
+//
+//   - `read` waits until there is SOMETHING, then returns what is there. That
+//     can be less than you asked for. 0 means that nobody can write any more.
+//   - `write` waits while the buffer is full.
+//
+// With `dup2(fds[1], 1)` the child makes its standard output go into the pipe
+// before it starts the program.
+//
+// `capture_output` runs a program and returns what it printed. In production it
+// works for `date`, but long logs come back cut off after a long pause, binary
+// data is damaged, and after a day the server says "Too many open files".
+//
+// YOUR TASK: find and fix the bugs in `capture_output`. Keep the `alarm` line,
+// it is a safety net: the system kills a child that runs for more than 2
+// seconds. No correct run ever needs it.
+//
+// Check it:  ./cppling check capture_output
+// Stuck?     ./cppling hint capture_output
+
+#pragma once
+
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstddef>
+#include <string>
+#include <system_error>
+#include <vector>
+
+struct Captured {
+    std::string output;
+    int exit_code = -1;  // -1 if the program was killed
+};
+
+inline Captured capture_output(const std::vector<std::string>& args) {
+    std::vector<char*> argv;
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+
+    int fds[2];
+    if (::pipe(fds) == -1) throw std::system_error(errno, std::generic_category(), "pipe");
+
+    const pid_t child = ::fork();
+    if (child == -1) throw std::system_error(errno, std::generic_category(), "fork");
+    if (child == 0) {
+        ::alarm(2);
+        ::dup2(fds[1], STDOUT_FILENO);
+        ::close(fds[0]);
+        ::close(fds[1]);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+    ::close(fds[1]);
+
+    Captured result;
+    int status = 0;
+    ::waitpid(child, &status, 0);
+    result.exit_code = status;
+
+    char buffer[4096];
+    ssize_t n;
+    while ((n = ::read(fds[0], buffer, sizeof buffer - 1)) > 0) {
+        buffer[n] = '\0';
+        result.output += buffer;
+    }
+    return result;
+}
+-- exercises/28_systems_programming/06_capture_output/capture_output_test.cpp --
+#include "capture_output.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <string>
+
+namespace {
+int lowest_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+}  // namespace
+
+TEST_CASE("short output comes back") {
+    const auto r = capture_output({"echo", "hello", "pipes"});
+    CHECK(r.output == "hello pipes\n");
+    CHECK(r.exit_code == 0);
+}
+
+TEST_CASE("no output is fine too") {
+    CHECK(capture_output({"true"}).output.empty());
+}
+
+TEST_CASE("the exit code is the one the program gave") {
+    const auto r = capture_output({"sh", "-c", "echo oops; exit 3"});
+    CHECK(r.output == "oops\n");
+    CHECK(r.exit_code == 3);
+}
+
+TEST_CASE("long output is complete, and the program can finish") {
+    const auto r = capture_output({"sh", "-c", "head -c 300000 /dev/zero | tr '\\0' 'x'; exit 5"});
+    CHECK_MESSAGE(r.output.size() == 300'000, "the program printed 300000 bytes, more than a pipe can hold");
+    CHECK_MESSAGE(r.exit_code == 5, "the program should end by itself, not be killed by the alarm. Who waits for whom?");
+}
+
+TEST_CASE("output in several steps is collected") {
+    CHECK(capture_output({"sh", "-c", "echo one; sleep 0.1; echo two"}).output == "one\ntwo\n");
+}
+
+TEST_CASE("binary data survives") {
+    const auto r = capture_output({"printf", "a\\000b\\000c"});
+    CHECK_MESSAGE(r.output == std::string("a\0b\0c", 5), "zero bytes are data like any other");
+}
+
+TEST_CASE("no file descriptor stays open") {
+    const int before = lowest_free_fd();
+    for (int i = 0; i < 5; ++i) capture_output({"true"});
+    CHECK_MESSAGE(lowest_free_fd() == before, "every call leaves a file descriptor open");
+}
+-- exercises/28_systems_programming/07_process_quiz/process_quiz.hpp --
+// process_quiz: Quiz: processes, files and signals
+//
+// Read each question, decide, and write your answer into the constant below it.
+// The tests really do what the question describes, on your machine, and
+// compare. Think before you run them: guessing teaches nothing.
+//
+// Some reminders:
+//   - fork() copies the memory of the process. Open files are not copied: both
+//     processes have a descriptor for the SAME open file.
+//   - A signal interrupts a process. By default most signals end it. A program
+//     can install a handler, ignore a signal (SIG_IGN), or block it for a while.
+//   - execvp() replaces the program, but the process stays the same one.
+//
+// YOUR TASK: answer all eight questions.
+//
+// Check it:  ./cppling check process_quiz
+// Stuck?     ./cppling hint process_quiz
+
+#pragma once
+
+enum class Answer { unknown, yes, no };
+
+// 1. `int x = 1;` then fork. The child does `x = 5` and ends. The parent waits
+//    for it, then looks at its own x. What does it see?
+inline constexpr int q1_x_in_parent = -1;
+
+// 2. The parent opens an empty file and writes 3 bytes, then forks. The child
+//    writes 2 bytes with its copy of the descriptor. The child ends. At which
+//    position will the parent's next write go?
+inline constexpr int q2_position = -1;
+
+// 3. A child calls `_exit(259)`. Note that 259 = 256 + 3. What does
+//    WEXITSTATUS tell the parent?
+inline constexpr int q3_exit_status = -1;
+
+// 4. `FILE* f = fopen(...)`, then `fputs("hi", f)`, then fork. Now BOTH processes
+//    call `fclose(f)`. How many bytes are in the file?
+inline constexpr int q4_bytes_in_file = -1;
+
+// 5. A process blocks SIGUSR1, sends itself SIGUSR1 three times, then unblocks
+//    it. How many times does its handler run?
+inline constexpr int q5_handler_runs = -1;
+
+// 6. A process has a handler for SIGTERM and then calls execvp. Somebody sends
+//    SIGTERM to the new program, which never touched signals. Does it survive?
+inline constexpr Answer q6_survives_with_handler = Answer::unknown;
+
+// 7. The same, but before execvp the process IGNORED the signal, with
+//    `signal(SIGTERM, SIG_IGN)`. Does the new program survive a SIGTERM?
+inline constexpr Answer q7_survives_with_ignore = Answer::unknown;
+
+// 8. A process writes into a pipe, but every reading end is closed already. All
+//    signals have their default action. Does the process survive the write?
+inline constexpr Answer q8_survives_broken_pipe = Answer::unknown;
+-- exercises/28_systems_programming/07_process_quiz/process_quiz_test.cpp --
+#include "process_quiz.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+
+namespace {
+// Runs `work` in a child process and returns the raw status.
+template <class F>
+int in_child(F work) {
+    const pid_t child = ::fork();
+    if (child == 0) {
+        work();
+        ::_exit(0);
+    }
+    int status = 0;
+    ::waitpid(child, &status, 0);
+    return status;
+}
+
+struct TempFile {
+    std::string path;
+    TempFile() {
+        std::string name = (std::filesystem::temp_directory_path() / "cppling_quiz_XXXXXX").string();
+        const int fd = ::mkstemp(name.data());
+        REQUIRE(fd != -1);
+        ::close(fd);
+        path = name;
+    }
+    ~TempFile() { std::filesystem::remove(path); }
+};
+
+Answer answer(bool b) { return b ? Answer::yes : Answer::no; }
+
+volatile sig_atomic_t runs = 0;
+void count_signal(int) { runs = runs + 1; }
+void do_nothing(int) {}
+}  // namespace
+
+TEST_CASE("question 1") {
+    volatile int x = 1;
+    in_child([&] { x = 5; });
+    CHECK_MESSAGE(q1_x_in_parent == x, "question 1: wrong, think about what fork does with the memory");
+}
+
+TEST_CASE("question 2") {
+    TempFile file;
+    const int fd = ::open(file.path.c_str(), O_RDWR);
+    REQUIRE(::write(fd, "abc", 3) == 3);
+    in_child([&] {
+        if (::write(fd, "de", 2) != 2) ::_exit(1);
+    });
+    const auto position = ::lseek(fd, 0, SEEK_CUR);
+    ::close(fd);
+    CHECK_MESSAGE(q2_position == position, "question 2: wrong, who does the position belong to?");
+}
+
+TEST_CASE("question 3") {
+    const int status = in_child([] { ::_exit(259); });
+    CHECK_MESSAGE(q3_exit_status == WEXITSTATUS(status), "question 3: wrong, how many bits does an exit code have?");
+}
+
+TEST_CASE("question 4") {
+    TempFile file;
+    std::FILE* f = std::fopen(file.path.c_str(), "w");
+    REQUIRE(f != nullptr);
+    std::fputs("hi", f);
+    in_child([&] { std::fclose(f); });
+    std::fclose(f);
+    CHECK_MESSAGE(q4_bytes_in_file == static_cast<int>(std::filesystem::file_size(file.path)),
+                  "question 4: wrong, where is the text at the moment of the fork?");
+}
+
+TEST_CASE("question 5") {
+    struct sigaction action {}, old {};
+    action.sa_handler = count_signal;
+    ::sigaction(SIGUSR1, &action, &old);
+    sigset_t set, old_set;
+    ::sigemptyset(&set);
+    ::sigaddset(&set, SIGUSR1);
+    ::sigprocmask(SIG_BLOCK, &set, &old_set);
+    runs = 0;
+    for (int i = 0; i < 3; ++i) ::kill(::getpid(), SIGUSR1);
+    ::sigprocmask(SIG_SETMASK, &old_set, nullptr);
+    ::sigaction(SIGUSR1, &old, nullptr);
+    CHECK_MESSAGE(q5_handler_runs == runs, "question 5: wrong, how does the system remember a signal that must wait?");
+}
+
+TEST_CASE("questions 6 and 7") {
+    // The new program is a shell that sends SIGTERM to itself.
+    const auto run = [](void (*handler)(int)) {
+        return in_child([=] {
+            ::signal(SIGTERM, handler);
+            ::execlp("sh", "sh", "-c", "kill -TERM $$; exit 0", static_cast<char*>(nullptr));
+        });
+    };
+    CHECK_MESSAGE(q6_survives_with_handler == answer(WIFEXITED(run(do_nothing))),
+                  "question 6: wrong, where is the code of the handler after execvp?");
+    CHECK_MESSAGE(q7_survives_with_ignore == answer(WIFEXITED(run(SIG_IGN))),
+                  "question 7: wrong, what does a process need to ignore something?");
+}
+
+TEST_CASE("question 8") {
+    const int status = in_child([] {
+        ::signal(SIGPIPE, SIG_DFL);
+        int fds[2];
+        if (::pipe(fds) != 0) ::_exit(1);
+        ::close(fds[0]);
+        [[maybe_unused]] auto n = ::write(fds[1], "x", 1);
+    });
+    CHECK_MESSAGE(q8_survives_broken_pipe == answer(WIFEXITED(status)),
+                  "question 8: wrong, think of `yes | head -1`. How does `yes` learn that it can stop?");
+}
+-- exercises/28_systems_programming/08_signal_watcher/signal_watcher.hpp --
+// signal_watcher: Signals without fear
+//
+// Ctrl+C sends SIGINT, `kill` and Kubernetes send SIGTERM. A good server then
+// finishes its work and stops. But a signal handler interrupts your program
+// ANYWHERE, maybe in the middle of `malloc`, while its lock is held. If the
+// handler needs memory too, the program hangs. So a handler may only call a few
+// functions, called "async-signal-safe". `write` is one. `printf`, `new` and
+// mutexes are not.
+//
+// The classic way out is the SELF-PIPE trick: the handler only writes one byte
+// into a pipe. The normal program reads the other end when it has time:
+//
+//     signal ─> handler ─ write(1 byte) ─> [pipe] ─> poll()/read() in main loop
+//
+// A server waits in `poll` for its sockets anyway, so it simply adds this
+// descriptor to the list. The handler is a plain function and can't capture
+// anything, so the descriptor to write to lives in a global variable.
+//
+// YOUR TASK: complete `SignalWatcher`.
+//   - The constructor creates a pipe with both ends non-blocking and
+//     close-on-exec, and uses `sigaction` to install one handler for each
+//     signal. The number of the signal is the byte that is written.
+//   - `next` returns the oldest signal that was not fetched yet, or nullopt.
+//     It never waits.
+//   - The handler must leave `errno` as it found it: the interrupted code may be
+//     just about to look at it. If the pipe is full, it must not wait.
+//   - The destructor restores the old handlers and closes the pipe.
+// Only one watcher exists at a time, so you don't need to check for that.
+//
+// Check it:  ./cppling check signal_watcher
+// Stuck?     ./cppling hint signal_watcher
+
+#pragma once
+
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <initializer_list>
+#include <optional>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace detail {
+// The pipe end the handler writes to, or -1. `volatile sig_atomic_t` is the type
+// that a handler and the normal code of a thread can share.
+inline volatile sig_atomic_t signal_pipe = -1;
+
+extern "C" inline void on_signal(int number) {
+    (void)number;  // TODO
+}
+}  // namespace detail
+
+class SignalWatcher {
+public:
+    explicit SignalWatcher(std::initializer_list<int> signals) {
+        (void)signals;  // TODO
+    }
+
+    ~SignalWatcher() {
+        // TODO
+    }
+
+    SignalWatcher(const SignalWatcher&) = delete;
+    SignalWatcher& operator=(const SignalWatcher&) = delete;
+
+    // Becomes readable when a signal has arrived. For poll().
+    int fd() const { return fds_[0]; }
+
+    std::optional<int> next() {
+        return std::nullopt;  // TODO
+    }
+
+private:
+    int fds_[2] = {-1, -1};
+    std::vector<std::pair<int, struct sigaction>> old_;  // signal, what was there before
+};
+-- exercises/28_systems_programming/08_signal_watcher/signal_watcher_test.cpp --
+#include "signal_watcher.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <unistd.h>
+
+#include <cerrno>
+
+namespace {
+volatile sig_atomic_t old_handler_runs = 0;
+void old_handler(int) { old_handler_runs = old_handler_runs + 1; }
+
+// Installs harmless handlers, so that an unfinished watcher doesn't end the tests.
+struct SafetyNet {
+    SafetyNet() {
+        old_handler_runs = 0;
+        ::signal(SIGTERM, old_handler);
+        ::signal(SIGUSR1, old_handler);
+        ::signal(SIGUSR2, old_handler);
+    }
+    ~SafetyNet() {
+        ::signal(SIGTERM, SIG_DFL);
+        ::signal(SIGUSR1, SIG_DFL);
+        ::signal(SIGUSR2, SIG_DFL);
+    }
+};
+
+int lowest_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+}  // namespace
+
+TEST_CASE("without a signal, next returns nothing at once") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGTERM};
+    CHECK_FALSE(watcher.next().has_value());
+}
+
+TEST_CASE("signals arrive in order, each one once") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGTERM, SIGUSR1};
+    ::raise(SIGUSR1);
+    ::raise(SIGTERM);
+    ::raise(SIGUSR1);
+    CHECK(watcher.next().value_or(0) == SIGUSR1);
+    CHECK(watcher.next().value_or(0) == SIGTERM);
+    CHECK(watcher.next().value_or(0) == SIGUSR1);
+    CHECK_FALSE(watcher.next().has_value());
+}
+
+TEST_CASE("poll wakes up when a signal has arrived") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGTERM};
+    REQUIRE_MESSAGE(watcher.fd() >= 0, "fd() should return the reading end of the pipe");
+    pollfd p{watcher.fd(), POLLIN, 0};
+    CHECK_MESSAGE(::poll(&p, 1, 0) == 0, "nothing has happened yet");
+    ::raise(SIGTERM);
+    CHECK_MESSAGE(::poll(&p, 1, 1000) == 1, "the descriptor should be readable now");
+}
+
+TEST_CASE("only the signals in the list are caught") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGTERM};
+    ::raise(SIGUSR2);
+    CHECK_FALSE(watcher.next().has_value());
+    CHECK(old_handler_runs == 1);
+}
+
+TEST_CASE("the pipe doesn't block and isn't inherited by other programs") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGTERM};
+    REQUIRE(watcher.fd() >= 0);
+    for (int fd : {watcher.fd(), static_cast<int>(detail::signal_pipe)}) {
+        CHECK_MESSAGE((::fcntl(fd, F_GETFL) & O_NONBLOCK) != 0, "O_NONBLOCK is missing on descriptor ", fd);
+        CHECK_MESSAGE((::fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0, "FD_CLOEXEC is missing on descriptor ", fd);
+    }
+}
+
+TEST_CASE("a full pipe neither hangs the program nor changes errno") {
+    SafetyNet net;
+    SignalWatcher watcher{SIGUSR1};
+    // Without this check, a blocking pipe would hang the test for ever.
+    REQUIRE((::fcntl(static_cast<int>(detail::signal_pipe), F_GETFL) & O_NONBLOCK) != 0);
+    REQUIRE(detail::signal_pipe >= 0);
+    const char junk[1024] = {};
+    while (::write(static_cast<int>(detail::signal_pipe), junk, sizeof junk) > 0) {
+    }
+    while (::write(static_cast<int>(detail::signal_pipe), junk, 1) > 0) {
+    }
+    errno = ENOENT;
+    ::raise(SIGUSR1);
+    const int after = errno;
+    CHECK_MESSAGE(after == ENOENT, "the handler changed errno behind the back of the interrupted code");
+}
+
+TEST_CASE("the old handlers come back and nothing stays open") {
+    SafetyNet net;
+    const int before = lowest_free_fd();
+    {
+        SignalWatcher watcher{SIGUSR1};
+        ::raise(SIGUSR1);
+        CHECK_MESSAGE(old_handler_runs == 0, "while the watcher lives, its handler should run, not the old one");
+    }
+    ::raise(SIGUSR1);
+    CHECK_MESSAGE(old_handler_runs == 1, "after the watcher is gone, the old handler should run again");
+    CHECK_MESSAGE(lowest_free_fd() == before, "both ends of the pipe must be closed");
+}
+-- exercises/28_systems_programming/09_mapped_file/mapped_file.hpp --
+// mapped_file: Files that look like memory
+//
+// With `mmap` you ask the operating system to make a file appear in your memory.
+// Nothing is copied at first. When you touch a page (usually 4 or 16 KiB), the
+// system loads that page. So you can search a file of 50 GB with 8 GB of memory,
+// and jump around in it with plain pointers.
+//
+//     void* p = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+//     if (p == MAP_FAILED) ...         // not nullptr!
+//     munmap(p, size);
+//
+// MAP_PRIVATE keeps your changes to yourself. With MAP_SHARED and PROT_WRITE,
+// what you write into the memory ends up in the file. Databases such as LMDB
+// are built on this.
+//
+// Two facts help: you may close the file descriptor right after mmap, the
+// mapping stays. And a mapping with size 0 is an error (EINVAL).
+//
+// YOUR TASK:
+//   - `MappedFile` maps a file for reading. An empty file gives an empty text.
+//     Errors throw std::system_error. It can be moved, not copied, and it
+//     releases what it owns, also if the constructor throws.
+//   - `add_visit` keeps a counter in the first 8 bytes of an existing file, in
+//     the byte order of this machine. Add 1 through a shared mapping and return
+//     the new value. A file of another size throws std::runtime_error.
+//
+// Check it:  ./cppling check mapped_file
+// Stuck?     ./cppling hint mapped_file
+
+#pragma once
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+class MappedFile {
+public:
+    explicit MappedFile(const std::string& path) {
+        (void)path;  // TODO
+    }
+
+    // TODO: destructor and moving
+
+    std::string_view text() const { return {data_, size_}; }
+
+private:
+    const char* data_ = nullptr;
+    std::size_t size_ = 0;
+};
+
+inline std::uint64_t add_visit(const std::string& path) {
+    (void)path;
+    return 0;  // TODO
+}
+-- exercises/28_systems_programming/09_mapped_file/mapped_file_test.cpp --
+#include "mapped_file.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+
+namespace fs = std::filesystem;
+
+namespace {
+struct TempDir {
+    fs::path path;
+    TempDir() {
+        std::string name = (fs::temp_directory_path() / "cppling_mmap_XXXXXX").string();
+        REQUIRE(::mkdtemp(name.data()) != nullptr);
+        path = name;
+    }
+    ~TempDir() { fs::remove_all(path); }
+
+    std::string file(const std::string& name, std::string_view content) const {
+        std::ofstream(path / name, std::ios::binary) << content;
+        return (path / name).string();
+    }
+};
+
+int lowest_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+
+// msync fails for memory that isn't mapped.
+bool is_mapped(const char* p) { return ::msync(const_cast<char*>(p), 1, MS_ASYNC) == 0; }
+}  // namespace
+
+TEST_CASE("the text of the file is there") {
+    TempDir dir;
+    const MappedFile file(dir.file("a.txt", "one\ntwo\nthree\n"));
+    CHECK(file.text() == "one\ntwo\nthree\n");
+    CHECK(std::count(file.text().begin(), file.text().end(), '\n') == 3);
+}
+
+TEST_CASE("a file with many pages works") {
+    TempDir dir;
+    std::string content(300'000, 'a');
+    content.back() = 'z';
+    const MappedFile file(dir.file("big", content));
+    CHECK(file.text().size() == content.size());
+    CHECK(file.text() == content);
+}
+
+TEST_CASE("an empty file is not an error") {
+    TempDir dir;
+    const auto path = dir.file("empty", "");
+    CHECK_NOTHROW(MappedFile{path});
+    CHECK(MappedFile(path).text().empty());
+}
+
+TEST_CASE("a missing file throws") {
+    TempDir dir;
+    CHECK_THROWS_AS(MappedFile((dir.path / "nothing").string()), std::system_error);
+    try {
+        MappedFile file((dir.path / "nothing").string());
+    } catch (const std::system_error& e) {
+        CHECK(e.code().value() == ENOENT);
+    }
+}
+
+TEST_CASE("a mapping can be moved, not copied") {
+    CHECK_FALSE_MESSAGE(std::is_copy_constructible_v<MappedFile>, "two owners would unmap the same memory twice");
+    CHECK_FALSE(std::is_copy_assignable_v<MappedFile>);
+    CHECK(std::is_nothrow_move_constructible_v<MappedFile>);
+    CHECK(std::is_nothrow_move_assignable_v<MappedFile>);
+
+    TempDir dir;
+    MappedFile a(dir.file("a", "first"));
+    MappedFile b = std::move(a);
+    CHECK(b.text() == "first");
+    MappedFile c(dir.file("c", "second"));
+    c = std::move(b);
+    CHECK(c.text() == "first");
+}
+
+TEST_CASE("the memory is released at the end") {
+    TempDir dir;
+    const char* start = nullptr;
+    {
+        const MappedFile file(dir.file("a", "hello"));
+        start = file.text().data();
+        REQUIRE(start != nullptr);
+        REQUIRE(is_mapped(start));
+    }
+    CHECK_FALSE_MESSAGE(is_mapped(start), "munmap is missing");
+}
+
+TEST_CASE("no descriptor stays open, also after errors") {
+    TempDir dir;
+    const auto good = dir.file("good", "hello");
+    const auto empty = dir.file("empty", "");
+    const auto counter = dir.file("counter", std::string(8, '\0'));
+    const int before = lowest_free_fd();
+    for (int i = 0; i < 3; ++i) {
+        MappedFile a(good);
+        MappedFile b(empty);
+        add_visit(counter);
+        try {
+            add_visit(good);
+        } catch (const std::runtime_error&) {
+        }
+    }
+    CHECK(lowest_free_fd() == before);
+}
+
+TEST_CASE("the counter lives in the file") {
+    TempDir dir;
+    const auto path = dir.file("visits", std::string(8, '\0'));
+    CHECK(add_visit(path) == 1);
+    CHECK(add_visit(path) == 2);
+    CHECK(add_visit(path) == 3);
+
+    std::uint64_t stored = 0;
+    std::ifstream(path, std::ios::binary).read(reinterpret_cast<char*>(&stored), sizeof stored);
+    CHECK_MESSAGE(stored == 3, "the new value should be in the file, so map it as MAP_SHARED");
+}
+
+TEST_CASE("a file with the wrong size is not a counter") {
+    TempDir dir;
+    CHECK_THROWS_AS(add_visit(dir.file("short", "123")), std::runtime_error);
+    CHECK_THROWS_AS(add_visit(dir.file("empty", "")), std::runtime_error);
+}
+-- exercises/28_systems_programming/10_plugin_loader/CMakeLists.txt --
+cmake_minimum_required(VERSION 3.20)
+project(plugin_loader LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# A MODULE is a shared library that nobody links to. It is only loaded while the
+# program runs, with dlopen.
+foreach(name shout counter old_version no_entry)
+  add_library(${name} MODULE plugins/${name}.cpp)
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  set_target_properties(${name} PROPERTIES PREFIX "" SUFFIX ".plugin")
+endforeach()
+
+add_executable(plugin_loader_test
+  plugin_loader.cpp
+  plugin_loader_test.cpp
+  $ENV{CPPLING_ROOT}/support/doctest_main.cpp)
+target_include_directories(plugin_loader_test SYSTEM PRIVATE $ENV{CPPLING_ROOT}/third_party/doctest/include)
+target_compile_options(plugin_loader_test PRIVATE -Wall -Wextra)
+# dlopen lives in its own library on some systems. CMake knows its name.
+target_link_libraries(plugin_loader_test PRIVATE ${CMAKE_DL_LIBS})
+target_compile_definitions(plugin_loader_test PRIVATE PLUGIN_DIR="$<TARGET_FILE_DIR:shout>")
+add_dependencies(plugin_loader_test shout counter old_version no_entry)
+
+enable_testing()
+add_test(NAME plugin_loader COMMAND plugin_loader_test)
+-- exercises/28_systems_programming/10_plugin_loader/plugin_api.h --
+/* The contract between the program and its plugins. It is plain C on purpose:
+   plugins may come from another compiler, or another language. */
+#ifndef PLUGIN_API_H
+#define PLUGIN_API_H
+
+#include <stddef.h>
+
+#define PLUGIN_API_VERSION 2
+
+typedef struct plugin_api {
+    int version;      /* the PLUGIN_API_VERSION it was built with. Check it first. */
+    const char* name; /* lives as long as the plugin is loaded */
+    void* (*create)(void);
+    void (*destroy)(void* state);
+    /* Writes at most `capacity` bytes to `out`, without a zero at the end.
+       Returns how many bytes the complete result has. */
+    size_t (*transform)(void* state, const char* text, size_t length, char* out, size_t capacity);
+} plugin_api;
+
+/* Every plugin exports exactly one function, with this type and the name
+   "plugin_entry". */
+typedef const plugin_api* (*plugin_entry_fn)(void);
+
+#endif
+-- exercises/28_systems_programming/10_plugin_loader/plugin_loader.cpp --
+// plugin_loader: Code that arrives at run time
+//
+// Browsers, editors and databases load PLUGINS: shared libraries (.so, .dylib)
+// that were not there when the program was built. The system offers this for it:
+//
+//     void* lib = dlopen("./my.plugin", RTLD_NOW | RTLD_LOCAL);
+//     void* sym = dlsym(lib, "some_name");   // look up a symbol by its name
+//     const char* why = dlerror();           // text for the last error
+//     dlclose(lib);                          // the code disappears from memory
+//
+// The compiler can't help you here. dlsym returns a `void*`, and YOU promise
+// what it points to: `reinterpret_cast<the_function_type>(sym)`. So plugins use
+// a contract written in plain C, with `extern "C"` names (C++ would change the
+// name) and a version number in the first place.
+//
+// This exercise is a small CMake project: CMakeLists.txt builds four plugins and
+// the tests. Read plugin_api.h, the contract, and plugin_loader.hpp.
+//
+// YOUR TASK: complete the members of `Plugin` below.
+//   - PluginError should say why: the text of dlerror for a file that can't be
+//     loaded, and a text with the word "version" for a wrong version.
+//   - A constructor that throws doesn't run the destructor. Unload the library
+//     yourself before you throw.
+//   - The result of `transform` may be longer than you expect. It must not call
+//     the plugin twice if the result fits into 256 bytes.
+//   - Think about the order in the destructor: where does the code of `destroy`
+//     live?
+//
+// Check it:  ./cppling check plugin_loader
+// Stuck?     ./cppling hint plugin_loader
+
+#include "plugin_loader.hpp"
+
+#include <dlfcn.h>
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+Plugin::Plugin(const std::string& path) {
+    (void)path;  // TODO
+}
+
+Plugin::~Plugin() {
+    // TODO
+}
+
+std::string Plugin::name() const {
+    return "";  // TODO
+}
+
+std::string Plugin::transform(std::string_view text) {
+    (void)text;
+    return "";  // TODO
+}
+-- exercises/28_systems_programming/10_plugin_loader/plugin_loader.hpp --
+#pragma once
+
+#include "plugin_api.h"
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+struct PluginError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// A loaded plugin with one state. Its code stays in memory as long as this lives.
+class Plugin {
+public:
+    // Throws PluginError if the file can't be loaded, isn't a plugin, or was
+    // built for another version of the interface.
+    explicit Plugin(const std::string& path);
+    ~Plugin();
+
+    Plugin(const Plugin&) = delete;
+    Plugin& operator=(const Plugin&) = delete;
+
+    std::string name() const;
+    std::string transform(std::string_view text);
+
+private:
+    void* library_ = nullptr;
+    const plugin_api* api_ = nullptr;
+    void* state_ = nullptr;
+};
+-- exercises/28_systems_programming/10_plugin_loader/plugin_loader_test.cpp --
+#include "plugin_loader.hpp"
+
+#include <dlfcn.h>
+#include <doctest/doctest.h>
+
+#include <string>
+
+namespace {
+std::string plugin(const std::string& name) { return std::string(PLUGIN_DIR) + "/" + name + ".plugin"; }
+
+bool is_loaded(const std::string& path) {
+    void* lib = ::dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (lib) ::dlclose(lib);
+    return lib != nullptr;
+}
+
+std::string error_for(const std::string& path) {
+    try {
+        Plugin p(path);
+        return "(no error)";
+    } catch (const PluginError& e) {
+        return e.what();
+    }
+}
+}  // namespace
+
+TEST_CASE("a plugin is loaded and used") {
+    Plugin p(plugin("shout"));
+    CHECK(p.name() == "shout");
+    CHECK(p.transform("hello") == "HELLO!!!");
+    CHECK(p.transform("") == "!!!");
+}
+
+TEST_CASE("two plugins live side by side") {
+    Plugin a(plugin("shout"));
+    Plugin b(plugin("counter"));
+    CHECK(a.transform("x") == "X!!!");
+    CHECK(b.transform("x") == "1:x");
+}
+
+TEST_CASE("each Plugin has its own state, and small results take one call") {
+    Plugin a(plugin("counter"));
+    Plugin b(plugin("counter"));
+    CHECK(a.transform("x") == "1:x");
+    CHECK_MESSAGE(a.transform("x") == "2:x", "the plugin counts its calls, and this should be the second one");
+    CHECK(b.transform("x") == "1:x");
+}
+
+TEST_CASE("long results are complete") {
+    Plugin p(plugin("shout"));
+    CHECK(p.transform(std::string(10'000, 'a')) == std::string(10'000, 'A') + "!!!");
+    CHECK(p.transform(std::string(253, 'a')) == std::string(253, 'A') + "!!!");
+    CHECK(p.transform(std::string(254, 'a')) == std::string(254, 'A') + "!!!");
+}
+
+TEST_CASE("a missing file is reported with its name") {
+    const auto why = error_for(plugin("no_such_plugin"));
+    CAPTURE(why);
+    CHECK(why.find("no_such_plugin") != std::string::npos);
+}
+
+TEST_CASE("a library without plugin_entry is refused and unloaded") {
+    CHECK_THROWS_AS(Plugin(plugin("no_entry")), PluginError);
+    CHECK_FALSE_MESSAGE(is_loaded(plugin("no_entry")), "the library must be unloaded before the constructor throws");
+}
+
+TEST_CASE("a plugin for another version is refused and unloaded") {
+    const auto why = error_for(plugin("old_version"));
+    CAPTURE(why);
+    CHECK(why.find("version") != std::string::npos);
+    CHECK(why != plugin("old_version"));
+    CHECK_FALSE(is_loaded(plugin("old_version")));
+}
+
+TEST_CASE("the state is destroyed and the library unloaded") {
+    // Holds the library open, so that we can look into it afterwards.
+    void* lib = ::dlopen(plugin("counter").c_str(), RTLD_NOW);
+    REQUIRE(lib != nullptr);
+    const int* live = static_cast<const int*>(::dlsym(lib, "live_states"));
+    REQUIRE(live != nullptr);
+    {
+        Plugin p(plugin("counter"));
+        CHECK(*live == 1);
+    }
+    CHECK_MESSAGE(*live == 0, "every create needs a destroy");
+    ::dlclose(lib);
+    CHECK_FALSE_MESSAGE(is_loaded(plugin("counter")), "every dlopen needs a dlclose");
+}
+-- exercises/28_systems_programming/10_plugin_loader/plugins/counter.cpp --
+// Puts the number of the call in front: "1:hello", then "2:hello".
+// It has its own state, and it also exports how many states are alive.
+#include "plugin_api.h"
+
+#include <stdlib.h>
+
+extern "C" int live_states;
+int live_states = 0;
+
+namespace {
+void* create() {
+    ++live_states;
+    return calloc(1, sizeof(int));
+}
+void destroy(void* state) {
+    --live_states;
+    free(state);
+}
+size_t transform(void* state, const char* text, size_t length, char* out, size_t capacity) {
+    const int n = ++*static_cast<int*>(state);
+    for (size_t i = 0; i < length + 2 && i < capacity; ++i)
+        out[i] = i == 0 ? static_cast<char>('0' + n % 10) : i == 1 ? ':' : text[i - 2];
+    return length + 2;
+}
+const plugin_api api{PLUGIN_API_VERSION, "counter", create, destroy, transform};
+}  // namespace
+
+extern "C" const plugin_api* plugin_entry(void) { return &api; }
+-- exercises/28_systems_programming/10_plugin_loader/plugins/no_entry.cpp --
+// A shared library that is not a plugin.
+extern "C" int something_else(void) { return 42; }
+-- exercises/28_systems_programming/10_plugin_loader/plugins/old_version.cpp --
+// Built against version 1 of the interface, which only had these two members.
+struct plugin_api_v1 {
+    int version;
+    const char* name;
+};
+static const plugin_api_v1 api{1, "old"};
+extern "C" const plugin_api_v1* plugin_entry(void) { return &api; }
+-- exercises/28_systems_programming/10_plugin_loader/plugins/shout.cpp --
+// Makes everything upper case and adds "!!!".
+#include "plugin_api.h"
+
+namespace {
+int dummy_state;
+void* create() { return &dummy_state; }
+void destroy(void*) {}
+size_t transform(void*, const char* text, size_t length, char* out, size_t capacity) {
+    for (size_t i = 0; i < length + 3 && i < capacity; ++i) {
+        const char c = i < length ? text[i] : '!';
+        out[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    return length + 3;
+}
+const plugin_api api{PLUGIN_API_VERSION, "shout", create, destroy, transform};
+}  // namespace
+
+extern "C" const plugin_api* plugin_entry(void) { return &api; }
+-- exercises/28_systems_programming/11_embedded_decoder/embedded_decoder.hpp --
+// embedded_decoder: No heap, no surprises
+//
+// A sensor sends its measurements over a wire, packed into FRAMES:
+//
+//     7e   03   10 20 30   60
+//     |    |    |          checksum: the sum of the payload, lowest 8 bits
+//     |    |    payload
+//     |    length of the payload
+//     start of a frame
+//
+// Bytes can get lost or damaged. A decoder is a STATE MACHINE: it remembers
+// which part it waits for, and every byte moves it to the next state.
+//
+// The decoder below works, but it was written for a PC. It must now run on a chip
+// with 16 KiB of memory, inside an interrupt. There, `new` is forbidden: it may
+// take long, and after weeks of running the free memory is in small pieces, and
+// some `new` fails. So embedded code (also cars and aircraft) decides at compile
+// time how much memory it needs. Good tools are `enum class` with `switch`, and
+// std::array with a counter.
+//
+// YOUR TASK: rewrite the inside of `FrameDecoder`.
+//   - It must never allocate, and the object must be at most 16 bytes bigger
+//     than MaxPayload.
+//   - It must be trivially destructible and copyable, and no function may throw
+//     (mark them noexcept).
+//   - The behaviour stays the same. `payload()` may return another type, as long
+//     as it converts to std::span<const std::uint8_t>.
+//
+// Check it:  ./cppling check embedded_decoder
+// Stuck?     ./cppling hint embedded_decoder
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+template <std::size_t MaxPayload>
+class FrameDecoder {
+public:
+    FrameDecoder() {
+        handlers_["waiting"] = [](FrameDecoder& d, std::uint8_t byte) {
+            if (byte == 0x7E) d.state_ = "length";
+            return false;
+        };
+        handlers_["length"] = [](FrameDecoder& d, std::uint8_t byte) {
+            if (byte == 0 || byte > MaxPayload) {
+                ++d.errors_;
+                d.state_ = "waiting";
+                return false;
+            }
+            d.expected_ = byte;
+            d.payload_ = std::vector<std::uint8_t>();
+            d.state_ = "payload";
+            return false;
+        };
+        handlers_["payload"] = [](FrameDecoder& d, std::uint8_t byte) {
+            d.payload_.push_back(byte);
+            if (d.payload_.size() == d.expected_) d.state_ = "checksum";
+            return false;
+        };
+        handlers_["checksum"] = [](FrameDecoder& d, std::uint8_t byte) {
+            unsigned sum = 0;
+            for (auto b : d.payload_) sum += b;
+            d.state_ = "waiting";
+            if (byte == (sum & 0xFF)) return true;
+            ++d.errors_;
+            return false;
+        };
+    }
+
+    // Takes the next byte from the wire. Returns true if it completes a good
+    // frame. payload() is then valid until the next call.
+    bool feed(std::uint8_t byte) { return handlers_.at(state_)(*this, byte); }
+
+    const std::vector<std::uint8_t>& payload() const { return payload_; }
+
+    // How many frames had a bad length or a bad checksum.
+    unsigned errors() const { return errors_; }
+
+private:
+    std::map<std::string, std::function<bool(FrameDecoder&, std::uint8_t)>> handlers_;
+    std::string state_ = "waiting";
+    std::vector<std::uint8_t> payload_;
+    std::size_t expected_ = 0;
+    unsigned errors_ = 0;
+};
+-- exercises/28_systems_programming/11_embedded_decoder/embedded_decoder_test.cpp --
+#include "embedded_decoder.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
+#include <new>
+#include <span>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+int allocations = 0;
+
+using Bytes = std::vector<int>;
+
+template <std::size_t N>
+std::vector<Bytes> decode(FrameDecoder<N>& decoder, const Bytes& wire) {
+    std::vector<Bytes> frames;
+    for (int b : wire) {
+        if (decoder.feed(static_cast<std::uint8_t>(b))) {
+            const std::span<const std::uint8_t> p = decoder.payload();
+            frames.emplace_back(p.begin(), p.end());
+        }
+    }
+    return frames;
+}
+}  // namespace
+
+void* operator new(std::size_t n) {
+    ++allocations;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+TEST_CASE("a good frame is decoded") {
+    FrameDecoder<8> d;
+    CHECK(decode(d, {0x7E, 3, 0x10, 0x20, 0x30, 0x60}) == std::vector<Bytes>{{0x10, 0x20, 0x30}});
+    CHECK(d.errors() == 0);
+}
+
+TEST_CASE("noise between frames is skipped") {
+    FrameDecoder<8> d;
+    CHECK(decode(d, {1, 2, 0x7E, 1, 5, 5, 99, 0x7E, 2, 1, 2, 3}) == std::vector<Bytes>{{5}, {1, 2}});
+    CHECK(d.errors() == 0);
+}
+
+TEST_CASE("the checksum keeps only 8 bits") {
+    FrameDecoder<8> d;
+    CHECK(decode(d, {0x7E, 2, 0xFF, 0x03, 0x02}) == std::vector<Bytes>{{0xFF, 0x03}});
+}
+
+TEST_CASE("a start byte inside the payload is data") {
+    FrameDecoder<8> d;
+    CHECK(decode(d, {0x7E, 2, 0x7E, 0x01, 0x7F}) == std::vector<Bytes>{{0x7E, 0x01}});
+}
+
+TEST_CASE("a damaged frame is counted, and the next one works") {
+    FrameDecoder<8> d;
+    CHECK(decode(d, {0x7E, 2, 1, 2, 77, 0x7E, 1, 9, 9}) == std::vector<Bytes>{{9}});
+    CHECK(d.errors() == 1);
+}
+
+TEST_CASE("a length that doesn't fit is an error, not an overflow") {
+    FrameDecoder<4> d;
+    CHECK(decode(d, {0x7E, 5, 0x7E, 0, 0x7E, 4, 1, 1, 1, 1, 4}) == std::vector<Bytes>{{1, 1, 1, 1}});
+    CHECK(d.errors() == 2);
+}
+
+TEST_CASE("the biggest payload fits") {
+    FrameDecoder<255> d;
+    Bytes wire{0x7E, 255};
+    wire.insert(wire.end(), 255, 1);
+    wire.push_back(255);
+    CHECK(decode(d, wire) == std::vector<Bytes>{Bytes(255, 1)});
+}
+
+TEST_CASE("decoding never allocates memory") {
+    const int before = allocations;
+    {
+        FrameDecoder<64> d;
+        for (int round = 0; round < 10; ++round) {
+            d.feed(0x7E);
+            d.feed(40);
+            for (int i = 0; i < 40; ++i) d.feed(1);
+            d.feed(40);
+        }
+    }
+    const int used = allocations - before;
+    CHECK_MESSAGE(used == 0, "the decoder allocated memory ", used, " times");
+}
+
+TEST_CASE("the decoder fits on a small chip") {
+    using D = FrameDecoder<64>;
+    CHECK_MESSAGE(sizeof(D) <= 64 + 16, "sizeof(FrameDecoder<64>) is ", sizeof(D));
+    CHECK(std::is_trivially_destructible_v<D>);
+    CHECK(std::is_trivially_copyable_v<D>);
+    CHECK(noexcept(std::declval<D&>().feed(std::uint8_t{0})));
+    CHECK(noexcept(std::declval<const D&>().payload()));
+    CHECK(noexcept(std::declval<const D&>().errors()));
+}
+-- exercises/28_systems_programming/12_mini_shell/mini_shell.cpp --
+// mini_shell: Checkpoint: your own shell
+//
+// Everything from this chapter meets here. A shell reads a line, cuts it into
+// commands, and starts programs that are connected with pipes:
+//
+//     sort < names.txt | uniq -c > result.txt && echo done
+//
+//     names.txt ─0> sort ─1─[pipe]─0> uniq ─1> result.txt
+//
+// Every program just reads descriptor 0 and writes descriptor 1. It never knows
+// what is behind them. The shell arranges that with `dup2` between fork and
+// exec. This idea is more than 50 years old and still one of the best in
+// computing.
+//
+// YOUR TASK: mini_shell.hpp has the types. Work in this order, the tests follow
+// the same parts:
+//
+//   Part 1, `parse`: words are separated by spaces. '...' and "..." keep
+//     spaces and special characters as text, also in the middle of a word:
+//     a'b c'd is one word. '' is an empty word. The special signs are
+//     |  <  >  >>  &&  ||  ;  and they work without spaces around them. Throw
+//     SyntaxError for: an open quote, a missing file name after < or >, an empty
+//     command next to |, && or ||, and a single &. An empty line has no steps. A
+//     ; at the end is fine, but ";;" and a ; at the start are errors.
+//   Part 2, programs: run one command, wait, return its exit code. 127 with a
+//     message on stderr if the program doesn't exist, 128 + n if signal n killed
+//     it. Redirect with < > >>. If a file can't be opened, print a message, don't
+//     run the program, and return 1. New files get the mode 0644.
+//   Part 3, pipelines: all commands run AT THE SAME TIME. The exit code is the
+//     one of the last command. Close every pipe end that a process doesn't need,
+//     or somebody waits forever.
+//   Part 4, `;` `&&` `||` and the built-in commands `cd dir` and `exit [code]`. A
+//     built-in only needs to work as the only command of its pipeline. `cd` to a
+//     missing directory returns 1. After `exit`, nothing on the line runs. Why
+//     can't `cd` be a normal program?
+//
+// Check it:  ./cppling check mini_shell
+// Stuck?     ./cppling hint mini_shell
+
+#include "mini_shell.hpp"
+
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Part 1
+std::vector<Step> parse(std::string_view line) {
+    (void)line;
+    return {};  // TODO
+}
+
+// Parts 2 and 3, and the built-in commands of part 4
+int Shell::run_pipeline(const Pipeline& pipeline) {
+    (void)pipeline;
+    return 0;  // TODO
+}
+
+// Part 4
+int Shell::run(std::string_view line) {
+    (void)line;
+    return last_;  // TODO
+}
+-- exercises/28_systems_programming/12_mini_shell/mini_shell.hpp --
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct SyntaxError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// `sort -r < in.txt >> out.txt`
+struct Command {
+    std::vector<std::string> args;
+    std::string input;    // file for standard input, or empty
+    std::string output;   // file for standard output, or empty
+    bool append = false;  // >> instead of >
+};
+
+// One or more commands, connected with |
+using Pipeline = std::vector<Command>;
+
+// When does a pipeline run? Depends on the exit code of the one before it.
+enum class When { always, on_success, on_failure };  // ;  &&  ||
+
+struct Step {
+    When when = When::always;
+    Pipeline pipeline;
+};
+
+// Part 1: text -> steps. Throws SyntaxError.
+std::vector<Step> parse(std::string_view line);
+
+class Shell {
+public:
+    // Parts 2 to 4. Runs one line and returns the exit code of the last pipeline
+    // that ran. A syntax error prints a message to stderr and gives 2.
+    int run(std::string_view line);
+
+    bool exited() const { return exited_; }  // `exit` was called
+
+private:
+    int run_pipeline(const Pipeline& pipeline);
+
+    int last_ = 0;
+    bool exited_ = false;
+};
+-- exercises/28_systems_programming/12_mini_shell/mini_shell_test.cpp --
+#include "mini_shell.hpp"
+
+#include <doctest/doctest.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using Words = std::vector<std::string>;
+
+namespace {
+// Works inside a new empty directory, and goes back at the end.
+struct Playground {
+    fs::path old = fs::current_path();
+    fs::path dir;
+    Shell shell;
+
+    Playground() {
+        std::string name = (fs::temp_directory_path() / "cppling_shell_XXXXXX").string();
+        REQUIRE(::mkdtemp(name.data()) != nullptr);
+        dir = fs::canonical(name);
+        fs::current_path(dir);
+    }
+    ~Playground() {
+        fs::current_path(old);
+        fs::remove_all(dir);
+    }
+    std::string read(const std::string& name) const {
+        std::ifstream in(dir / name, std::ios::binary);
+        if (!in) return "(there is no file " + name + ")";
+        return {std::istreambuf_iterator<char>(in), {}};
+    }
+    void write(const std::string& name, const std::string& text) const {
+        std::ofstream(dir / name, std::ios::binary) << text;
+    }
+};
+
+int lowest_free_fd() {
+    const int fd = ::open("/dev/null", O_RDONLY);
+    ::close(fd);
+    return fd;
+}
+}  // namespace
+
+// ---- Part 1 ----
+
+TEST_CASE("part 1: words are separated by spaces") {
+    const auto steps = parse("  ls  -l\t/tmp ");
+    REQUIRE(steps.size() == 1);
+    REQUIRE(steps[0].pipeline.size() == 1);
+    CHECK(steps[0].pipeline[0].args == Words{"ls", "-l", "/tmp"});
+    CHECK(steps[0].when == When::always);
+}
+
+TEST_CASE("part 1: an empty line has no steps") {
+    CHECK(parse("").empty());
+    CHECK(parse("   ").empty());
+}
+
+TEST_CASE("part 1: quotes keep text together") {
+    const auto steps = parse(R"(echo 'a  b' "it's" x'y z'w '' "|>;&&")");
+    REQUIRE(steps.size() == 1);
+    REQUIRE(steps[0].pipeline.size() == 1);
+    CHECK(steps[0].pipeline[0].args == Words{"echo", "a  b", "it's", "xy zw", "", "|>;&&"});
+}
+
+TEST_CASE("part 1: redirects belong to their command") {
+    const auto steps = parse("sort -r <in.txt>>'my file'|cat >out");
+    REQUIRE(steps.size() == 1);
+    const auto& p = steps[0].pipeline;
+    REQUIRE(p.size() == 2);
+    CHECK(p[0].args == Words{"sort", "-r"});
+    CHECK(p[0].input == "in.txt");
+    CHECK(p[0].output == "my file");
+    CHECK(p[0].append);
+    CHECK(p[1].args == Words{"cat"});
+    CHECK(p[1].output == "out");
+    CHECK_FALSE(p[1].append);
+}
+
+TEST_CASE("part 1: steps know when they run") {
+    const auto steps = parse("a&&b||c;d;");
+    REQUIRE(steps.size() == 4);
+    CHECK((steps[0].when == When::always));
+    CHECK((steps[1].when == When::on_success));
+    CHECK((steps[2].when == When::on_failure));
+    CHECK((steps[3].when == When::always));
+    REQUIRE(steps[3].pipeline.size() == 1);
+    CHECK(steps[3].pipeline[0].args == Words{"d"});
+}
+
+TEST_CASE("part 1: nonsense is a SyntaxError") {
+    for (const std::string& line : std::vector<std::string>{"echo 'open", "echo \"open", "cat <", "cat > | b", "| a", "a |", "a | | b", "&& a", "a &&",
+                             "a || ", "a & b", "a ;; b", "; a", "> file"}) {
+        CAPTURE(line);
+        CHECK_THROWS_AS(parse(line), SyntaxError);
+    }
+}
+
+// ---- Part 2 ----
+
+TEST_CASE("part 2: exit codes come back") {
+    Playground p;
+    CHECK(p.shell.run("true") == 0);
+    CHECK(p.shell.run("sh -c 'exit 7'") == 7);
+    CHECK_MESSAGE(p.shell.run("sh -c 'kill -9 $$'") == 137, "killed by signal 9: 128 + 9");
+}
+
+TEST_CASE("part 2: an unknown program gives 127") {
+    Playground p;
+    CHECK(p.shell.run("no-such-program-here 2") == 127);
+}
+
+TEST_CASE("part 2: output goes into files") {
+    Playground p;
+    CHECK(p.shell.run("echo one > out") == 0);
+    CHECK(p.read("out") == "one\n");
+    p.shell.run("echo two >> out");
+    CHECK(p.read("out") == "one\ntwo\n");
+    p.shell.run("echo 3 > out");
+    CHECK_MESSAGE(p.read("out") == "3\n", "> replaces the old content");
+}
+
+TEST_CASE("part 2: input comes from files") {
+    Playground p;
+    p.write("in", "b\nc\na\n");
+    CHECK(p.shell.run("sort < in > out") == 0);
+    CHECK(p.read("out") == "a\nb\nc\n");
+}
+
+TEST_CASE("part 2: a missing input file stops the command") {
+    Playground p;
+    CHECK(p.shell.run("touch ran < missing") == 1);
+    CHECK_FALSE_MESSAGE(fs::exists(p.dir / "ran"), "the program must not run");
+}
+
+// ---- Part 3 ----
+
+TEST_CASE("part 3: pipes connect programs") {
+    Playground p;
+    p.write("in", "pear\napple\npear\nfig\n");
+    CHECK(p.shell.run("sort < in | uniq | tr a-z A-Z > out") == 0);
+    CHECK(p.read("out") == "APPLE\nFIG\nPEAR\n");
+}
+
+TEST_CASE("part 3: the last command decides about the exit code") {
+    Playground p;
+    CHECK(p.shell.run("false | true") == 0);
+    CHECK(p.shell.run("true | sh -c 'exit 4'") == 4);
+}
+
+TEST_CASE("part 3: more data than a pipe can hold") {
+    Playground p;
+    p.write("big", std::string(400'000, 'x'));
+    CHECK(p.shell.run("cat big | cat | cat > copy") == 0);
+    CHECK(p.read("copy").size() == 400'000);
+}
+
+TEST_CASE("part 3: an endless writer stops when nobody reads") {
+    Playground p;
+    CHECK(p.shell.run("yes | head -n 2 > out") == 0);
+    CHECK(p.read("out") == "y\ny\n");
+}
+
+TEST_CASE("part 3: nothing is left behind") {
+    Playground p;
+    const int before = lowest_free_fd();
+    for (int i = 0; i < 3; ++i) CHECK(p.shell.run("echo a | cat | cat > out") == 0);
+    CHECK(p.read("out") == "a\n");
+    CHECK_MESSAGE(lowest_free_fd() == before, "a pipe end is still open in the shell");
+    errno = 0;
+    CHECK_MESSAGE((::waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD), "a child was never waited for");
+}
+
+// ---- Part 4 ----
+
+TEST_CASE("part 4: && and || look at the last exit code") {
+    Playground p;
+    p.shell.run("true && echo yes > a; false && echo no > b; false || echo yes > c; true || echo no > d");
+    CHECK(p.read("a") == "yes\n");
+    CHECK_FALSE(fs::exists(p.dir / "b"));
+    CHECK(p.read("c") == "yes\n");
+    CHECK_FALSE(fs::exists(p.dir / "d"));
+}
+
+TEST_CASE("part 4: a skipped step doesn't change the exit code") {
+    Playground p;
+    CHECK(p.shell.run("sh -c 'exit 3' && true") == 3);
+    CHECK(p.shell.run("false && true || echo ok > out") == 0);
+    CHECK(p.read("out") == "ok\n");
+}
+
+TEST_CASE("part 4: cd changes the directory of the shell itself") {
+    Playground p;
+    CHECK(p.shell.run("mkdir sub && cd sub && pwd > where") == 0);
+    CHECK(p.read("sub/where") == (p.dir / "sub").string() + "\n");
+    CHECK(p.shell.run("cd ..") == 0);
+    CHECK(fs::current_path() == p.dir);
+    CHECK(p.shell.run("cd no/such/dir") == 1);
+}
+
+TEST_CASE("part 4: exit stops the line") {
+    Playground p;
+    CHECK_FALSE(p.shell.exited());
+    CHECK(p.shell.run("exit 5; echo no > out") == 5);
+    CHECK(p.shell.exited());
+    CHECK_FALSE(fs::exists(p.dir / "out"));
+}
+
+TEST_CASE("part 4: a syntax error runs nothing and gives 2") {
+    Playground p;
+    CHECK(p.shell.run("echo no > out; | cat") == 2);
+    CHECK_FALSE(fs::exists(p.dir / "out"));
+}

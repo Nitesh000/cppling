@@ -1,0 +1,3028 @@
+-- exercises/27_own_stl/01_own_unique_ptr/own_unique_ptr.hpp --
+// own_unique_ptr: std::unique_ptr from scratch
+//
+// In this chapter you build the most important parts of the standard library yourself. You won't use them at work, but
+// afterwards you know what the real ones do, what they cost, and why they have the rules they have.
+//
+// std::unique_ptr is a class with a pointer in it, and a destructor that deletes. All the rest is about one question: who
+// owns the object right now? Moving hands the object over and leaves the source empty:
+//
+//     before:  a --> [object]     b --> nothing         b = std::move(a);
+//     after:   a --> nothing      b --> [object]
+//
+// How to delete is the job of a second type, the deleter. The default is `delete p`. Others close a file or give memory
+// back to a pool. Most deleters have no members, and then the smart pointer should be as small as a plain pointer.
+//
+// YOUR TASK: complete UniquePtr.
+//   - The destructor calls the deleter if there is an object, never for nullptr.
+//   - Move constructor and move assignment, also from a UniquePtr<U> whose pointer converts to T* (Derived to Base).
+//     The deleter moves along. Moving a pointer to itself changes nothing.
+//   - release() gives the object up without deleting it. reset(p) deletes the old object and takes the new one. The new
+//     pointer must be in place BEFORE the old object is deleted, because its destructor may look at this UniquePtr.
+//   - With a deleter that has no members, sizeof(UniquePtr) is the size of a pointer.
+//
+// Check it:  ./cppling check own_unique_ptr
+// Stuck?     ./cppling hint own_unique_ptr
+
+#pragma once
+
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+template <class T, class Deleter = std::default_delete<T>>
+class UniquePtr {
+public:
+    UniquePtr() = default;
+    explicit UniquePtr(T* p) : pointer_(p) {}
+    UniquePtr(T* p, Deleter d) : pointer_(p), deleter_(std::move(d)) {}
+
+    ~UniquePtr() {
+        // TODO
+    }
+
+    // Because these exist, the compiler doesn't generate any copy functions.
+    UniquePtr(UniquePtr&& other) noexcept {
+        // TODO
+    }
+
+    UniquePtr& operator=(UniquePtr&& other) noexcept {
+        // TODO
+        return *this;
+    }
+
+    template <class U, class E>
+        requires std::is_convertible_v<U*, T*> && std::is_convertible_v<E, Deleter>
+    UniquePtr(UniquePtr<U, E>&& other) noexcept {
+        // TODO
+    }
+
+    T* release() noexcept {
+        return nullptr;  // TODO
+    }
+
+    void reset(T* p = nullptr) noexcept {
+        // TODO
+    }
+
+    T* get() const noexcept { return pointer_; }
+    T& operator*() const { return *pointer_; }
+    T* operator->() const noexcept { return pointer_; }
+    explicit operator bool() const noexcept { return pointer_ != nullptr; }
+    Deleter& get_deleter() noexcept { return deleter_; }
+
+private:
+    T* pointer_ = nullptr;
+    Deleter deleter_{};
+};
+
+template <class T, class... Args>
+UniquePtr<T> make_own(Args&&... args) {
+    return UniquePtr<T>(new T(std::forward<Args>(args)...));
+}
+-- exercises/27_own_stl/01_own_unique_ptr/own_unique_ptr_test.cpp --
+#include "own_unique_ptr.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+struct Base {
+    static inline int alive = 0;
+    Base() { ++alive; }
+    Base(const Base&) = delete;
+    virtual ~Base() { --alive; }
+    virtual int id() const { return 1; }
+};
+struct Derived : Base {
+    int id() const override { return 2; }
+};
+
+std::vector<std::string> closed;
+struct Closer {
+    std::string prefix;
+    void operator()(std::string* s) const {
+        closed.push_back(prefix + *s);
+        delete s;
+    }
+};
+}  // namespace
+
+TEST_CASE("the object lives as long as its owner") {
+    {
+        UniquePtr<Base> p(new Base);
+        CHECK(Base::alive == 1);
+        CHECK(p->id() == 1);
+        CHECK(p);
+        UniquePtr<Base> empty;
+        CHECK_FALSE(empty);
+        CHECK(empty.get() == nullptr);
+    }
+    CHECK(Base::alive == 0);
+}
+
+TEST_CASE("moving hands the object over") {
+    {
+        UniquePtr<Base> a(new Base);
+        Base* object = a.get();
+        UniquePtr<Base> b = std::move(a);
+        CHECK(b.get() == object);
+        CHECK_MESSAGE(a.get() == nullptr, "two owners would delete the object twice");
+        UniquePtr<Base> c(new Base);
+        CHECK(Base::alive == 2);
+        c = std::move(b);
+        CHECK_MESSAGE(Base::alive == 1, "the object that c owned before should be deleted");
+        CHECK(c.get() == object);
+        CHECK(b.get() == nullptr);
+    }
+    CHECK(Base::alive == 0);
+}
+
+TEST_CASE("moving a pointer to itself changes nothing") {
+    {
+        UniquePtr<Base> a(new Base);
+        auto& same = a;
+        a = std::move(same);
+        CHECK(a.get() != nullptr);
+        CHECK(Base::alive == 1);
+    }
+    CHECK(Base::alive == 0);
+}
+
+TEST_CASE("it can move but not be copied") {
+    CHECK_FALSE(std::is_copy_constructible_v<UniquePtr<int>>);
+    CHECK_FALSE(std::is_copy_assignable_v<UniquePtr<int>>);
+    CHECK(std::is_nothrow_move_constructible_v<UniquePtr<int>>);
+    CHECK(std::is_nothrow_move_assignable_v<UniquePtr<int>>);
+}
+
+TEST_CASE("a pointer to Derived becomes a pointer to Base") {
+    {
+        UniquePtr<Derived> d(new Derived);
+        UniquePtr<Base> b = std::move(d);
+        REQUIRE(b.get() != nullptr);
+        CHECK(b->id() == 2);
+        CHECK(d.get() == nullptr);
+        b = make_own<Derived>();
+        CHECK(Base::alive == 1);
+    }
+    CHECK(Base::alive == 0);
+    CHECK_FALSE_MESSAGE((std::is_convertible_v<UniquePtr<Base>, UniquePtr<Derived>>), "not every Base is a Derived");
+}
+
+TEST_CASE("release gives the object up, reset replaces it") {
+    UniquePtr<Base> p(new Base);
+    Base* object = p.get();
+    Base* released = p.release();
+    REQUIRE(released == object);
+    CHECK(p.get() == nullptr);
+    CHECK_MESSAGE(Base::alive == 1, "release must not delete");
+    delete object;
+
+    p.reset(new Derived);
+    CHECK(Base::alive == 1);
+    REQUIRE(p);
+    CHECK(p->id() == 2);
+    p.reset(new Base);
+    CHECK(Base::alive == 1);
+    p.reset();
+    CHECK(Base::alive == 0);
+    CHECK_FALSE(p);
+    p.reset();
+}
+
+TEST_CASE("the deleter is called once per object, and never for nullptr") {
+    closed.clear();
+    {
+        UniquePtr<std::string, Closer> a(new std::string("log"), Closer{"closed "});
+        UniquePtr<std::string, Closer> b = std::move(a);
+        CHECK_MESSAGE(b.get_deleter().prefix == "closed ", "the deleter has to move along with the object");
+        UniquePtr<std::string, Closer> c(new std::string("data"), Closer{"saved "});
+        c = std::move(b);
+        CHECK(closed == std::vector<std::string>{"saved data"});
+    }
+    CHECK(closed == std::vector<std::string>{"saved data", "closed log"});
+}
+
+TEST_CASE("a deleter without members takes no space") {
+    CHECK(sizeof(UniquePtr<int>) == sizeof(int*));
+    CHECK(sizeof(UniquePtr<std::string, Closer>) == sizeof(std::string*) + sizeof(std::string));
+}
+
+namespace {
+struct Node {
+    static inline UniquePtr<Node>* owner = nullptr;
+    static inline Node* seen = nullptr;
+    int number;
+    explicit Node(int n) : number(n) {}
+    ~Node() {
+        if (number == 1) seen = owner->get();
+    }
+};
+}  // namespace
+
+TEST_CASE("while the old object dies, the new one is already there") {
+    UniquePtr<Node> p(new Node(1));
+    Node::owner = &p;
+    auto* second = new Node(2);
+    p.reset(second);
+    CHECK_MESSAGE(Node::seen == second, "the destructor of the old object looked at the UniquePtr and found the wrong pointer");
+}
+-- exercises/27_own_stl/02_own_vector/own_vector.hpp --
+// own_vector: std::vector, exception-safe
+//
+// A vector is three things: a pointer to raw memory, the number of elements, and the capacity.
+//
+//     data_ --> [ T ][ T ][ T ][ raw ][ raw ]       size 3, capacity 5
+//
+// When it is full, it gets a larger block, brings the elements over, destroys the old ones and frees the old block.
+// The interesting question is what happens if something throws on the way. The standard promises for push_back: if it
+// fails, the vector is exactly as before (the "strong guarantee").
+//
+//   - If elements are COPIED over and a copy fails, that is easy: destroy the new copies, free the new block. The old
+//     one was never touched.
+//   - If they are MOVED over and a move fails, half of the old elements are ruined. There is no way back.
+//
+// So a vector moves only if the move constructor promises noexcept, and otherwise copies. std::move_if_noexcept(x) makes
+// this decision. Now you know why everybody tells you to write `noexcept` on your move constructors.
+//
+// YOUR TASK: complete Vector.
+//   - No element may exist beyond size(). T needs no default constructor.
+//   - emplace_back and reserve have the strong guarantee. The capacity at least doubles when emplace_back needs more.
+//   - v.push_back(v[0]) works, even if the vector has to grow.
+//   - Copying makes exactly the necessary copies. If a copy throws, nothing leaks. Assignment has the strong guarantee.
+//   - Moving a vector takes over the block and touches no element.
+//
+// Useful: std::allocator<T>{}.allocate(n) and .deallocate(p, n) for raw memory, std::construct_at, std::destroy_n.
+//
+// Check it:  ./cppling check own_vector
+// Stuck?     ./cppling hint own_vector
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+template <class T>
+class Vector {
+public:
+    Vector() = default;
+
+    Vector(const Vector& other) {
+        // TODO
+    }
+    Vector(Vector&& other) noexcept {
+        // TODO
+    }
+    Vector& operator=(const Vector& other) {
+        // TODO
+        return *this;
+    }
+    Vector& operator=(Vector&& other) noexcept {
+        // TODO
+        return *this;
+    }
+    ~Vector() {
+        // TODO
+    }
+
+    void reserve(std::size_t capacity) {
+        // TODO
+    }
+
+    template <class... Args>
+    T& emplace_back(Args&&... args) {
+        throw std::logic_error("emplace_back isn't written yet");  // TODO
+    }
+    void push_back(const T& value) { emplace_back(value); }
+    void push_back(T&& value) { emplace_back(std::move(value)); }
+
+    void pop_back() {
+        // TODO
+    }
+    void clear() {
+        // TODO
+    }
+
+    std::size_t size() const { return size_; }
+    std::size_t capacity() const { return capacity_; }
+    T* data() { return data_; }
+    const T* data() const { return data_; }
+    T& operator[](std::size_t i) { return data_[i]; }
+    const T& operator[](std::size_t i) const { return data_[i]; }
+    T* begin() { return data_; }
+    T* end() { return data_ + size_; }
+    const T* begin() const { return data_; }
+    const T* end() const { return data_ + size_; }
+
+private:
+    T* data_ = nullptr;
+    std::size_t size_ = 0;
+    std::size_t capacity_ = 0;
+};
+-- exercises/27_own_stl/02_own_vector/own_vector_test.cpp --
+#include "own_vector.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "tracked.hpp"
+
+namespace {
+Vector<Tracked> numbers(int n) {
+    Vector<Tracked> v;
+    for (int i = 0; i < n; ++i) v.emplace_back(i);
+    return v;
+}
+
+std::vector<int> values(const Vector<Tracked>& v) {
+    std::vector<int> r;
+    for (const auto& t : v) r.push_back(t.value);
+    return r;
+}
+using Ints = std::vector<int>;
+
+// Counts objects correctly, but its move constructor doesn't promise anything.
+struct RiskyMove {
+    static inline int copies = 0, moves = 0, copies_left = -1;
+    std::string text;
+    explicit RiskyMove(std::string t) : text(std::move(t)) {}
+    RiskyMove(const RiskyMove& o) : text(o.text) {
+        if (copies_left == 0) throw std::runtime_error("this copy fails");
+        if (copies_left > 0) --copies_left;
+        ++copies;
+    }
+    RiskyMove(RiskyMove&& o) noexcept(false) : text(std::move(o.text)) { ++moves; }
+};
+}  // namespace
+
+TEST_CASE("elements are added, used and removed") {
+    Vector<std::string> v;
+    CHECK(v.size() == 0);
+    v.push_back("a text that is too long for the small buffer");
+    v.emplace_back(3, 'x');
+    CHECK(v.size() == 2);
+    CHECK(v[1] == "xxx");
+    v.pop_back();
+    CHECK(v.size() == 1);
+    CHECK(v[0].starts_with("a text"));
+}
+
+TEST_CASE("every object is created and destroyed properly") {
+    Tracked::reset();
+    {
+        auto v = numbers(100);
+        REQUIRE(v.size() == 100);
+        CHECK_MESSAGE(Tracked::alive == 100, "there should be one object per element, and none in the spare capacity");
+        v.pop_back();
+        CHECK(Tracked::alive == 99);
+        CHECK(v[98].value == 98);
+        v.clear();
+        CHECK(Tracked::alive == 0);
+        CHECK(v.size() == 0);
+        v.emplace_back(5);
+        CHECK(v[0].value == 5);
+    }
+    CHECK(Tracked::alive == 0);
+    CHECK_MESSAGE(Tracked::misuse == 0, "something was assigned to, or destroyed in, memory without an object");
+}
+
+TEST_CASE("the capacity grows by doubling") {
+    Vector<int> v;
+    int changes = 0;
+    std::size_t last = 0;
+    for (int i = 0; i < 10000; ++i) {
+        v.push_back(i);
+        if (v.capacity() != last) ++changes;
+        last = v.capacity();
+    }
+    CHECK(v[9999] == 9999);
+    CHECK_MESSAGE(changes <= 16, "the capacity changed " << changes << " times for 10000 elements");
+}
+
+TEST_CASE("reserve prevents growing, and never shrinks") {
+    Tracked::reset();
+    Vector<Tracked> v;
+    v.reserve(50);
+    CHECK(v.capacity() >= 50);
+    CHECK(v.size() == 0);
+    CHECK_MESSAGE(Tracked::alive == 0, "reserve gets memory, but creates no elements");
+    const Tracked* data = v.data();
+    for (int i = 0; i < 50; ++i) v.emplace_back(i);
+    CHECK(v.data() == data);
+    CHECK(Tracked::moves + Tracked::copies == 0);
+    v.reserve(1);
+    CHECK(v.capacity() >= 50);
+}
+
+TEST_CASE("growing moves elements whose move can't fail") {
+    Tracked::reset();
+    auto v = numbers(1);
+    v.reserve(v.capacity() + 1);
+    CHECK(Tracked::copies == 0);
+    CHECK(Tracked::moves == 1);
+
+    Vector<std::unique_ptr<int>> pointers;  // can't be copied at all
+    for (int i = 0; i < 20; ++i) pointers.push_back(std::make_unique<int>(i));
+    CHECK(*pointers[19] == 19);
+}
+
+TEST_CASE("an element of the vector itself can be added") {
+    Vector<std::string> v;
+    v.push_back("the first text, long enough to live on the heap");
+    for (int i = 0; i < 40; ++i) {
+        v.push_back(v[0]);
+        REQUIRE(v[v.size() - 1] == v[0]);
+    }
+}
+
+TEST_CASE("elements with a risky move are copied, and a failure changes nothing") {
+    RiskyMove::copies = RiskyMove::moves = 0;
+    RiskyMove::copies_left = -1;
+    Vector<RiskyMove> v;
+    v.reserve(4);
+    for (const char* t : {"a", "b", "c"}) v.emplace_back(t);
+    while (v.size() < v.capacity()) v.emplace_back("x");
+    const auto size = v.size();
+    CHECK(RiskyMove::copies + RiskyMove::moves == 0);
+
+    RiskyMove::copies_left = 2;
+    CHECK_THROWS_AS(v.emplace_back("new"), std::runtime_error);
+    RiskyMove::copies_left = -1;
+    CHECK_MESSAGE(RiskyMove::moves == 0, "if this move throws in the middle, the old elements are lost. Which function decides between move and copy?");
+    REQUIRE(v.size() == size);
+    CHECK(v[0].text == "a");
+    CHECK(v[1].text == "b");
+    CHECK(v[2].text == "c");
+    v.emplace_back("new");
+    CHECK(v[size].text == "new");
+}
+
+TEST_CASE("a new element that can't be created changes nothing") {
+    Tracked::reset();
+    {
+        auto v = numbers(4);
+        v.reserve(4);
+        while (v.size() < v.capacity()) v.emplace_back(9);
+        const auto before = values(v);
+        const Tracked extra(7);
+        Tracked::copies_left = 0;
+        CHECK_THROWS_AS(v.push_back(extra), std::runtime_error);  // while growing
+        CHECK(values(v) == before);
+        Tracked::copies_left = -1;
+        v.reserve(v.capacity() + 1);
+        Tracked::copies_left = 0;
+        CHECK_THROWS_AS(v.push_back(extra), std::runtime_error);  // with room left
+        CHECK(values(v) == before);
+        CHECK(Tracked::alive == int(before.size()) + 1);
+    }
+    CHECK(Tracked::alive == 0);
+    CHECK(Tracked::misuse == 0);
+}
+
+TEST_CASE("copies are independent") {
+    Tracked::reset();
+    {
+        auto a = numbers(5);
+        Tracked::copies = 0;
+        Vector<Tracked> b = a;
+        CHECK(Tracked::copies == 5);
+        REQUIRE(b.size() == 5);
+        b[0].value = 77;
+        b.emplace_back(6);
+        CHECK(values(a) == Ints{0, 1, 2, 3, 4});
+        Vector<Tracked> empty;
+        Vector<Tracked> c = empty;
+        CHECK(c.size() == 0);
+        a = b;
+        CHECK(values(a) == Ints{77, 1, 2, 3, 4, 6});
+        const auto& same = a;
+        a = same;
+        CHECK(values(a) == Ints{77, 1, 2, 3, 4, 6});
+    }
+    CHECK(Tracked::alive == 0);
+    CHECK(Tracked::misuse == 0);
+}
+
+TEST_CASE("a copy that fails leaks nothing, and assignment keeps the old value") {
+    Tracked::reset();
+    {
+        const auto a = numbers(5);
+        auto b = numbers(2);
+        Tracked::copies_left = 3;
+        CHECK_THROWS_AS(Vector<Tracked>{a}, std::runtime_error);
+        CHECK_MESSAGE(Tracked::alive == 7, "the copies made before the failure must be destroyed");
+        Tracked::copies_left = 3;
+        CHECK_THROWS_AS(b = a, std::runtime_error);
+        CHECK(values(b) == Ints{0, 1});
+    }
+    CHECK(Tracked::alive == 0);
+    CHECK(Tracked::misuse == 0);
+}
+
+TEST_CASE("moving a vector touches no element") {
+    CHECK(std::is_nothrow_move_constructible_v<Vector<Tracked>>);
+    Tracked::reset();
+    {
+        auto a = numbers(5);
+        auto c = numbers(3);
+        const Tracked* data = a.data();
+        Tracked::moves = Tracked::copies = 0;
+        Vector<Tracked> b = std::move(a);
+        CHECK(b.data() == data);
+        CHECK(a.size() == 0);
+        c = std::move(b);
+        CHECK(c.data() == data);
+        CHECK(values(c) == Ints{0, 1, 2, 3, 4});
+        CHECK(Tracked::moves + Tracked::copies == 0);
+        a.emplace_back(1);
+        CHECK_MESSAGE(values(a) == Ints{1}, "a moved-from vector is empty, but still usable");
+        auto& same = c;
+        c = std::move(same);
+        CHECK(c.size() <= 5);
+    }
+    CHECK(Tracked::alive == 0);
+    CHECK(Tracked::misuse == 0);
+}
+-- exercises/27_own_stl/02_own_vector/tracked.hpp --
+// A value that watches how it is treated. You don't need to change this file.
+#pragma once
+
+#include <compare>
+#include <stdexcept>
+
+struct Tracked {
+    static inline int alive = 0;       // objects that exist now
+    static inline int copies = 0;
+    static inline int moves = 0;
+    static inline int misuse = 0;      // something was done with memory that holds no object
+    static inline int copies_left = -1;  // the copy after this many throws; -1 means never
+
+    static void reset() {
+        alive = copies = moves = misuse = 0;
+        copies_left = -1;
+    }
+
+    int value = 0;
+
+    Tracked(int v = 0) : value(v), self_(this) { ++alive; }
+    Tracked(const Tracked& o) : value(o.value), self_(this) {
+        o.check();
+        may_throw();
+        ++copies;
+        ++alive;
+    }
+    Tracked(Tracked&& o) noexcept : value(o.value), self_(this) {
+        o.check();
+        o.value = -1;
+        ++moves;
+        ++alive;
+    }
+    Tracked& operator=(const Tracked& o) {
+        check();
+        o.check();
+        may_throw();
+        value = o.value;
+        ++copies;
+        return *this;
+    }
+    Tracked& operator=(Tracked&& o) noexcept {
+        check();
+        o.check();
+        if (this != &o) {
+            value = o.value;
+            o.value = -1;
+        }
+        ++moves;
+        return *this;
+    }
+    ~Tracked() {
+        check();
+        self_ = nullptr;
+        --alive;
+    }
+
+    friend bool operator==(const Tracked& a, const Tracked& b) { return a.value == b.value; }
+    friend auto operator<=>(const Tracked& a, const Tracked& b) { return a.value <=> b.value; }
+
+private:
+    void check() const {
+        if (self_ != this) ++misuse;
+    }
+    static void may_throw() {
+        if (copies_left == 0) throw std::runtime_error("this copy fails");
+        if (copies_left > 0) --copies_left;
+    }
+
+    const Tracked* self_;
+};
+-- exercises/27_own_stl/03_own_string/own_string.hpp --
+// own_string: A string that hides short texts
+//
+// Most strings are short: names, words, keys. All standard libraries therefore store short texts inside the string
+// object itself. This is the SHORT STRING OPTIMISATION (SSO). The trick is that a string on the heap needs a capacity, and
+// a short one doesn't: its capacity is always 15. So the same bytes can serve two purposes, with a union:
+//
+//     long:   data_ ---> heap     size_ 40    | capacity_ 64 ....... |
+//     short:  data_ --+           size_ 5     | h  e  l  l  o  \0 .. |    <- small_, 16 bytes
+//                     +-----------------------^
+//
+//     union { std::size_t capacity_; char small_[16]; };      // an anonymous union: only one of them is in use
+//
+// How does the string know which one is in use? data_ tells: it points either to small_ or somewhere else.
+//
+// YOUR TASK: the class String below works, but it goes to the heap for every text, even an empty one. Add the short
+// string optimisation:
+//   - Texts of up to 15 characters live inside the object. sizeof(String) must not exceed 32.
+//   - Moving a long string takes over the heap block. A moved-from string is empty and usable.
+//   - Everything else stays as it is: c_str() ends with '\0', capacity() is the number of characters that fit without a
+//     new block, and the capacity at least doubles when append needs more. s.append(s.view()) works.
+//
+// Check it:  ./cppling check own_string
+// Stuck?     ./cppling hint own_string
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <string_view>
+#include <utility>
+
+class String {
+public:
+    String() : String(std::string_view{}) {}
+    String(const char* text) : String(std::string_view(text)) {}
+    explicit String(std::string_view text) : data_(new char[text.size() + 1]), size_(text.size()), capacity_(text.size()) {
+        std::copy_n(text.data(), size_, data_);
+        data_[size_] = '\0';
+    }
+
+    String(const String& other) : String(other.view()) {}
+    String(String&& other) : String() { swap(other); }
+    String& operator=(String other) {
+        swap(other);
+        return *this;
+    }
+    ~String() { delete[] data_; }
+
+    void append(std::string_view text) {
+        const std::size_t size = size_ + text.size();
+        if (size <= capacity_) {
+            std::memmove(data_ + size_, text.data(), text.size());
+        } else {
+            const std::size_t capacity = std::max(size, capacity_ * 2);
+            char* bigger = new char[capacity + 1];
+            std::copy_n(data_, size_, bigger);
+            std::copy_n(text.data(), text.size(), bigger + size_);
+            delete[] data_;  // only now: text may be a part of this string
+            data_ = bigger;
+            capacity_ = capacity;
+        }
+        size_ = size;
+        data_[size_] = '\0';
+    }
+
+    void swap(String& other) {
+        std::swap(data_, other.data_);
+        std::swap(size_, other.size_);
+        std::swap(capacity_, other.capacity_);
+    }
+
+    std::size_t size() const { return size_; }
+    std::size_t capacity() const { return capacity_; }
+    const char* c_str() const { return data_; }
+    std::string_view view() const { return {data_, size_}; }
+    char& operator[](std::size_t i) { return data_[i]; }
+
+    friend bool operator==(const String& a, const String& b) { return a.view() == b.view(); }
+
+private:
+    char* data_;
+    std::size_t size_;
+    std::size_t capacity_;
+};
+-- exercises/27_own_stl/03_own_string/own_string_test.cpp --
+#include "own_string.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+bool at_home(const String& s) {
+    auto* object = reinterpret_cast<const char*>(&s);
+    return !std::less<>{}(s.c_str(), object) && std::less<>{}(s.c_str(), object + sizeof s);
+}
+
+std::string text(std::size_t n) {
+    std::string t;
+    for (std::size_t i = 0; i < n; ++i) t += char('a' + i % 26);
+    return t;
+}
+
+void expect(const String& s, std::string_view want) {
+    CAPTURE(std::string(want));
+    CHECK(s.size() == want.size());
+    CHECK((s.view() == want));
+    CHECK_MESSAGE(std::strlen(s.c_str()) == want.size(), "c_str() must end with a '\\0' right behind the text");
+    CHECK(s.capacity() >= s.size());
+    if (want.size() <= 15) return;
+    CHECK_FALSE(at_home(s));
+}
+}  // namespace
+
+TEST_CASE("short texts live inside the object") {
+    CHECK(sizeof(String) <= 32);
+    CHECK_MESSAGE(at_home(String()), "even the empty string goes to the heap");
+    CHECK(at_home(String("hello")));
+    CHECK_MESSAGE(at_home(String(text(15))), "15 characters and the '\\0' fit into 16 bytes");
+    CHECK_FALSE(at_home(String(text(16))));
+    CHECK(String("hello").capacity() == 15);
+}
+
+TEST_CASE("strings of every length keep their text") {
+    for (std::size_t n = 0; n < 40; ++n) expect(String(text(n)), text(n));
+    CHECK(String("abc") == String("abc"));
+    CHECK_FALSE(String("abc") == String("abd"));
+}
+
+TEST_CASE("copies are independent") {
+    for (std::size_t n : {1, 15, 16, 30}) {
+        String a(text(n));
+        String b = a;
+        a[0] = 'X';
+        a.append("!");
+        expect(b, text(n));
+        CHECK(at_home(b) == (n <= 15));
+    }
+}
+
+TEST_CASE("moving takes a heap block over, and copies a short text") {
+    CHECK(std::is_nothrow_move_constructible_v<String>);
+    String a(text(30));
+    const char* block = a.c_str();
+    String b = std::move(a);
+    CHECK(b.c_str() == block);
+    expect(b, text(30));
+    expect(a, "");
+    a.append("new life");
+    expect(a, "new life");
+    CHECK(at_home(a));
+
+    String target;
+    {
+        String shorty("short");
+        String moved = std::move(shorty);
+        CHECK_MESSAGE(at_home(moved), "does the new string point into the old one?");
+        expect(moved, "short");
+        expect(shorty, "");
+        target = std::move(moved);
+    }
+    expect(target, "short");
+    CHECK(at_home(target));
+}
+
+TEST_CASE("assignment works between short and long") {
+    for (std::size_t from : {0, 5, 15, 16, 40})
+        for (std::size_t to : {0, 5, 15, 16, 40}) {
+            CAPTURE(from);
+            CAPTURE(to);
+            const String source(text(from));
+            String target(text(to));
+            target = source;
+            expect(target, text(from));
+            expect(source, text(from));
+            const String& same = target;
+            target = same;
+            expect(target, text(from));
+            String other(text(to));
+            other = std::move(target);
+            expect(other, text(from));
+        }
+}
+
+TEST_CASE("append crosses the border at 15 characters") {
+    String s;
+    std::string want;
+    for (int i = 0; i < 100; ++i) {
+        const char c[] = {char('a' + i % 26), '\0'};
+        s.append(c);
+        want += c;
+        expect(s, want);
+        CHECK(at_home(s) == (want.size() <= 15));
+    }
+    s.append("");
+    expect(s, want);
+}
+
+TEST_CASE("the capacity doubles") {
+    String s;
+    std::vector<std::size_t> capacities{s.capacity()};
+    for (int i = 0; i < 5000; ++i) {
+        s.append("x");
+        if (s.capacity() != capacities.back()) capacities.push_back(s.capacity());
+    }
+    CHECK_MESSAGE(capacities.size() <= 11, "the block was replaced " << capacities.size() - 1 << " times for 5000 characters");
+}
+
+TEST_CASE("a string can be appended to itself") {
+    for (std::size_t n : {3, 7, 8, 15, 20}) {
+        String s(text(n));
+        s.append(s.view());
+        expect(s, text(n) + text(n));
+        s.append(s.view().substr(1, 2));
+        expect(s, text(n) + text(n) + text(n).substr(1, 2));
+    }
+}
+-- exercises/27_own_stl/04_own_optional/own_optional.hpp --
+// own_optional: Bug hunt: the haunted optional
+//
+// An Optional<T> has room for a T and a flag that says whether there is one:
+//
+//     empty:  [ raw memory ][ false ]          full:  [ T ][ true ]
+//
+// No heap is involved. The room is a union member, so the compiler neither constructs nor destroys it. All that is
+// your job now, and so each function must ask itself: is there an object at this moment?
+//
+//     target empty, source empty:   nothing to do
+//     target empty, source full:    CONSTRUCT a new object in raw memory
+//     target full,  source full:    ASSIGN to the object that is there
+//     target full,  source empty:   DESTROY it
+//
+// Assigning to raw memory is a serious error: operator= of a std::string would try to free the memory of a string that
+// never existed. Constructing over a living object is wrong too: its destructor never runs, and its memory is lost.
+//
+// YOUR TASK: this Optional has several bugs. Find and fix them all. The public functions should behave like those of
+// std::optional:
+//   - emplace destroys the old value first. If the new one can't be constructed, the optional is empty.
+//   - A moved-from optional is still full. Its value is a moved-from T.
+//   - Assignment of an optional to itself changes nothing.
+//
+// Check it:  ./cppling check own_optional
+// Stuck?     ./cppling hint own_optional
+
+#pragma once
+
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+template <class T>
+class Optional {
+public:
+    Optional() {}
+    Optional(T value) : full_(true) { std::construct_at(&value_, std::move(value)); }
+
+    Optional(const Optional& other) : full_(other.full_) { std::construct_at(&value_, other.value_); }
+
+    Optional(Optional&& other) noexcept : full_(other.full_) {
+        if (full_) std::construct_at(&value_, std::move(other.value_));
+    }
+
+    Optional& operator=(const Optional& other) {
+        reset();
+        if (other.full_) emplace(other.value_);
+        return *this;
+    }
+
+    Optional& operator=(Optional&& other) noexcept {
+        if (other.full_) {
+            if (full_)
+                value_ = std::move(other.value_);
+            else
+                emplace(std::move(other.value_));
+        }
+        return *this;
+    }
+
+    ~Optional() { reset(); }
+
+    template <class... Args>
+    T& emplace(Args&&... args) {
+        full_ = true;
+        std::construct_at(&value_, std::forward<Args>(args)...);
+        return value_;
+    }
+
+    void reset() noexcept {
+        if (full_) std::destroy_at(&value_);
+        full_ = false;
+    }
+
+    bool has_value() const noexcept { return full_; }
+    explicit operator bool() const noexcept { return full_; }
+
+    T& value() {
+        if (!full_) throw std::logic_error("the optional is empty");
+        return value_;
+    }
+    T& operator*() { return value_; }
+    T* operator->() { return &value_; }
+
+    T value_or(T fallback) const { return full_ ? value_ : std::move(fallback); }
+
+private:
+    union {
+        T value_;
+    };
+    bool full_ = false;
+};
+-- exercises/27_own_stl/04_own_optional/own_optional_test.cpp --
+#include "own_optional.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "tracked.hpp"
+
+namespace {
+using Opt = Optional<Tracked>;
+
+struct Checked {  // starts and ends a test with a clean slate
+    Checked() { Tracked::reset(); }
+    ~Checked() {
+        CHECK_MESSAGE(Tracked::alive == 0, "objects were created but never destroyed, or destroyed more often than created");
+        CHECK_MESSAGE(Tracked::misuse == 0, "raw memory was used as if there were an object in it");
+    }
+};
+}  // namespace
+
+TEST_CASE("empty and full") {
+    Checked c;
+    Opt empty;
+    CHECK_FALSE(empty.has_value());
+    CHECK_FALSE(empty);
+    CHECK(Tracked::alive == 0);
+    CHECK_THROWS_AS(empty.value(), std::logic_error);
+    CHECK(empty.value_or(Tracked(9)).value == 9);
+    Opt full(Tracked(5));
+    CHECK(full.has_value());
+    CHECK(full.value().value == 5);
+    CHECK((*full).value == 5);
+    CHECK(full->value == 5);
+    CHECK(full.value_or(Tracked(9)).value == 5);
+    full.reset();
+    CHECK_FALSE(full);
+    full.reset();
+}
+
+TEST_CASE("copy construction") {
+    Checked c;
+    const Opt empty;
+    const Opt full(Tracked(5));
+    Opt a = empty;
+    CHECK_FALSE(a);
+    CHECK_MESSAGE(Tracked::copies == 0, "copying an empty optional copied a value that doesn't exist");
+    Opt b = full;
+    REQUIRE(b);
+    CHECK(b->value == 5);
+    CHECK(full.has_value());
+}
+
+TEST_CASE("move construction") {
+    Checked c;
+    Opt full(Tracked(5));
+    Opt a = std::move(full);
+    REQUIRE(a);
+    CHECK(a->value == 5);
+    CHECK_MESSAGE(full.has_value(), "like std::optional: the value was moved out, but the object is still there");
+    Opt empty;
+    Opt b = std::move(empty);
+    CHECK_FALSE(b);
+}
+
+TEST_CASE("copy assignment in all four combinations") {
+    for (bool from : {false, true})
+        for (bool to : {false, true}) {
+            CAPTURE(from);
+            CAPTURE(to);
+            Checked c;
+            const Opt source = from ? Opt(Tracked(1)) : Opt();
+            Opt target = to ? Opt(Tracked(2)) : Opt();
+            target = source;
+            CHECK(target.has_value() == from);
+            if (target) CHECK(target->value == 1);
+            CHECK(source.has_value() == from);
+        }
+}
+
+TEST_CASE("move assignment in all four combinations") {
+    for (bool from : {false, true})
+        for (bool to : {false, true}) {
+            CAPTURE(from);
+            CAPTURE(to);
+            Checked c;
+            Opt source = from ? Opt(Tracked(1)) : Opt();
+            Opt target = to ? Opt(Tracked(2)) : Opt();
+            target = std::move(source);
+            CHECK(target.has_value() == from);
+            if (target) CHECK(target->value == 1);
+        }
+}
+
+TEST_CASE("assigning an optional to itself changes nothing") {
+    Checked c;
+    Opt a(Tracked(5));
+    const Opt& same = a;
+    a = same;
+    REQUIRE_MESSAGE(a.has_value(), "the value was lost");
+    CHECK(a->value == 5);
+}
+
+TEST_CASE("emplace replaces the value") {
+    Checked c;
+    Opt a;
+    CHECK(a.emplace(1).value == 1);
+    CHECK(a.emplace(2).value == 2);
+    CHECK(Tracked::alive == 1);
+    Optional<std::string> text;
+    text.emplace(100, 'x');
+    text.emplace(200, 'y');
+    CHECK(text->size() == 200);
+}
+
+TEST_CASE("a value that can't be constructed leaves the optional empty") {
+    Checked c;
+    const Tracked source(7);
+    Opt a(Tracked(1));
+    Tracked::copies_left = 0;
+    CHECK_THROWS_AS(a.emplace(source), std::runtime_error);
+    CHECK_FALSE_MESSAGE(a.has_value(), "the constructor threw, so there is no object");
+    Opt b;
+    CHECK_THROWS_AS(b.emplace(source), std::runtime_error);
+    CHECK_FALSE(b.has_value());
+}
+
+TEST_CASE("a copy that fails doesn't produce a half-finished optional") {
+    Checked c;
+    const Opt source(Tracked(7));
+    Tracked::copies_left = 0;
+    CHECK_THROWS_AS(Opt{source}, std::runtime_error);
+    Opt target;
+    CHECK_THROWS_AS(target = source, std::runtime_error);
+    CHECK_FALSE(target.has_value());
+}
+-- exercises/27_own_stl/04_own_optional/tracked.hpp --
+// A value that watches how it is treated. You don't need to change this file.
+#pragma once
+
+#include <compare>
+#include <stdexcept>
+
+struct Tracked {
+    static inline int alive = 0;       // objects that exist now
+    static inline int copies = 0;
+    static inline int moves = 0;
+    static inline int misuse = 0;      // something was done with memory that holds no object
+    static inline int copies_left = -1;  // the copy after this many throws; -1 means never
+
+    static void reset() {
+        alive = copies = moves = misuse = 0;
+        copies_left = -1;
+    }
+
+    int value = 0;
+
+    Tracked(int v = 0) : value(v), self_(this) { ++alive; }
+    Tracked(const Tracked& o) : value(o.value), self_(this) {
+        o.check();
+        may_throw();
+        ++copies;
+        ++alive;
+    }
+    Tracked(Tracked&& o) noexcept : value(o.value), self_(this) {
+        o.check();
+        o.value = -1;
+        ++moves;
+        ++alive;
+    }
+    Tracked& operator=(const Tracked& o) {
+        check();
+        o.check();
+        may_throw();
+        value = o.value;
+        ++copies;
+        return *this;
+    }
+    Tracked& operator=(Tracked&& o) noexcept {
+        check();
+        o.check();
+        if (this != &o) {
+            value = o.value;
+            o.value = -1;
+        }
+        ++moves;
+        return *this;
+    }
+    ~Tracked() {
+        check();
+        self_ = nullptr;
+        --alive;
+    }
+
+    friend bool operator==(const Tracked& a, const Tracked& b) { return a.value == b.value; }
+    friend auto operator<=>(const Tracked& a, const Tracked& b) { return a.value <=> b.value; }
+
+private:
+    void check() const {
+        if (self_ != this) ++misuse;
+    }
+    static void may_throw() {
+        if (copies_left == 0) throw std::runtime_error("this copy fails");
+        if (copies_left > 0) --copies_left;
+    }
+
+    const Tracked* self_;
+};
+-- exercises/27_own_stl/05_own_shared_ptr/own_shared_ptr.hpp --
+// own_shared_ptr: Counting owners
+//
+// Several SharedPtr can own one object. The last one to go deletes it. For that, all of them must know the same counter.
+// It lives in a CONTROL BLOCK on the heap, next to the object:
+//
+//     SharedPtr a [object][control] ---+
+//     SharedPtr b [object][control] ---+--> control block: strong 2, weak 1 (+1), how to destroy the object
+//     WeakPtr   w [object][control] ---+
+//
+// A WeakPtr watches without owning. It must be able to ask "is the object still alive?" at any time, so the control
+// block has to live longer than the object. That's why there are two counters:
+//   - strong reaches 0: destroy the object.
+//   - weak reaches 0: delete the control block. All SharedPtr together count as ONE weak owner.
+//
+// Owners may live in different threads, so the counters are atomic. fetch_sub returns the value BEFORE the subtraction:
+// exactly one thread sees the 1, and this one cleans up.
+//
+// make_shared puts object and control block into one allocation. That is faster, and both are close together in memory.
+//
+// YOUR TASK: complete SharedPtr, WeakPtr and make_shared_own.
+//   - SharedPtr(p) remembers the original type: SharedPtr<Base>(new Derived) calls the destructor of Derived, even if the
+//     one of Base isn't virtual.
+//   - Copy, move, assignment, reset, conversion from SharedPtr<Derived> to SharedPtr<Base>.
+//   - WeakPtr::lock() returns a SharedPtr, or an empty one if the object is gone. It must never bring back an object whose
+//     strong count has already reached 0, not even for a moment.
+//   - make_shared_own<T>(args...) allocates exactly once.
+//
+// Check it:  ./cppling check own_shared_ptr
+// Stuck?     ./cppling hint own_shared_ptr
+
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+struct ControlBlock {
+    std::atomic<long> strong{1};
+    std::atomic<long> weak{1};  // 1 for all SharedPtr together
+
+    virtual ~ControlBlock() = default;
+    virtual void destroy_object() = 0;
+
+    // TODO: helpers to add and drop owners of both kinds
+};
+
+// TODO: two classes derived from ControlBlock. One holds a pointer to the object, the other holds the object itself.
+
+template <class T>
+class WeakPtr;
+
+template <class T>
+class SharedPtr {
+public:
+    SharedPtr() = default;
+
+    template <class U>
+        requires std::is_convertible_v<U*, T*>
+    explicit SharedPtr(U* p) {
+        delete p;  // TODO: own it instead
+    }
+
+    SharedPtr(const SharedPtr& other) {
+        // TODO
+    }
+    SharedPtr(SharedPtr&& other) noexcept {
+        // TODO
+    }
+    template <class U>
+        requires std::is_convertible_v<U*, T*>
+    SharedPtr(const SharedPtr<U>& other) {
+        // TODO
+    }
+
+    SharedPtr& operator=(SharedPtr other) noexcept {
+        // TODO
+        return *this;
+    }
+    ~SharedPtr() {
+        // TODO
+    }
+
+    void reset() { *this = SharedPtr(); }
+
+    T* get() const { return object_; }
+    T& operator*() const { return *object_; }
+    T* operator->() const { return object_; }
+    explicit operator bool() const { return object_ != nullptr; }
+    long use_count() const { return control_ ? control_->strong.load() : 0; }
+
+private:
+    template <class>
+    friend class SharedPtr;
+    template <class>
+    friend class WeakPtr;
+    template <class U, class... Args>
+    friend SharedPtr<U> make_shared_own(Args&&... args);
+
+    T* object_ = nullptr;
+    ControlBlock* control_ = nullptr;
+};
+
+template <class T>
+class WeakPtr {
+public:
+    WeakPtr() = default;
+    WeakPtr(const SharedPtr<T>& shared) {
+        // TODO
+    }
+    WeakPtr(const WeakPtr& other) {
+        // TODO
+    }
+    WeakPtr& operator=(WeakPtr other) noexcept {
+        // TODO
+        return *this;
+    }
+    ~WeakPtr() {
+        // TODO
+    }
+
+    bool expired() const { return !control_ || control_->strong.load() == 0; }
+
+    SharedPtr<T> lock() const {
+        return {};  // TODO
+    }
+
+private:
+    T* object_ = nullptr;
+    ControlBlock* control_ = nullptr;
+};
+
+template <class T, class... Args>
+SharedPtr<T> make_shared_own(Args&&... args) {
+    return SharedPtr<T>(new T(std::forward<Args>(args)...));  // TODO: one allocation instead of two
+}
+-- exercises/27_own_stl/05_own_shared_ptr/own_shared_ptr_test.cpp --
+#include "own_shared_ptr.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <latch>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+struct Animal {  // no virtual destructor, on purpose
+    static inline std::atomic<int> alive{0};
+    std::string name;
+    explicit Animal(std::string n = "?") : name(std::move(n)) {
+        if (name == "dragon") throw std::invalid_argument("dragons don't exist");
+        ++alive;
+    }
+    Animal(const Animal&) = delete;
+    ~Animal() { --alive; }
+};
+
+struct Dog : Animal {
+    static inline int dogs = 0;
+    Dog() : Animal("dog") { ++dogs; }
+    ~Dog() { --dogs; }
+};
+
+// Counts its own allocations.
+struct Counted {
+    static inline int single = 0;
+    static void* operator new(std::size_t n) {
+        ++single;
+        return ::operator new(n);
+    }
+    static void operator delete(void* p) { ::operator delete(p); }
+    static void* operator new(std::size_t, void* place) { return place; }
+    int x = 3;
+};
+}  // namespace
+
+TEST_CASE("one owner") {
+    {
+        SharedPtr<Animal> a(new Animal("cat"));
+        REQUIRE(a);
+        CHECK(a->name == "cat");
+        CHECK((*a).name == "cat");
+        CHECK(a.use_count() == 1);
+        CHECK(Animal::alive == 1);
+    }
+    CHECK(Animal::alive == 0);
+    SharedPtr<Animal> empty;
+    CHECK_FALSE(empty);
+    CHECK(empty.use_count() == 0);
+}
+
+TEST_CASE("the last owner deletes the object") {
+    SharedPtr<Animal> a(new Animal("cat"));
+    REQUIRE(a);
+    {
+        SharedPtr<Animal> b = a;
+        CHECK(b.get() == a.get());
+        CHECK(a.use_count() == 2);
+        a.reset();
+        CHECK_FALSE(a);
+        CHECK(b.use_count() == 1);
+        CHECK(Animal::alive == 1);
+    }
+    CHECK(Animal::alive == 0);
+}
+
+TEST_CASE("moving doesn't change the count") {
+    SharedPtr<Animal> a(new Animal("cat"));
+    REQUIRE(a);
+    SharedPtr<Animal> b = std::move(a);
+    CHECK_FALSE(a);
+    CHECK(a.use_count() == 0);
+    CHECK(b.use_count() == 1);
+    b.reset();
+    CHECK(Animal::alive == 0);
+}
+
+TEST_CASE("assignment lets the old object go") {
+    {
+        SharedPtr<Animal> a(new Animal("cat")), b(new Animal("bird"));
+        REQUIRE(a);
+        REQUIRE(b);
+        a = b;
+        CHECK(Animal::alive == 1);
+        CHECK(a->name == "bird");
+        CHECK(a.use_count() == 2);
+        const auto& same = a;
+        a = same;
+        CHECK(a.use_count() == 2);
+        CHECK(a->name == "bird");
+        a = SharedPtr<Animal>();
+        CHECK(b.use_count() == 1);
+    }
+    CHECK(Animal::alive == 0);
+}
+
+TEST_CASE("the original type is remembered") {
+    {
+        SharedPtr<Animal> a(new Dog);
+        REQUIRE(a);
+        CHECK(Dog::dogs == 1);
+    }
+    CHECK_MESSAGE(Dog::dogs == 0, "the destructor of Dog didn't run. Who still knows the type of the object?");
+    {
+        SharedPtr<Dog> d(new Dog);
+        SharedPtr<Animal> a = d;
+        REQUIRE(a);
+        CHECK(d.use_count() == 2);
+        d.reset();
+        CHECK(a->name == "dog");
+    }
+    CHECK(Dog::dogs == 0);
+    CHECK(Animal::alive == 0);
+}
+
+TEST_CASE("a weak pointer watches, but doesn't own") {
+    WeakPtr<Animal> w;
+    CHECK(w.expired());
+    CHECK_FALSE(w.lock());
+    {
+        SharedPtr<Animal> a(new Animal("cat"));
+        REQUIRE(a);
+        w = a;
+        CHECK(a.use_count() == 1);
+        CHECK_FALSE(w.expired());
+        const auto locked = w.lock();
+        REQUIRE(locked);
+        CHECK(locked->name == "cat");
+        CHECK(a.use_count() == 2);
+    }
+    CHECK_MESSAGE(Animal::alive == 0, "a weak pointer must not keep the object alive");
+    CHECK(w.expired());
+    CHECK_FALSE(w.lock());
+    WeakPtr<Animal> copy = w;
+    w = WeakPtr<Animal>();
+    CHECK(copy.expired());
+}
+
+TEST_CASE("make_shared_own forwards its arguments and cleans up") {
+    WeakPtr<Animal> w;
+    {
+        auto a = make_shared_own<Animal>("fish");
+        REQUIRE(a);
+        CHECK(a->name == "fish");
+        w = a;
+    }
+    CHECK_MESSAGE(Animal::alive == 0, "the object is destroyed with the last owner, although its memory may stay a little longer");
+    CHECK(w.expired());
+    CHECK_THROWS_AS(make_shared_own<Animal>("dragon"), std::invalid_argument);
+}
+
+TEST_CASE("make_shared_own allocates once") {
+    Counted::single = 0;
+    auto c = make_shared_own<Counted>();
+    REQUIRE(c);
+    CHECK(c->x == 3);
+    CHECK_MESSAGE(Counted::single == 0, "the object got an allocation of its own, instead of a place in the control block");
+}
+
+TEST_CASE("many threads share one object") {
+    auto shared = make_shared_own<Animal>("cat");
+    REQUIRE(shared);
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([shared] {
+                for (int i = 0; i < 5000; ++i) {
+                    SharedPtr<Animal> copy = shared;
+                    WeakPtr<Animal> weak = copy;
+                    copy.reset();
+                    if (!weak.lock()) std::terminate();
+                }
+            });
+    }
+    CHECK(shared.use_count() == 1);
+    shared.reset();
+    CHECK(Animal::alive == 0);
+}
+
+TEST_CASE("lock and the last owner race") {
+    for (int round = 0; round < 300; ++round) {
+        auto shared = make_shared_own<Animal>("cat");
+        REQUIRE(shared);
+        WeakPtr<Animal> weak = shared;
+        std::latch start(2);
+        std::string seen;
+        {
+            std::jthread watcher([&] {
+                start.arrive_and_wait();
+                if (auto a = weak.lock()) seen = a->name;
+            });
+            start.arrive_and_wait();
+            shared.reset();
+        }
+        REQUIRE((seen.empty() || seen == "cat"));
+        REQUIRE(Animal::alive == 0);
+        REQUIRE_FALSE(weak.lock());
+    }
+}
+-- exercises/27_own_stl/06_own_function/own_function.hpp --
+// own_function: One type for everything you can call
+//
+// Every lambda has a type of its own, even if two of them look the same. Still, a std::function<int(int)> can hold any
+// of them, and function pointers too. The technique behind it is TYPE ERASURE:
+//
+//     struct Callable { virtual int call(int) = 0; ... };          // what we need to know: it can be called
+//     template <class F> struct Holder : Callable { F f; ... };    // one class per lambda type, made by the compiler
+//
+// The Function has only a pointer to Callable. The concrete type is known for one moment, in the constructor. After
+// that, only the virtual functions remember it.
+//
+// A holder on the heap for each small lambda would be a waste. Most lambdas capture one or two pointers. So Function has a
+// small buffer: a small holder is created inside it, with placement new, and only large ones go to the heap.
+//
+// `template <class R, class... Args> class Function<R(Args...)>` is a specialisation. It takes the function type
+// int(int, char) apart into the result R = int and the arguments Args = int, char.
+//
+// YOUR TASK: complete Function.
+//   - It holds a copy of any callable object. Copying a Function copies the object, moving doesn't need copies.
+//   - A call passes the arguments on and returns the result. With R = void, the result is ignored. Calling an empty
+//     Function throws std::bad_function_call.
+//   - Callable objects of up to 16 bytes live inside the Function, larger ones on the heap. (A holder needs 8 bytes
+//     more for its vtable pointer: the buffer has 24.) Only types with a noexcept move constructor go into the buffer,
+//     so that moving a Function can be noexcept.
+//
+// Check it:  ./cppling check own_function
+// Stuck?     ./cppling hint own_function
+
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <type_traits>
+#include <utility>
+
+template <class Signature>
+class Function;
+
+template <class R, class... Args>
+class Function<R(Args...)> {
+public:
+    Function() = default;
+
+    // Anything that can be called like this, except another Function of the same type: that's for the copy constructor.
+    template <class F>
+        requires(!std::same_as<std::decay_t<F>, Function> && std::is_invocable_r_v<R, std::decay_t<F>&, Args...>)
+    Function(F&& f) {
+        // TODO
+    }
+
+    Function(const Function& other) {
+        // TODO
+    }
+    Function(Function&& other) noexcept {
+        // TODO
+    }
+    Function& operator=(Function other) noexcept {
+        // TODO
+        return *this;
+    }
+    ~Function() {
+        // TODO
+    }
+
+    R operator()(Args... args) const {
+        throw std::bad_function_call();  // TODO
+    }
+
+    explicit operator bool() const { return callable_ != nullptr; }
+
+private:
+    struct Callable {
+        virtual ~Callable() = default;
+        virtual R call(Args... args) = 0;
+        // TODO: what else must a Function be able to do with an object of unknown type?
+    };
+
+    alignas(std::max_align_t) std::byte buffer_[24];
+    Callable* callable_ = nullptr;  // points into buffer_, or to the heap, or nowhere
+};
+-- exercises/27_own_stl/06_own_function/own_function_test.cpp --
+#include "own_function.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+int twice(int x) { return 2 * x; }
+
+// Returns the address of its own data, so we can see where it lives.
+template <std::size_t Bytes>
+struct WhereAmI {
+    std::array<char, Bytes> data{};
+    const void* operator()() const { return this; }
+};
+
+template <class F>
+bool at_home(const F& function) {
+    auto* p = static_cast<const std::byte*>(function());
+    auto* object = reinterpret_cast<const std::byte*>(&function);
+    return !std::less<>{}(p, object) && std::less<>{}(p, object + sizeof function);
+}
+
+struct Spy {
+    static inline int alive = 0, copies = 0;
+    std::array<char, 8> small{};
+    Spy() { ++alive; }
+    Spy(const Spy&) {
+        ++alive;
+        ++copies;
+    }
+    Spy(Spy&&) noexcept { ++alive; }
+    ~Spy() { --alive; }
+    int operator()() const { return 7; }
+};
+struct BigSpy : Spy {
+    std::array<char, 100> more{};
+};
+
+// Moving may throw, so it doesn't belong into the buffer.
+struct Risky {
+    Risky() = default;
+    Risky(const Risky&) {}
+    Risky(Risky&&) noexcept(false) {}
+    const void* operator()() const { return this; }
+};
+}  // namespace
+
+TEST_CASE("it holds functions, lambdas and function objects") {
+    Function<int(int)> f = twice;
+    REQUIRE(f);
+    CHECK(f(21) == 42);
+    int offset = 10;
+    f = [offset](int x) { return x + offset; };
+    REQUIRE(f);
+    CHECK(f(1) == 11);
+    f = [&offset](int x) { return offset += x; };
+    CHECK(f(5) == 15);
+    CHECK(offset == 15);
+    Function<std::string(const std::string&, int)> repeat = [](const std::string& s, int n) {
+        std::string r;
+        while (n-- > 0) r += s;
+        return r;
+    };
+    REQUIRE(repeat);
+    CHECK(repeat("ab", 3) == "ababab");
+    Function<bool(int, int)> less = std::less<>{};
+    CHECK(less(1, 2));
+}
+
+TEST_CASE("an empty function says so") {
+    Function<int()> f;
+    CHECK_FALSE(f);
+    CHECK_THROWS_AS(f(), std::bad_function_call);
+    f = [] { return 1; };
+    CHECK(f);
+    f = Function<int()>();
+    CHECK_FALSE(f);
+}
+
+TEST_CASE("the result can be converted or ignored") {
+    int calls = 0;
+    Function<void()> f = [&] { return ++calls; };
+    f();
+    CHECK(calls == 1);
+    Function<double(int)> g = twice;
+    CHECK(g(4) == 8.0);
+}
+
+TEST_CASE("arguments are passed on, not copied") {
+    Function<int(std::unique_ptr<int>)> f = [](std::unique_ptr<int> p) { return *p; };
+    CHECK(f(std::make_unique<int>(5)) == 5);
+    Function<void(std::vector<int>&)> add = [](std::vector<int>& v) { v.push_back(1); };
+    std::vector<int> v;
+    add(v);
+    CHECK_MESSAGE(v.size() == 1, "a reference should reach the original object");
+}
+
+TEST_CASE("objects with a state keep it, and copies have a state of their own") {
+    Function<int()> counter = [n = 0]() mutable { return ++n; };
+    REQUIRE(counter);
+    counter();
+    CHECK(counter() == 2);
+    Function<int()> copy = counter;
+    REQUIRE(copy);
+    CHECK(counter() == 3);
+    CHECK_MESSAGE(copy() == 3, "the copy starts where the original was, and then goes its own way");
+    CHECK(counter() == 4);
+}
+
+TEST_CASE("small objects live inside, large ones on the heap") {
+    CHECK(at_home(Function<const void*()>(WhereAmI<1>{})));
+    CHECK(at_home(Function<const void*()>(WhereAmI<16>{})));
+    CHECK_FALSE(at_home(Function<const void*()>(WhereAmI<17>{})));
+    CHECK_FALSE(at_home(Function<const void*()>(WhereAmI<200>{})));
+    CHECK_FALSE_MESSAGE(at_home(Function<const void*()>(Risky{})), "moving this object may throw, but moving a Function must not");
+    CHECK(sizeof(Function<void()>) <= 48);
+}
+
+TEST_CASE("moving a function") {
+    CHECK(std::is_nothrow_move_constructible_v<Function<int()>>);
+    Function<const void*()> small = WhereAmI<8>{};
+    Function<const void*()> moved = std::move(small);
+    CHECK_MESSAGE(at_home(moved), "does the new Function point into the buffer of the old one?");
+    CHECK_FALSE(small);
+    Function<const void*()> large = WhereAmI<200>{};
+    const void* place = large();
+    moved = std::move(large);
+    CHECK_MESSAGE(moved() == place, "an object on the heap can stay where it is");
+    CHECK_FALSE(large);
+}
+
+TEST_CASE("every object is destroyed, and moving makes no copies") {
+    {
+        Function<int()> a = Spy{};
+        Function<int()> b = BigSpy{};
+        CHECK(Spy::alive == 2);
+        CHECK_MESSAGE(Spy::copies == 0, "the objects were temporary, so they can be moved in");
+        Function<int()> c = std::move(a), d = std::move(b);
+        CHECK(Spy::copies == 0);
+        CHECK(Spy::alive == 2);
+        REQUIRE(c);
+        REQUIRE(d);
+        CHECK(c() == 7);
+        CHECK(d() == 7);
+        a = c;
+        b = d;
+        CHECK(Spy::copies == 2);
+        CHECK(Spy::alive == 4);
+        const auto& same = a;
+        a = same;
+        CHECK(a() == 7);
+        a = b;
+        b = c;
+        CHECK(Spy::alive == 4);
+    }
+    CHECK(Spy::alive == 0);
+}
+
+TEST_CASE("only what can be called is accepted") {
+    CHECK(std::is_constructible_v<Function<int(int)>, int (*)(int)>);
+    CHECK_FALSE(std::is_constructible_v<Function<int(int)>, std::string>);
+    CHECK_FALSE(std::is_constructible_v<Function<int(int)>, int (*)(int, int)>);
+}
+-- exercises/27_own_stl/07_own_list_tests/own_list.hpp --
+// A doubly linked list like std::list, for own_list_tests. This version is correct. Read it, but don't change it.
+//
+// All nodes form a ring. One special link without a value, the sentinel, sits between the last and the first element.
+// end() points to it. Thanks to the sentinel, no function needs a special case for an empty list.
+//
+//     +--> sentinel <--> [1] <--> [2] <--> [3] <--+
+//     +-------------------------------------------+
+#pragma once
+
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
+#include <utility>
+
+template <class T>
+class List {
+    struct Link {
+        Link* next = this;
+        Link* previous = this;
+    };
+    struct Node : Link {
+        explicit Node(T v) : value(std::move(v)) {}
+        T value;
+    };
+
+public:
+    class iterator {
+    public:
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using reference = T&;
+        using pointer = T*;
+        using iterator_category = std::bidirectional_iterator_tag;
+
+        iterator() = default;
+        T& operator*() const { return static_cast<Node*>(link_)->value; }
+        T* operator->() const { return &**this; }
+        iterator& operator++() {
+            link_ = link_->next;
+            return *this;
+        }
+        iterator operator++(int) {
+            auto old = *this;
+            ++*this;
+            return old;
+        }
+        iterator& operator--() {
+            link_ = link_->previous;
+            return *this;
+        }
+        iterator operator--(int) {
+            auto old = *this;
+            --*this;
+            return old;
+        }
+        bool operator==(const iterator&) const = default;
+
+    private:
+        friend class List;
+        explicit iterator(Link* l) : link_(l) {}
+        Link* link_ = nullptr;
+    };
+
+    List() = default;
+    List(std::initializer_list<T> values) {
+        for (const T& v : values) push_back(v);
+    }
+    List(const List& other) {
+        for (Link* l = other.sentinel_.next; l != &other.sentinel_; l = l->next) push_back(static_cast<Node*>(l)->value);
+    }
+    List(List&& other) noexcept { splice(end(), other); }
+    List& operator=(List other) noexcept {
+        clear();
+        splice(end(), other);
+        return *this;
+    }
+    ~List() { clear(); }
+
+    iterator begin() { return iterator(sentinel_.next); }
+    iterator end() { return iterator(&sentinel_); }
+    std::size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+
+    void push_back(T value) { insert(end(), std::move(value)); }
+    void push_front(T value) { insert(begin(), std::move(value)); }
+
+    // Inserts in front of `where`. Returns the position of the new element.
+    iterator insert(iterator where, T value) {
+        Link* node = new Node(std::move(value));
+        Link* after = where.link_;
+        node->next = after;
+        node->previous = after->previous;
+        after->previous->next = node;
+        after->previous = node;
+        ++size_;
+        return iterator(node);
+    }
+
+    // Returns the position behind the erased element.
+    iterator erase(iterator where) {
+        Link* dead = where.link_;
+        Link* after = dead->next;
+        dead->previous->next = after;
+        after->previous = dead->previous;
+        delete static_cast<Node*>(dead);
+        --size_;
+        return iterator(after);
+    }
+
+    // Moves all elements of `other` in front of `where`, without copying them. `other` is empty afterwards.
+    void splice(iterator where, List& other) noexcept {
+        if (other.empty()) return;
+        Link* after = where.link_;
+        Link* first = other.sentinel_.next;
+        Link* last = other.sentinel_.previous;
+        first->previous = after->previous;
+        after->previous->next = first;
+        last->next = after;
+        after->previous = last;
+        size_ += other.size_;
+        other.size_ = 0;
+        other.sentinel_.next = other.sentinel_.previous = &other.sentinel_;
+    }
+
+    void clear() noexcept {
+        while (!empty()) erase(begin());
+    }
+
+private:
+    Link sentinel_;
+    std::size_t size_ = 0;
+};
+-- exercises/27_own_stl/07_own_list_tests/own_list_tests_test.cpp --
+// own_list_tests: Test a list, break a list
+//
+// Whoever builds containers must test them well: thousands of programs will rely on them. This time the container is
+// finished, and the tests are missing. own_list.hpp has a doubly linked list like std::list.
+//
+// A linked structure has INVARIANTS, facts that are true after every operation:
+//   - Walking forwards from begin() to end() shows the right values. Walking backwards shows the same ones, reversed.
+//   - size() is the number of elements you meet on the way.
+//
+// A bug in one pointer often shows only in one direction, or only at the next operation. So don't write a few checks per
+// test by hand. Write ONE function that checks everything about a list, and call it after each step. For a stack, it
+// could look like this:
+//
+//     void expect(Stack s, std::vector<int> want) {
+//         CHECK(s.size() == want.size());
+//         for (int w : want) { REQUIRE(!s.empty()); CHECK(s.pop() == w); }
+//     }
+//
+// YOUR TASK: write tests for List. cppling runs them first with the correct list: all of them must pass. Then it plants
+// seven bugs, one after the other, and your tests must notice each of them.
+// Think about every function, what it returns, positions at the front, in the middle and at the end, empty lists, and
+// what remains of the source after a move or a splice.
+//
+// Check it:  ./cppling check own_list_tests
+// Stuck?     ./cppling hint own_list_tests
+
+#include "own_list.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+TEST_CASE("a list keeps its values in order") {
+    List<int> list{1, 2, 3};
+    std::vector<int> seen;
+    for (int value : list) seen.push_back(value);
+    CHECK(seen == std::vector<int>{1, 2, 3});
+}
+-- exercises/27_own_stl/08_own_hash_map/own_hash_map.hpp --
+// own_hash_map: A flat hash map
+//
+// std::unordered_map allocates a node for each element, and each search follows pointers through memory. Modern hash maps
+// are FLAT: all elements lie in one array. This is called open addressing.
+//
+// The hash of a key tells its home slot. If somebody else is there already, take the next free slot behind it ("linear
+// probing"). At the end of the array, continue at the beginning. Here a, b and c all have the home slot 2:
+//
+//     slot     0     1     2     3     4     5     6     7
+//            [   ] [   ] [ a ] [ b ] [ c ] [ d ] [   ] [   ]
+//
+// A search starts at the home slot and walks on until it finds the key or an EMPTY slot. That works as long as there are
+// enough gaps, so the array grows when it is 3/4 full. Then every key gets a new home.
+//
+// Erasing is the tricky part. If you simply empty slot 3, a search for c starts at 2, meets the gap at 3 and gives up, though
+// c is still there. The remedy is the backward shift: walk on behind the gap, and move an element back into it if the
+// gap lies between its home and its present slot. The slot it leaves is the new gap. Stop at the first empty slot.
+//
+// YOUR TASK: complete FlatMap.
+//   - The capacity is 0 at first, and then a power of two, at least 8. After each insertion, at most 3/4 of the slots are
+//     used. The home slot is hash % capacity.
+//   - map[key] finds the value, or inserts a default one. A key that is present must never make the map grow.
+//   - find returns a pointer to the value, or nullptr. erase says whether there was something to erase.
+//   - Erased elements leave no traces: a map in which elements come and go must not grow, and searches stay short.
+//
+// Check it:  ./cppling check own_hash_map
+// Stuck?     ./cppling hint own_hash_map
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+template <class Key, class Value, class Hash = std::hash<Key>>
+class FlatMap {
+public:
+    Value& operator[](const Key& key) {
+        throw std::logic_error("operator[] isn't written yet");  // TODO
+    }
+
+    const Value* find(const Key& key) const {
+        return nullptr;  // TODO
+    }
+
+    bool erase(const Key& key) {
+        return false;  // TODO
+    }
+
+    std::size_t size() const { return size_; }
+    std::size_t capacity() const { return slots_.size(); }
+
+    // Calls f(key, value) for each element, in no particular order.
+    template <class F>
+    void for_each(F f) const {
+        for (const auto& slot : slots_)
+            if (slot) f(slot->key, slot->value);
+    }
+
+private:
+    struct Entry {
+        Key key;
+        Value value;
+    };
+
+    std::vector<std::optional<Entry>> slots_;
+    std::size_t size_ = 0;
+};
+-- exercises/27_own_stl/08_own_hash_map/own_hash_map_test.cpp --
+#include "own_hash_map.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+// The key itself is the hash, so the tests can choose the home slot.
+struct Key {
+    static inline long comparisons = 0;
+    int id = 0;
+    friend bool operator==(const Key& a, const Key& b) {
+        ++comparisons;
+        return a.id == b.id;
+    }
+};
+struct IdHash {
+    std::size_t operator()(const Key& k) const { return std::size_t(k.id); }
+};
+using Map = FlatMap<Key, int, IdHash>;
+
+struct SameHash {
+    std::size_t operator()(int) const { return 7; }
+};
+}  // namespace
+
+TEST_CASE("values are stored and found") {
+    FlatMap<std::string, int> m;
+    CHECK(m.size() == 0);
+    CHECK(m.capacity() == 0);
+    CHECK(m.find("one") == nullptr);
+    CHECK_FALSE(m.erase("one"));
+    m["one"] = 1;
+    m["two"] = 2;
+    m["one"] += 10;
+    CHECK(m.size() == 2);
+    REQUIRE(m.find("one") != nullptr);
+    CHECK(*m.find("one") == 11);
+    CHECK(m["three"] == 0);
+    CHECK(m.size() == 3);
+}
+
+TEST_CASE("the map grows before it gets too full") {
+    Map m;
+    for (int i = 0; i < 1000; ++i) {
+        m[{i * 3}] = i;
+        REQUIRE(m.capacity() >= 8);
+        REQUIRE_MESSAGE((m.capacity() & (m.capacity() - 1)) == 0, "the capacity " << m.capacity() << " is not a power of two");
+        REQUIRE_MESSAGE(m.size() * 4 <= m.capacity() * 3, m.size() << " elements in " << m.capacity() << " slots");
+    }
+    CHECK(m.size() == 1000);
+    CHECK_MESSAGE(m.capacity() == 2048, "1000 elements fit into 2048 slots, but not into 1024");
+    for (int i = 0; i < 1000; ++i) {
+        CAPTURE(i);
+        REQUIRE(m.find({i * 3}) != nullptr);
+        CHECK(*m.find({i * 3}) == i);
+        CHECK(m.find({i * 3 + 1}) == nullptr);
+    }
+}
+
+TEST_CASE("using a key that is present doesn't make the map grow") {
+    Map m;
+    for (int i = 0; i < 6; ++i) m[{i}] = i;  // 6 of 8 slots: exactly 3/4
+    CHECK(m.capacity() == 8);
+    const int* value = m.find({3});
+    m[{3}] = 33;
+    CHECK(m.capacity() == 8);
+    CHECK(m.find({3}) == value);
+    m[{6}] = 6;
+    CHECK(m.capacity() == 16);
+}
+
+TEST_CASE("keys with the same home are told apart, also around the end of the array") {
+    Map m;
+    for (int id : {7, 15, 23, 6}) m[{id}] = id * 10;  // with 8 slots: homes 7, 7, 7 and 6
+    CHECK(m.capacity() == 8);
+    for (int id : {7, 15, 23, 6}) {
+        REQUIRE(m.find({id}) != nullptr);
+        CHECK(*m.find({id}) == id * 10);
+    }
+    CHECK(m.find({31}) == nullptr);
+}
+
+TEST_CASE("erasing leaves no hole that hides others") {
+    const std::vector<int> ids{2, 10, 18, 3, 7, 15};
+    for (int gone : ids) {
+        CAPTURE(gone);
+        Map m;
+        for (int id : ids) m[{id}] = id;
+        CHECK(m.erase({gone}));
+        CHECK_FALSE(m.erase({gone}));
+        CHECK(m.size() == ids.size() - 1);
+        for (int id : ids) {
+            CAPTURE(id);
+            const int* v = m.find({id});
+            if (id == gone) {
+                CHECK(v == nullptr);
+            } else {
+                REQUIRE_MESSAGE(v != nullptr, "this key is still in the map, but a search doesn't find it any more");
+                CHECK(*v == id);
+            }
+        }
+    }
+}
+
+TEST_CASE("an element in its home slot stays there when a neighbour goes") {
+    Map m;
+    m[{2}] = 2;
+    m[{3}] = 3;
+    m.erase({2});
+    Key::comparisons = 0;
+    REQUIRE(m.find({3}) != nullptr);
+    CHECK(Key::comparisons == 1);
+}
+
+TEST_CASE("a map in which elements come and go doesn't grow or slow down") {
+    Map m;
+    for (int i = 0; i < 20000; ++i) {
+        m[{i}] = i;
+        if (i >= 40) CHECK(m.erase({i - 40}));
+    }
+    CHECK(m.size() == 40);
+    CHECK_MESSAGE(m.capacity() == 64, "there were never more than 41 elements");
+    Key::comparisons = 0;
+    for (int i = 0; i < 1000; ++i) CHECK(m.find({-i}) == nullptr);
+    CHECK_MESSAGE(Key::comparisons < 45000, "1000 searches for missing keys took " << Key::comparisons << " comparisons");
+}
+
+TEST_CASE("even the worst hash function gives right results") {
+    FlatMap<int, int, SameHash> m;
+    for (int i = 0; i < 100; ++i) m[i] = i;
+    for (int i = 0; i < 100; i += 2) CHECK(m.erase(i));
+    CHECK(m.size() == 50);
+    for (int i = 0; i < 100; ++i) CHECK((m.find(i) != nullptr) == (i % 2 == 1));
+}
+
+TEST_CASE("it agrees with std::map over a long random life") {
+    Map m;
+    std::map<int, int> model;
+    std::mt19937 random(99);
+    for (int step = 0; step < 20000; ++step) {
+        const int id = int(random() % 300) * 8 + int(random() % 3);  // homes are crowded
+        if (random() % 2) {
+            m[{id}] = step;
+            model[id] = step;
+        } else {
+            REQUIRE(m.erase({id}) == (model.erase(id) == 1));
+        }
+        REQUIRE(m.size() == model.size());
+    }
+    std::map<int, int> content;
+    m.for_each([&](const Key& k, int v) { content[k.id] = v; });
+    CHECK((content == model));
+    for (int id = 0; id < 2400; ++id) {
+        const int* v = m.find({id});
+        REQUIRE((v != nullptr) == model.contains(id));
+        if (v) REQUIRE(*v == model[id]);
+    }
+}
+-- exercises/27_own_stl/09_own_variant/own_variant.hpp --
+// own_variant: One of many types
+//
+// A Variant<int, std::string> holds an int OR a string, and always knows which. Its memory has the size of the largest
+// alternative, plus a number that says which one is there:
+//
+//     [ raw memory, big enough and aligned for each of the types ][ index ]
+//
+// The difficulty: the index is known while the program RUNS, but types exist only while it is COMPILED. A table of
+// functions connects the two worlds. From the parameter pack Ts, the compiler makes one function per type:
+//
+//     using Print = void (*)(const std::byte*);
+//     static constexpr Print table[] = { &print_as<Ts>... };      // print_as<int>, print_as<std::string>
+//     table[index](memory);                                       // the index picks the right one
+//
+// That is how std::visit works, and also the destructor, the copy constructor and the move constructor.
+//
+// YOUR TASK: complete Variant. All types in Ts are different.
+//   - A new Variant holds a default value of the first type. Variant(T) and operator=(T) hold a T; T must be one of Ts.
+//   - holds<T>(), get_if<T>() (a pointer or nullptr), get<T>() (throws BadAccess if another type is there).
+//   - visit(f) calls f with the value and returns its result. All results have the same type as the one for the first type.
+//   - Copying, moving, assigning, and destroying. If creating the new value throws during an assignment, the variant keeps
+//     its old value. You may rely on all types having move constructors that don't throw.
+//   - A moved-from variant still holds a (moved-from) value of the same type.
+//
+// Check it:  ./cppling check own_variant
+// Stuck?     ./cppling hint own_variant
+
+#pragma once
+
+#include <algorithm>
+#include <concepts>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+struct BadAccess : std::logic_error {
+    BadAccess() : std::logic_error("the variant holds another type") {}
+};
+
+template <class... Ts>
+class Variant {
+    static_assert(sizeof...(Ts) > 0 && (std::is_nothrow_move_constructible_v<Ts> && ...));
+    using First = std::tuple_element_t<0, std::tuple<Ts...>>;
+
+    template <class T>
+    static constexpr bool is_alternative = (std::same_as<T, Ts> || ...);
+
+public:
+    Variant() {
+        // TODO
+    }
+
+    template <class T>
+        requires is_alternative<std::decay_t<T>>
+    Variant(T&& value) {
+        // TODO
+    }
+
+    Variant(const Variant& other) {
+        // TODO
+    }
+    Variant(Variant&& other) noexcept {
+        // TODO
+    }
+    Variant& operator=(Variant other) noexcept {
+        // TODO: `other` already contains the new value
+        return *this;
+    }
+    ~Variant() {
+        // TODO
+    }
+
+    std::size_t index() const { return index_; }
+
+    template <class T>
+        requires is_alternative<T>
+    bool holds() const {
+        return false;  // TODO
+    }
+
+    template <class T>
+        requires is_alternative<T>
+    T* get_if() {
+        return nullptr;  // TODO
+    }
+
+    template <class T>
+        requires is_alternative<T>
+    T& get() {
+        throw BadAccess();  // TODO
+    }
+
+    template <class F>
+    std::invoke_result_t<F&, First&> visit(F f) {
+        throw std::logic_error("visit isn't written yet");  // TODO
+    }
+
+private:
+    alignas(Ts...) std::byte memory_[std::max({sizeof(Ts)...})];
+    std::size_t index_ = 0;
+};
+-- exercises/27_own_stl/09_own_variant/own_variant_test.cpp --
+#include "own_variant.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "tracked.hpp"
+
+namespace {
+using V = Variant<int, std::string, double>;
+
+struct Checked {
+    Checked() { Tracked::reset(); }
+    ~Checked() {
+        CHECK_MESSAGE(Tracked::alive == 0, "objects were created but never destroyed, or destroyed more often than created");
+        CHECK_MESSAGE(Tracked::misuse == 0, "raw memory was used as if there were an object in it");
+    }
+};
+
+const std::string long_text = "a text that is too long for the small buffer";
+
+struct Describe {
+    std::string operator()(int i) const { return "int " + std::to_string(i); }
+    std::string operator()(const std::string& s) const { return "text " + s; }
+    std::string operator()(double d) const { return d < 0 ? "negative" : "positive"; }
+};
+}  // namespace
+
+TEST_CASE("a new variant holds the first type") {
+    V v;
+    CHECK(v.index() == 0);
+    REQUIRE(v.holds<int>());
+    CHECK(v.get<int>() == 0);
+}
+
+TEST_CASE("the value decides about the type") {
+    V a(5), b(long_text), c(2.5);
+    CHECK(a.index() == 0);
+    CHECK(b.index() == 1);
+    CHECK(c.index() == 2);
+    REQUIRE(b.holds<std::string>());
+    CHECK_FALSE(b.holds<int>());
+    CHECK_FALSE(b.holds<double>());
+    CHECK(b.get<std::string>() == long_text);
+    CHECK(c.get<double>() == 2.5);
+    b.get<std::string>() += "!";
+    CHECK(b.get<std::string>() == long_text + "!");
+}
+
+TEST_CASE("asking for the wrong type") {
+    V v(5);
+    CHECK_THROWS_AS(v.get<double>(), BadAccess);
+    CHECK(v.get_if<double>() == nullptr);
+    REQUIRE(v.get_if<int>() != nullptr);
+    *v.get_if<int>() = 6;
+    CHECK(v.get<int>() == 6);
+}
+
+TEST_CASE("only the alternatives are accepted") {
+    CHECK(std::is_constructible_v<V, std::string>);
+    CHECK_FALSE(std::is_constructible_v<V, std::vector<int>>);
+}
+
+TEST_CASE("visit calls the right function") {
+    std::vector<V> all;
+    all.push_back(V(1));
+    all.push_back(V(std::string("hi")));
+    all.push_back(V(-1.0));
+    std::vector<std::string> seen;
+    for (auto& v : all) seen.push_back(v.visit(Describe{}));
+    CHECK(seen == std::vector<std::string>{"int 1", "text hi", "negative"});
+}
+
+TEST_CASE("visit can change the value, and return nothing") {
+    V v(std::string("ab"));
+    v.visit([](auto& x) { x += x; });
+    REQUIRE(v.holds<std::string>());
+    CHECK(v.get<std::string>() == "abab");
+}
+
+TEST_CASE("copies are independent") {
+    V a(long_text);
+    V b = a;
+    REQUIRE(b.holds<std::string>());
+    b.get<std::string>() = "changed";
+    CHECK(a.get<std::string>() == long_text);
+    a = b;
+    CHECK(a.get<std::string>() == "changed");
+    const V& same = a;
+    a = same;
+    CHECK(a.get<std::string>() == "changed");
+}
+
+TEST_CASE("moving works for types that can't be copied") {
+    using P = Variant<std::unique_ptr<int>, int>;
+    auto p = std::make_unique<int>(5);
+    const int* address = p.get();
+    P a(std::move(p));
+    P b = std::move(a);
+    REQUIRE(b.holds<std::unique_ptr<int>>());
+    CHECK(b.get<std::unique_ptr<int>>().get() == address);
+    REQUIRE_MESSAGE(a.holds<std::unique_ptr<int>>(), "a moved-from variant holds a moved-from value");
+    CHECK(a.get<std::unique_ptr<int>>() == nullptr);
+    a = std::move(b);
+    CHECK(a.get<std::unique_ptr<int>>().get() == address);
+}
+
+TEST_CASE("assignment changes the type and destroys the old value") {
+    V v(long_text);
+    v = 7;
+    REQUIRE(v.holds<int>());
+    CHECK(v.get<int>() == 7);
+    v = long_text;
+    CHECK(v.get<std::string>() == long_text);
+    v = 1.5;
+    CHECK(v.get<double>() == 1.5);
+}
+
+TEST_CASE("every object is destroyed exactly once") {
+    Checked c;
+    Variant<int, Tracked> a(Tracked(5));
+    CHECK(Tracked::alive == 1);
+    auto b = a;
+    CHECK(Tracked::alive == 2);
+    auto d = std::move(a);
+    CHECK(Tracked::alive == 3);
+    REQUIRE(d.holds<Tracked>());
+    CHECK(d.get<Tracked>().value == 5);
+    b = 3;
+    CHECK(Tracked::alive == 2);
+    b = d;
+    CHECK(Tracked::alive == 3);
+    d = Tracked(6);
+    CHECK(Tracked::alive == 3);
+    CHECK(d.get<Tracked>().value == 6);
+}
+
+TEST_CASE("an assignment that fails changes nothing") {
+    Checked c;
+    Variant<int, Tracked> source(Tracked(5)), target(9), other(Tracked(1));
+    const Tracked value(8);
+    Tracked::copies_left = 0;
+    CHECK_THROWS_AS(target = source, std::runtime_error);
+    CHECK_THROWS_AS(target = value, std::runtime_error);
+    CHECK_THROWS_AS(other = source, std::runtime_error);
+    REQUIRE(target.holds<int>());
+    CHECK(target.get<int>() == 9);
+    REQUIRE(other.holds<Tracked>());
+    CHECK(other.get<Tracked>().value == 1);
+}
+
+TEST_CASE("the memory is aligned and not wasted") {
+    struct alignas(32) Wide {
+        double d = 1;
+    };
+    Variant<char, Wide> v{Wide{}};
+    REQUIRE(v.get_if<Wide>() != nullptr);
+    CHECK(reinterpret_cast<std::uintptr_t>(v.get_if<Wide>()) % 32 == 0);
+    CHECK(sizeof(Variant<double, int, char>) == 16);
+}
+-- exercises/27_own_stl/09_own_variant/tracked.hpp --
+// A value that watches how it is treated. You don't need to change this file.
+#pragma once
+
+#include <compare>
+#include <stdexcept>
+
+struct Tracked {
+    static inline int alive = 0;       // objects that exist now
+    static inline int copies = 0;
+    static inline int moves = 0;
+    static inline int misuse = 0;      // something was done with memory that holds no object
+    static inline int copies_left = -1;  // the copy after this many throws; -1 means never
+
+    static void reset() {
+        alive = copies = moves = misuse = 0;
+        copies_left = -1;
+    }
+
+    int value = 0;
+
+    Tracked(int v = 0) : value(v), self_(this) { ++alive; }
+    Tracked(const Tracked& o) : value(o.value), self_(this) {
+        o.check();
+        may_throw();
+        ++copies;
+        ++alive;
+    }
+    Tracked(Tracked&& o) noexcept : value(o.value), self_(this) {
+        o.check();
+        o.value = -1;
+        ++moves;
+        ++alive;
+    }
+    Tracked& operator=(const Tracked& o) {
+        check();
+        o.check();
+        may_throw();
+        value = o.value;
+        ++copies;
+        return *this;
+    }
+    Tracked& operator=(Tracked&& o) noexcept {
+        check();
+        o.check();
+        if (this != &o) {
+            value = o.value;
+            o.value = -1;
+        }
+        ++moves;
+        return *this;
+    }
+    ~Tracked() {
+        check();
+        self_ = nullptr;
+        --alive;
+    }
+
+    friend bool operator==(const Tracked& a, const Tracked& b) { return a.value == b.value; }
+    friend auto operator<=>(const Tracked& a, const Tracked& b) { return a.value <=> b.value; }
+
+private:
+    void check() const {
+        if (self_ != this) ++misuse;
+    }
+    static void may_throw() {
+        if (copies_left == 0) throw std::runtime_error("this copy fails");
+        if (copies_left > 0) --copies_left;
+    }
+
+    const Tracked* self_;
+};
+-- exercises/27_own_stl/10_checkpoint_own_deque/checkpoint_own_deque.hpp --
+// checkpoint_own_deque: Checkpoint: a deque that std::ranges loves
+//
+// The last container of the chapter combines all of it: raw memory, exception safety, copying and moving. New are
+// ITERATORS, so that every algorithm of the standard library works with your container.
+//
+// A deque ("double-ended queue") grows at both ends. Yours is a RING BUFFER: one block, and a position for the first
+// element. Elements that run over the end continue at the beginning:
+//
+//     push_back 1, 2, 3, then push_front 0:           [ 1 ][ 2 ][ 3 ][   ][   ][   ][   ][ 0 ]
+//                                                                                          ^ first_ = 7, size_ = 4
+//     element i is in slot (first_ + i) % capacity
+//
+// An iterator here is a pointer to the deque and an index. For std::ranges::sort it must be a RANDOM ACCESS iterator, which
+// can jump: it + n, it - n, it += n, a - b, it[n], and comparisons with < and ==. The compiler can check that you
+// forgot nothing: static_assert(std::random_access_iterator<...>).
+//
+// YOUR TASK:
+//   1. push_back, push_front, pop_back, pop_front, operator[], clear. Memory beyond the elements stays raw. When it is full,
+//      the block at least doubles. If creating an element throws, the deque is unchanged. d.push_back(d[0]) works.
+//      You may rely on T having a move constructor that doesn't throw.
+//   2. Copy and move, constructors and assignments, and the destructor.
+//   3. Iterator<Const>, complete. Iterator<false> gives T&, Iterator<true> gives const T&. An iterator converts to a const
+//      iterator. (The declarations below are only the beginning.) Don't forget `it++` and `n + it`.
+//   4. operator== compares the elements, not where they are stored.
+//
+// Check it:  ./cppling check checkpoint_own_deque
+// Stuck?     ./cppling hint checkpoint_own_deque
+
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+template <class T>
+class Deque {
+    static_assert(std::is_nothrow_move_constructible_v<T>);
+
+public:
+    template <bool Const>
+    class Iterator {
+    public:
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using reference = std::conditional_t<Const, const T&, T&>;
+        using pointer = std::conditional_t<Const, const T*, T*>;
+        using iterator_category = std::random_access_iterator_tag;
+
+        Iterator() = default;
+
+        reference operator*() const { return (*deque_)[index_]; }
+        Iterator& operator++() {
+            ++index_;
+            return *this;
+        }
+        bool operator==(const Iterator& other) const { return index_ == other.index_; }
+        // TODO: the rest
+
+    private:
+        friend class Deque;
+        using Owner = std::conditional_t<Const, const Deque, Deque>;
+        Iterator(Owner* deque, std::size_t index) : deque_(deque), index_(index) {}
+
+        Owner* deque_ = nullptr;
+        std::size_t index_ = 0;
+    };
+    using iterator = Iterator<false>;
+    using const_iterator = Iterator<true>;
+    using value_type = T;
+    using reference = T&;
+    using const_reference = const T&;
+    using size_type = std::size_t;
+
+    Deque() = default;
+    Deque(std::initializer_list<T> values) {
+        for (const T& v : values) push_back(v);
+    }
+    // TODO: copy, move, destructor
+
+    template <class... Args>
+    T& emplace_back(Args&&... args) {
+        throw std::logic_error("emplace_back isn't written yet");  // TODO
+    }
+    template <class... Args>
+    T& emplace_front(Args&&... args) {
+        throw std::logic_error("emplace_front isn't written yet");  // TODO
+    }
+    void push_back(const T& value) { emplace_back(value); }
+    void push_back(T&& value) { emplace_back(std::move(value)); }
+    void push_front(const T& value) { emplace_front(value); }
+    void push_front(T&& value) { emplace_front(std::move(value)); }
+
+    void pop_back() {
+        // TODO
+    }
+    void pop_front() {
+        // TODO
+    }
+    void clear() {
+        // TODO
+    }
+
+    T& operator[](std::size_t i) { return slots_[i]; }              // TODO
+    const T& operator[](std::size_t i) const { return slots_[i]; }  // TODO
+    T& front() { return (*this)[0]; }
+    T& back() { return (*this)[size_ - 1]; }
+
+    std::size_t size() const { return size_; }
+    std::size_t capacity() const { return capacity_; }
+    bool empty() const { return size_ == 0; }
+
+    iterator begin() { return {this, 0}; }
+    iterator end() { return {this, size_}; }
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, size_}; }
+
+    friend bool operator==(const Deque& a, const Deque& b) {
+        return false;  // TODO
+    }
+
+private:
+    T* slots_ = nullptr;
+    std::size_t capacity_ = 0;
+    std::size_t first_ = 0;
+    std::size_t size_ = 0;
+};
+-- exercises/27_own_stl/10_checkpoint_own_deque/checkpoint_own_deque_test.cpp --
+#include "checkpoint_own_deque.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <deque>
+#include <iterator>
+#include <memory>
+#include <numeric>
+#include <queue>
+#include <random>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "tracked.hpp"
+
+namespace {
+using Ints = std::vector<int>;
+
+struct Checked {
+    Checked() { Tracked::reset(); }
+    ~Checked() {
+        CHECK_MESSAGE(Tracked::alive == 0, "objects were created but never destroyed, or destroyed more often than created");
+        CHECK_MESSAGE(Tracked::misuse == 0, "raw memory was used as if there were an object in it");
+    }
+};
+
+Ints values(const Deque<int>& d) {
+    Ints r;
+    for (std::size_t i = 0; i < d.size(); ++i) r.push_back(d[i]);
+    return r;
+}
+Ints values(const Deque<Tracked>& d) {
+    Ints r;
+    for (std::size_t i = 0; i < d.size(); ++i) r.push_back(d[i].value);
+    return r;
+}
+
+// A deque whose elements run over the end of the block: 0, 1, ..., n-1.
+template <class T>
+Deque<T> wrapped(int n) {
+    Deque<T> d;
+    for (int i = n / 2; i < n; ++i) d.emplace_back(i);
+    for (int i = n / 2 - 1; i >= 0; --i) d.emplace_front(i);
+    return d;
+}
+
+// The tests of part 3 are templates, so that parts 1 and 2 can be tested while the iterator is unfinished.
+template <class D>
+constexpr bool finished = std::random_access_iterator<typename D::iterator> && std::random_access_iterator<typename D::const_iterator> &&
+                          std::is_convertible_v<typename D::iterator, typename D::const_iterator>;
+
+template <class D, class F>
+void with_iterators(F test) {
+    if constexpr (finished<D>)
+        test(std::type_identity<D>{});
+    else
+        FAIL("the iterator isn't complete yet. Put static_assert(std::random_access_iterator<Deque<int>::iterator>); at the end of your file: the compiler then says what is missing");
+}
+}  // namespace
+
+TEST_CASE("1: elements are added at both ends") {
+    Deque<int> d;
+    CHECK(d.empty());
+    d.push_back(1);
+    d.push_back(2);
+    d.push_front(0);
+    d.push_front(-1);
+    CHECK(values(d) == Ints{-1, 0, 1, 2});
+    CHECK(d.front() == -1);
+    CHECK(d.back() == 2);
+    d.pop_front();
+    d.pop_back();
+    CHECK(values(d) == Ints{0, 1});
+}
+
+TEST_CASE("1: a queue moves around the ring without growing") {
+    Deque<int> d;
+    for (int i = 0; i < 5; ++i) d.push_back(i);
+    for (int i = 5; i < 10; ++i) {
+        d.push_back(i);
+        d.pop_front();
+    }
+    const auto capacity = d.capacity();
+    for (int i = 10; i < 1000; ++i) {
+        d.push_back(i);
+        d.pop_front();
+        REQUIRE(d.front() == i - 4);
+    }
+    CHECK_MESSAGE(d.capacity() == capacity, "freed slots at the front should be used again");
+}
+
+TEST_CASE("1: the block doubles") {
+    Deque<int> d;
+    int changes = 0;
+    for (int i = 0; i < 5000; ++i) {
+        const auto before = d.capacity();
+        i % 2 ? d.push_back(i) : d.push_front(i);
+        changes += d.capacity() != before;
+    }
+    CHECK_MESSAGE(changes <= 15, "5000 elements needed " << changes << " new blocks");
+}
+
+TEST_CASE("1: it agrees with std::deque over a long random life") {
+    Deque<int> d;
+    std::deque<int> model;
+    std::mt19937 random(5);
+    for (int step = 0; step < 20000; ++step) {
+        switch (random() % 9) {
+            case 0: case 1: case 2: d.push_back(step); model.push_back(step); break;
+            case 3: case 4: d.push_front(step); model.push_front(step); break;
+            case 5: case 6: if (!model.empty()) { d.pop_front(); model.pop_front(); } break;
+            default: if (!model.empty()) { d.pop_back(); model.pop_back(); } break;
+        }
+        REQUIRE(d.size() == model.size());
+        if (step % 100 == 0) REQUIRE(values(d) == Ints(model.begin(), model.end()));
+        if (step % 5000 == 4999) {
+            d.clear();
+            model.clear();
+        }
+    }
+}
+
+TEST_CASE("1: objects exist only where elements are") {
+    Checked c;
+    auto d = wrapped<Tracked>(20);
+    CHECK(Tracked::alive == 20);
+    CHECK_MESSAGE(Tracked::copies == 0, "growing should move the elements");
+    d.pop_back();
+    d.pop_front();
+    CHECK(Tracked::alive == 18);
+    d.clear();
+    CHECK(Tracked::alive == 0);
+    d.emplace_front(1);
+    CHECK(values(d) == Ints{1});
+}
+
+TEST_CASE("1: a failure changes nothing") {
+    Checked c;
+    for (int n : {0, 7, 8, 16}) {
+        CAPTURE(n);
+        auto d = wrapped<Tracked>(n);
+        const auto before = values(d);
+        const Tracked extra(99);
+        for (int extra_room = 0; extra_room < 2; ++extra_room) {
+            Tracked::copies_left = 0;
+            CHECK_THROWS_AS(d.push_back(extra), std::runtime_error);
+            CHECK_THROWS_AS(d.push_front(extra), std::runtime_error);
+            Tracked::copies_left = -1;
+            CHECK(values(d) == before);
+            d.push_back(extra);  // makes room for the second round
+            d.pop_back();
+        }
+    }
+}
+
+TEST_CASE("1: an element of the deque itself can be added") {
+    Deque<std::string> d{"a text that is long enough to live on the heap"};
+    for (int i = 0; i < 20; ++i) {
+        d.push_back(d[0]);
+        d.push_front(d[0]);
+        REQUIRE(d.front() == d.back());
+        REQUIRE(d.front().starts_with("a text"));
+    }
+}
+
+TEST_CASE("2: copies are independent") {
+    Checked c;
+    auto a = wrapped<Tracked>(10);
+    Deque<Tracked> b = a;
+    CHECK(values(b) == values(a));
+    b[0].value = 77;
+    b.pop_back();
+    CHECK(values(a) == Ints{0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+    b = a;
+    CHECK(values(b) == values(a));
+    const auto& same = b;
+    b = same;
+    CHECK(values(b) == values(a));
+}
+
+TEST_CASE("2: a copy that fails leaks nothing, and assignment keeps the old value") {
+    Checked c;
+    const auto a = wrapped<Tracked>(10);
+    auto b = wrapped<Tracked>(3);
+    Tracked::copies_left = 4;
+    CHECK_THROWS_AS(Deque<Tracked>{std::as_const(a)}, std::runtime_error);
+    CHECK(Tracked::alive == 13);
+    Tracked::copies_left = 4;
+    CHECK_THROWS_AS(b = a, std::runtime_error);
+    CHECK(values(b) == Ints{0, 1, 2});
+}
+
+TEST_CASE("2: moving touches no element") {
+    CHECK(std::is_nothrow_move_constructible_v<Deque<Tracked>>);
+    CHECK(std::is_nothrow_move_assignable_v<Deque<Tracked>>);
+    Checked c;
+    auto a = wrapped<Tracked>(10);
+    auto target = wrapped<Tracked>(3);
+    Tracked::moves = Tracked::copies = 0;
+    auto b = std::move(a);
+    CHECK(b.size() == 10);
+    CHECK(a.size() == 0);
+    target = std::move(b);
+    CHECK(Tracked::moves + Tracked::copies == 0);
+    CHECK(values(target) == Ints{0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+    a.emplace_back(1);
+    CHECK_MESSAGE(values(a) == Ints{1}, "a moved-from deque is empty, but still usable");
+}
+
+TEST_CASE("2: elements that can only be moved") {
+    Deque<std::unique_ptr<int>> d;
+    for (int i = 0; i < 20; ++i) d.push_front(std::make_unique<int>(i));
+    REQUIRE(d.size() == 20);
+    CHECK(*d.front() == 19);
+    CHECK(*d.back() == 0);
+}
+
+TEST_CASE("3: iterators can walk and jump") {
+    with_iterators<Deque<int>>([]<class D>(std::type_identity<D>) {
+        D d = wrapped<int>(10);
+        auto it = d.begin();
+        CHECK(*it++ == 0);
+        CHECK(*it == 1);
+        CHECK(*++it == 2);
+        CHECK(*it-- == 2);
+        CHECK(*--it == 0);
+        it += 7;
+        CHECK(*it == 7);
+        it -= 3;
+        CHECK(*it == 4);
+        CHECK(*(it + 2) == 6);
+        CHECK(*(2 + it) == 6);
+        CHECK(*(it - 4) == 0);
+        CHECK(it[5] == 9);
+        CHECK(it[-1] == 3);
+        CHECK(d.end() - d.begin() == 10);
+        CHECK(d.begin() - it == -4);
+        CHECK(d.begin() < it);
+        CHECK(it <= it);
+        CHECK(d.end() > it);
+        *it = 40;
+        CHECK(d[4] == 40);
+        typename D::const_iterator fixed = it;
+        CHECK(*fixed == 40);
+        CHECK(fixed == it);
+        CHECK(std::is_same_v<decltype(*fixed), const int&>);
+        CHECK_FALSE_MESSAGE((std::is_convertible_v<typename D::const_iterator, typename D::iterator>), "that would allow changing a const deque");
+    });
+}
+
+TEST_CASE("3: operator-> reaches the members") {
+    with_iterators<Deque<std::string>>([]<class D>(std::type_identity<D>) {
+        D d{"one", "three"};
+        auto it = d.begin();
+        if constexpr (requires { it->size(); })
+            CHECK((it + 1)->size() == 5);
+        else
+            FAIL("the iterator has no operator->");
+    });
+}
+
+TEST_CASE("3: the standard algorithms work") {
+    with_iterators<Deque<int>>([]<class D>(std::type_identity<D>) {
+        D d = wrapped<int>(100);
+        std::mt19937 random(3);
+        std::ranges::shuffle(d, random);
+        CHECK_FALSE(std::ranges::is_sorted(d));
+        std::ranges::sort(d);
+        CHECK(std::ranges::is_sorted(d));
+        CHECK(d[42] == 42);
+        std::sort(d.begin(), d.end(), std::greater<>{});
+        CHECK(d.front() == 99);
+        const D& view = d;
+        CHECK(std::accumulate(view.begin(), view.end(), 0) == 4950);
+        CHECK(std::ranges::find(view, 90) - view.begin() == 9);
+        Ints even;
+        for (int x : view | std::views::reverse | std::views::filter([](int x) { return x % 2 == 0; }) | std::views::take(3)) even.push_back(x);
+        CHECK(even == Ints{0, 2, 4});
+    });
+}
+
+TEST_CASE("4: equality looks at the elements") {
+    Deque<int> plain;
+    for (int i = 0; i < 10; ++i) plain.push_back(i);
+    auto ring = wrapped<int>(10);
+    CHECK((plain == ring));
+    ring[9] = 0;
+    CHECK_FALSE((plain == ring));
+    ring.pop_back();
+    CHECK_FALSE((plain == ring));
+    CHECK((Deque<int>{} == Deque<int>{}));
+}
+
+TEST_CASE("4: std::queue accepts it as its container") {
+    std::queue<int, Deque<int>> q;
+    for (int i = 0; i < 10; ++i) q.push(i);
+    q.pop();
+    CHECK(q.front() == 1);
+    CHECK(q.back() == 9);
+    CHECK(q.size() == 9);
+}
+-- exercises/27_own_stl/10_checkpoint_own_deque/tracked.hpp --
+// A value that watches how it is treated. You don't need to change this file.
+#pragma once
+
+#include <compare>
+#include <stdexcept>
+
+struct Tracked {
+    static inline int alive = 0;       // objects that exist now
+    static inline int copies = 0;
+    static inline int moves = 0;
+    static inline int misuse = 0;      // something was done with memory that holds no object
+    static inline int copies_left = -1;  // the copy after this many throws; -1 means never
+
+    static void reset() {
+        alive = copies = moves = misuse = 0;
+        copies_left = -1;
+    }
+
+    int value = 0;
+
+    Tracked(int v = 0) : value(v), self_(this) { ++alive; }
+    Tracked(const Tracked& o) : value(o.value), self_(this) {
+        o.check();
+        may_throw();
+        ++copies;
+        ++alive;
+    }
+    Tracked(Tracked&& o) noexcept : value(o.value), self_(this) {
+        o.check();
+        o.value = -1;
+        ++moves;
+        ++alive;
+    }
+    Tracked& operator=(const Tracked& o) {
+        check();
+        o.check();
+        may_throw();
+        value = o.value;
+        ++copies;
+        return *this;
+    }
+    Tracked& operator=(Tracked&& o) noexcept {
+        check();
+        o.check();
+        if (this != &o) {
+            value = o.value;
+            o.value = -1;
+        }
+        ++moves;
+        return *this;
+    }
+    ~Tracked() {
+        check();
+        self_ = nullptr;
+        --alive;
+    }
+
+    friend bool operator==(const Tracked& a, const Tracked& b) { return a.value == b.value; }
+    friend auto operator<=>(const Tracked& a, const Tracked& b) { return a.value <=> b.value; }
+
+private:
+    void check() const {
+        if (self_ != this) ++misuse;
+    }
+    static void may_throw() {
+        if (copies_left == 0) throw std::runtime_error("this copy fails");
+        if (copies_left > 0) --copies_left;
+    }
+
+    const Tracked* self_;
+};

@@ -1,0 +1,1962 @@
+-- exercises/23_http_services/01_http_request/http_request.hpp --
+// http_request: What a browser really says
+//
+// HTTP/1.1 is text. Behind every click, something like this travels through a TCP
+// connection:
+//
+//     POST /notes?draft=1 HTTP/1.1\r\n      the request line: method, target, version
+//     Host: example.org\r\n                 headers, "Name: value"
+//     Content-Length: 5\r\n
+//     \r\n                                  an empty line: end of the headers
+//     hello                                 the body, exactly Content-Length bytes
+//
+// Names of headers may be written in any mixture of capital and small letters.
+//
+// Being generous with broken input sounds friendly, but it is dangerous here. If a
+// proxy and your server disagree where a request ends, an attacker can hide a second
+// request in the first ("request smuggling"). So: refuse everything unclear.
+//
+// YOUR TASK: write `parse_request`. `input` is what has arrived so far. In this order:
+//
+// * No "\r\n\r\n" yet: `incomplete`. Our caller reads more and tries again.
+// * The request line has exactly three parts, separated by single spaces, none empty.
+//   The method has only capital letters A-Z, the target starts with '/'. Otherwise:
+//   `bad_request`. If the version isn't "HTTP/1.1" or "HTTP/1.0": `bad_version`.
+// * Each header has a ':', and a name before it that isn't empty and contains no space
+//   and no tab. Otherwise: `bad_request`. Store names in small letters. Remove spaces
+//   and tabs around the value. If a name comes twice, join the values with ", ".
+// * Content-Length must be digits only, at most 1'000'000, and must not come twice.
+//   Otherwise: `bad_request`. Without it, the body is empty.
+// * If the body hasn't arrived completely: `incomplete`.
+// * `consumed` is the size of the whole request. The next one may follow directly.
+//
+// Check it:  ./cppling check http_request
+// Stuck?     ./cppling hint http_request
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <map>
+#include <string>
+#include <string_view>
+
+enum class ParseError { incomplete, bad_request, bad_version };
+
+struct Request {
+    std::string method;
+    std::string target;
+    std::string version;
+    std::map<std::string, std::string> headers;
+    std::string body;
+    std::size_t consumed = 0;
+};
+
+inline std::expected<Request, ParseError> parse_request(std::string_view input) {
+    // TODO
+    (void)input;
+    return Request{};
+}
+-- exercises/23_http_services/01_http_request/http_request_test.cpp --
+#include "http_request.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+
+namespace {
+std::string result(std::string_view input) {
+    auto r = parse_request(input);
+    if (r) return "ok";
+    switch (r.error()) {
+        case ParseError::incomplete: return "incomplete";
+        case ParseError::bad_request: return "bad_request";
+        case ParseError::bad_version: return "bad_version";
+    }
+    return "?";
+}
+const std::string post = "POST /notes?draft=1 HTTP/1.1\r\nHost: example.org\r\nContent-Length: 5\r\n\r\nhello";
+}  // namespace
+
+TEST_CASE("a complete request") {
+    auto r = parse_request(post);
+    REQUIRE(r.has_value());
+    CHECK(r->method == "POST");
+    CHECK(r->target == "/notes?draft=1");
+    CHECK(r->version == "HTTP/1.1");
+    CHECK(r->headers["host"] == "example.org");
+    CHECK(r->headers.size() == 2);
+    CHECK(r->body == "hello");
+    CHECK(r->consumed == post.size());
+}
+
+TEST_CASE("no headers and no body are fine") {
+    auto r = parse_request("GET / HTTP/1.0\r\n\r\n");
+    REQUIRE(r.has_value());
+    CHECK(r->headers.empty());
+    CHECK(r->body == "");
+}
+
+TEST_CASE("the next request may follow at once") {
+    auto r = parse_request(post + "GET /next HTTP/1.1\r\n\r\n");
+    REQUIRE(r.has_value());
+    CHECK(r->body == "hello");
+    CHECK(r->consumed == post.size());
+    auto next = parse_request((post + "GET /next HTTP/1.1\r\n\r\n").substr(r->consumed));
+    REQUIRE(next.has_value());
+    CHECK(next->target == "/next");
+}
+
+TEST_CASE("until everything is there, the request is incomplete") {
+    for (std::size_t n = 0; n < post.size(); ++n) {
+        CAPTURE(n);
+        CHECK(result(std::string_view(post).substr(0, n)) == "incomplete");
+    }
+}
+
+TEST_CASE("headers: capital letters, spaces and repetition") {
+    auto r = parse_request("GET / HTTP/1.1\r\nX-TaG:one\r\nx-tag: \t two words \t \r\nEmpty:\r\nTime: 12:30\r\n\r\n");
+    REQUIRE(r.has_value());
+    CHECK(r->headers["x-tag"] == "one, two words");
+    CHECK(r->headers.count("empty") == 1);
+    CHECK(r->headers["empty"] == "");
+    CHECK_MESSAGE(r->headers["time"] == "12:30", "only the first colon separates name and value");
+}
+
+TEST_CASE("a broken request line") {
+    for (std::string line : {"", "GET", "GET /", "GET  / HTTP/1.1", " GET / HTTP/1.1", "GET / HTTP/1.1 ", "GET / x HTTP/1.1", "get / HTTP/1.1",
+                             "G3T / HTTP/1.1", "GET index.html HTTP/1.1"}) {
+        CAPTURE(line);
+        CHECK(result(line + "\r\n\r\n") == "bad_request");
+    }
+}
+
+TEST_CASE("an unknown version") {
+    CHECK(result("GET / HTTP/2.0\r\n\r\n") == "bad_version");
+    CHECK(result("GET / http/1.1\r\n\r\n") == "bad_version");
+}
+
+TEST_CASE("broken headers") {
+    for (std::string line : {"no colon", ": no name", "Host : space before the colon", " folded: line", "a\tb: tab"}) {
+        CAPTURE(line);
+        CHECK(result("GET / HTTP/1.1\r\n" + line + "\r\n\r\n") == "bad_request");
+    }
+}
+
+TEST_CASE("the length of the body has to be clear") {
+    for (std::string value : {"", "-1", "+5", "5x", "0x5", "5, 5", "1000001", "99999999999999999999999"}) {
+        CAPTURE(value);
+        CHECK(result("POST / HTTP/1.1\r\nContent-Length: " + value + "\r\n\r\nhello") == "bad_request");
+    }
+    CHECK_MESSAGE(result("POST / HTTP/1.1\r\nContent-Length: 5\r\ncontent-length: 5\r\n\r\nhello") == "bad_request",
+                  "two lengths: refuse, even if they are equal");
+    CHECK(result("POST / HTTP/1.1\r\nContent-Length: 1000000\r\n\r\nhello") == "incomplete");
+}
+-- exercises/23_http_services/02_http_routes/http_routes.hpp --
+// http_routes: Your first routes
+//
+// cpp-httplib is a small library for HTTP servers and clients. A *route* connects a
+// method and a path with a function. It gets the request and fills in the response:
+//
+//     server.Get("/ping", [](const httplib::Request& request, httplib::Response& response) {
+//         response.status = 200;                          // 200 is the default
+//         response.set_content("pong", "text/plain");     // body and its type
+//     });
+//     server.Get("/users/:id", ...)     // request.path_params.at("id")
+//     server.Post("/users", ...)        // request.body
+//
+// What stands behind the '?' of an address are parameters: /search?q=cats gives
+// request.has_param("q") and request.get_param_value("q").
+//
+// The first digit of the status says who has to act:  2xx fine, 4xx the client made a
+// mistake, 5xx the server did. Two functions of the server catch what the routes don't:
+//
+//     server.set_error_handler([](const auto& request, auto& response) {...})
+//                     // called for every response with a status of 400 or more
+//     server.set_exception_handler([](const auto& request, auto& response, std::exception_ptr e) {...})
+//                     // called if a route throws
+//
+// YOUR TASK: write `add_routes`:
+//
+//     GET /hello?name=Ada     200 "Hello, Ada!". Without a name, or with an empty one: "Hello, world!"
+//     GET /square/12          200 "144". Not a whole number from -10000 to 10000: 400
+//     POST /reverse           200, the body backwards. An empty body: 400
+//     GET /crash              throws a std::runtime_error (given)
+//
+// All of these answers are text/plain. Every error has the type application/json and
+// the body {"error":404} with the right number. When a route throws, answer 500. The
+// text of the exception must not reach the client: it could contain secrets.
+//
+// Check it:  ./cppling check http_routes
+// Stuck?     ./cppling hint http_routes
+#pragma once
+
+#include <httplib.h>
+
+#include <stdexcept>
+#include <string>
+
+inline void add_routes(httplib::Server& server) {
+    server.Get("/crash", [](const httplib::Request&, httplib::Response&) {
+        throw std::runtime_error("cannot open database with password 1234");
+    });
+    // TODO
+}
+-- exercises/23_http_services/02_http_routes/http_routes_test.cpp --
+#include "http_routes.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+#include "running.hpp"
+
+namespace {
+// "status type body", so one comparison shows everything
+std::string show(const httplib::Result& r) {
+    if (!r) return "no answer: " + httplib::to_string(r.error());
+    return std::to_string(r->status) + " " + r->get_header_value("Content-Type") + " " + r->body;
+}
+}  // namespace
+
+TEST_CASE("GET /hello") {
+    Running server(add_routes);
+    auto c = server.client();
+    CHECK(show(c.Get("/hello?name=Ada")) == "200 text/plain Hello, Ada!");
+    CHECK(show(c.Get("/hello")) == "200 text/plain Hello, world!");
+    CHECK(show(c.Get("/hello?name=")) == "200 text/plain Hello, world!");
+    CHECK_MESSAGE(show(c.Get("/hello?name=Ada%20L%26co")) == "200 text/plain Hello, Ada L&co!", "the library decodes %20 and %26 for you");
+}
+
+TEST_CASE("GET /square") {
+    Running server(add_routes);
+    auto c = server.client();
+    CHECK(show(c.Get("/square/12")) == "200 text/plain 144");
+    CHECK(show(c.Get("/square/-3")) == "200 text/plain 9");
+    CHECK(show(c.Get("/square/10000")) == "200 text/plain 100000000");
+    for (std::string bad : {"x", "12x", "1.5", "10001", "-10001", "99999999999999999999"}) {
+        CAPTURE(bad);
+        CHECK(show(c.Get("/square/" + bad)) == R"(400 application/json {"error":400})");
+    }
+}
+
+TEST_CASE("POST /reverse") {
+    Running server(add_routes);
+    auto c = server.client();
+    CHECK(show(c.Post("/reverse", "stressed", "text/plain")) == "200 text/plain desserts");
+    CHECK(show(c.Post("/reverse", "", "text/plain")) == R"(400 application/json {"error":400})");
+    CHECK_MESSAGE(show(c.Get("/reverse")) == R"(404 application/json {"error":404})", "the route exists for POST only");
+}
+
+TEST_CASE("an unknown address") {
+    Running server(add_routes);
+    CHECK(show(server.client().Get("/nothing")) == R"(404 application/json {"error":404})");
+}
+
+TEST_CASE("a route that throws") {
+    Running server(add_routes);
+    auto c = server.client();
+    auto r = c.Get("/crash");
+    CHECK(show(r) == R"(500 application/json {"error":500})");
+    REQUIRE(r);
+    for (auto& [name, value] : r->headers) {
+        CAPTURE(name);
+        CHECK_MESSAGE(value.find("1234") == std::string::npos, "the password was sent to the client in a header");
+    }
+    CHECK_MESSAGE(show(c.Get("/hello")) == "200 text/plain Hello, world!", "the server goes on after an error");
+}
+-- exercises/23_http_services/02_http_routes/running.hpp --
+// Runs an httplib server on a free port of this computer, for as long as the
+// object lives. You don't edit this file.
+#pragma once
+
+#include <httplib.h>
+
+#include <functional>
+#include <stdexcept>
+#include <thread>
+
+class Running {
+public:
+    explicit Running(const std::function<void(httplib::Server&)>& setup) {
+        setup(server_);
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0) throw std::runtime_error("no free port");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~Running() {
+        server_.stop();
+        thread_.join();
+    }
+    Running(const Running&) = delete;
+
+    int port() const { return port_; }
+    httplib::Client client() const {
+        httplib::Client c("127.0.0.1", port_);
+        c.set_connection_timeout(2);
+        c.set_read_timeout(3);
+        return c;
+    }
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};
+-- exercises/23_http_services/03_json_api/json_api.hpp --
+// json_api: JSON in, JSON out
+//
+// Most services today talk JSON. Input from outside passes three gates, and each has
+// its own answer:
+//
+//     bytes --> [is it JSON?] --> [right fields and values?] --> [possible now?] --> 201
+//                   no: 400              no: 422                    no: 409
+//
+//     201 Created, 400 Bad Request, 422 Unprocessable Content, 409 Conflict
+//
+// With nlohmann::json, parsing without exceptions looks like this:
+//
+//     auto j = nlohmann::json::parse(text, nullptr, false);      // no callback, no exceptions
+//     if (j.is_discarded()) ...                                  // it wasn't JSON
+//     if (j.contains("size") && j["size"].is_number_integer()) ...
+//
+// A good API reports *all* wrong fields at once. Think of a form on a website that
+// shows you only one mistake per attempt!
+//
+// YOUR TASK: write `create_user`, the function behind POST /users. The body is such as
+//
+//     {"name": "Ada", "age": 36}
+//
+// * Not JSON: 400 {"error": "invalid JSON"}. JSON, but no object: 400 {"error": "expected an object"}
+// * name: a string of 1 to 20 bytes, otherwise the message "must be a string of 1 to 20 bytes"
+// * age: a whole number from 0 to 150, otherwise "must be a whole number from 0 to 150"
+// * any other field: "unknown field". (It is often a typing mistake: better say it than ignore it.)
+//   All problems together: 422 {"errors": {"age": "must be ...", "nmae": "unknown field"}}
+// * The name exists already: 409 {"error": "name is taken"}
+// * Otherwise 201 with the new user: {"id": 1, "name": "Ada", "age": 36}. The ids count from 1.
+//
+// Then write `add_routes`: POST /users calls it. GET /users/:id answers 200 with the user, or
+// 404 {"error": "not found"}. All answers are application/json. httplib uses several
+// threads, so the class has a mutex.
+//
+// Check it:  ./cppling check json_api
+// Stuck?     ./cppling hint json_api
+#pragma once
+
+#include <httplib.h>
+
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+struct Reply {
+    int status = 500;
+    nlohmann::json body;
+};
+
+class Users {
+public:
+    Reply create_user(const std::string& body) {
+        // TODO
+        (void)body;
+        return {};
+    }
+
+    // `id` comes from the address, so it may be any text.
+    Reply find_user(const std::string& id) const {
+        // TODO
+        (void)id;
+        return {};
+    }
+
+    void add_routes(httplib::Server& server) {
+        // TODO
+        (void)server;
+    }
+
+private:
+    struct User {
+        std::string name;
+        int age = 0;
+    };
+    mutable std::mutex mutex_;
+    std::vector<User> users_;  // the user with id 1 is at index 0
+};
+-- exercises/23_http_services/03_json_api/json_api_test.cpp --
+#include "json_api.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "running.hpp"
+
+using nlohmann::json;
+
+namespace {
+std::string show(const Reply& r) { return std::to_string(r.status) + " " + r.body.dump(-1, ' ', false, json::error_handler_t::replace); }
+std::string show(const httplib::Result& r) {
+    if (!r) return "no answer: " + httplib::to_string(r.error());
+    if (r->get_header_value("Content-Type") != "application/json") return "Content-Type is " + r->get_header_value("Content-Type");
+    return std::to_string(r->status) + " " + json::parse(r->body, nullptr, false).dump();
+}
+const std::string bad_name = "must be a string of 1 to 20 bytes";
+const std::string bad_age = "must be a whole number from 0 to 150";
+}  // namespace
+
+TEST_CASE("a new user") {
+    Users users;
+    CHECK(show(users.create_user(R"({"name": "Ada", "age": 36})")) == R"(201 {"age":36,"id":1,"name":"Ada"})");
+    CHECK(show(users.create_user(R"({"age": 0, "name": "12345678901234567890"})")) == R"(201 {"age":0,"id":2,"name":"12345678901234567890"})");
+    CHECK(users.create_user(R"({"name": "Old", "age": 150})").status == 201);
+}
+
+TEST_CASE("gate 1: is it a JSON object?") {
+    Users users;
+    for (std::string text : {"", "hello", "{\"name\": \"Ada\"", "{'name': 'Ada'}"}) {
+        CAPTURE(text);
+        CHECK(show(users.create_user(text)) == R"(400 {"error":"invalid JSON"})");
+    }
+    for (std::string text : {"[]", "42", "null", "\"Ada\""}) {
+        CAPTURE(text);
+        CHECK(show(users.create_user(text)) == R"(400 {"error":"expected an object"})");
+    }
+}
+
+TEST_CASE("gate 2: one wrong field") {
+    Users users;
+    auto with_age = [](const std::string& age) { return R"({"name": "Ada", "age": )" + age + "}"; };
+    for (std::string age : {"-1", "151", "36.5", "\"36\"", "null", "true", "4294967332", "18446744073709551615"}) {
+        CAPTURE(age);
+        CHECK(show(users.create_user(with_age(age))) == "422 " + json{{"errors", {{"age", bad_age}}}}.dump());
+    }
+    for (std::string name : {"\"\"", "\"123456789012345678901\"", "5", "null", "[\"Ada\"]"}) {
+        CAPTURE(name);
+        CHECK(show(users.create_user(R"({"age": 1, "name": )" + name + "}")) == "422 " + json{{"errors", {{"name", bad_name}}}}.dump());
+    }
+}
+
+TEST_CASE("gate 2: all problems are reported together") {
+    Users users;
+    CHECK(show(users.create_user("{}")) == "422 " + json{{"errors", {{"age", bad_age}, {"name", bad_name}}}}.dump());
+    CHECK(show(users.create_user(R"({"nmae": "Ada", "age": 200, "admin": true})")) ==
+          "422 " + json{{"errors", {{"age", bad_age}, {"name", bad_name}, {"nmae", "unknown field"}, {"admin", "unknown field"}}}}.dump());
+}
+
+TEST_CASE("gate 3: the name is taken") {
+    Users users;
+    REQUIRE(users.create_user(R"({"name": "Ada", "age": 36})").status == 201);
+    CHECK(show(users.create_user(R"({"name": "Ada", "age": 5})")) == R"(409 {"error":"name is taken"})");
+    CHECK_MESSAGE(users.create_user(R"({"name": "Bob", "age": 5})").body["id"] == 2, "a refused user must not use up an id");
+}
+
+TEST_CASE("over HTTP") {
+    Users users;
+    Running server([&](httplib::Server& s) { users.add_routes(s); });
+    auto c = server.client();
+    CHECK(show(c.Post("/users", R"({"name": "Ada", "age": 36})", "application/json")) == R"(201 {"age":36,"id":1,"name":"Ada"})");
+    CHECK(show(c.Post("/users", "{", "application/json")) == R"(400 {"error":"invalid JSON"})");
+    CHECK(show(c.Get("/users/1")) == R"(200 {"age":36,"id":1,"name":"Ada"})");
+    for (std::string id : {"0", "2", "-1", "x", "1x", "99999999999999999999"}) {
+        CAPTURE(id);
+        CHECK(show(c.Get("/users/" + id)) == R"(404 {"error":"not found"})");
+    }
+}
+
+TEST_CASE("many threads at once") {
+    Users users;
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&users, t] {
+                for (int i = 0; i < 100; ++i) users.create_user(json{{"name", std::to_string(t) + "-" + std::to_string(i)}, {"age", 1}}.dump());
+            });
+    }
+    CHECK(users.create_user(R"({"name": "last", "age": 1})").body["id"] == 401);
+}
+-- exercises/23_http_services/03_json_api/running.hpp --
+// Runs an httplib server on a free port of this computer, for as long as the
+// object lives. You don't edit this file.
+#pragma once
+
+#include <httplib.h>
+
+#include <functional>
+#include <stdexcept>
+#include <thread>
+
+class Running {
+public:
+    explicit Running(const std::function<void(httplib::Server&)>& setup) {
+        setup(server_);
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0) throw std::runtime_error("no free port");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~Running() {
+        server_.stop();
+        thread_.join();
+    }
+    Running(const Running&) = delete;
+
+    int port() const { return port_; }
+    httplib::Client client() const {
+        httplib::Client c("127.0.0.1", port_);
+        c.set_connection_timeout(2);
+        c.set_read_timeout(3);
+        return c;
+    }
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};
+-- exercises/23_http_services/04_http_middleware/http.hpp --
+// A tiny model of HTTP, so that this exercise needs no server. You don't edit this file.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+
+struct Request {
+    std::string method = "GET";
+    std::string path = "/";
+    std::map<std::string, std::string> headers = {};
+};
+
+struct Response {
+    int status = 200;
+    std::string body = {};
+    std::map<std::string, std::string> headers = {};
+};
+
+using Handler = std::function<Response(const Request&)>;
+using Middleware = std::function<Handler(Handler)>;
+-- exercises/23_http_services/04_http_middleware/http_middleware.hpp --
+// http_middleware: Onion layers
+//
+// Checking who is asking, writing logs, catching exceptions: every request needs that,
+// and it has nothing to do with the actual work. *Middleware* is a function that takes a
+// handler and returns a new handler, wrapped around the old one like a layer of an onion:
+//
+//     request --> [ recover [ log [ auth [ handler ] ] ] ] --> response
+//
+//     Handler loud(Handler next) {
+//         return [next](const Request& request) {
+//             Response response = next(request);     // before and after this line: our layer
+//             response.body += "!!!";
+//             return response;
+//         };
+//     }
+//
+// The code below shows how it looks without layers. Every handler repeats everything, and
+// as usual with copies, one of them has already been forgotten in one place.
+//
+// YOUR TASK: refactor.
+//
+// * Write the four middlewares and `chain`. The comments say what each one does.
+// * `make_app` then has short handlers that contain only their own work, and wraps the whole
+//   router in all of the layers. "/health" is the only address that needs no token.
+//
+// Check it:  ./cppling check http_middleware
+// Stuck?     ./cppling hint http_middleware
+#pragma once
+
+#include <exception>
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "http.hpp"
+
+using Log = std::function<void(const std::string&)>;
+
+// chain({a, b, c}, h) is a(b(c(h))): the first one sees the request first.
+inline Handler chain(const std::vector<Middleware>& layers, Handler handler) {
+    // TODO
+    (void)layers;
+    return handler;
+}
+
+// If the handler throws, whatever it is: log "error: <what()>" ("error: unknown" if it isn't a
+// std::exception) and answer 500 "internal error".
+inline Middleware recover(Log log) {
+    // TODO
+    (void)log;
+    return [](Handler next) { return next; };
+}
+
+// Gives each request an id: the header "X-Request-Id" if there is one, otherwise new_id(). The
+// handler finds it in the request's headers, the client in the response's.
+inline Middleware request_id(std::function<std::string()> new_id) {
+    // TODO
+    (void)new_id;
+    return [](Handler next) { return next; };
+}
+
+// Logs "GET /path 200" after the handler has answered.
+inline Middleware access_log(Log log) {
+    // TODO
+    (void)log;
+    return [](Handler next) { return next; };
+}
+
+// Answers 401 "unauthorized" without calling the handler, unless the header "Authorization" is
+// "Bearer <token>" or the path is in `open`.
+inline Middleware require_token(std::string token, std::vector<std::string> open) {
+    // TODO
+    (void)token;
+    (void)open;
+    return [](Handler next) { return next; };
+}
+
+// The order of the layers is up to you, but: every answer has an id, is logged, and nothing
+// that throws gets out. Not even if it is the log of a refused request.
+inline Handler make_app(std::string token, std::function<std::string()> new_id, Log log) {
+    std::map<std::string, Handler> routes;
+    routes["/health"] = [=](const Request& request) {
+        Response response{200, "ok"};
+        auto id = request.headers.find("X-Request-Id");
+        response.headers["X-Request-Id"] = id == request.headers.end() ? new_id() : id->second;
+        log(request.method + " " + request.path + " 200");
+        return response;
+    };
+    routes["/time"] = [=](const Request& request) {
+        auto id = request.headers.find("X-Request-Id");
+        std::string the_id = id == request.headers.end() ? new_id() : id->second;
+        auto given = request.headers.find("Authorization");
+        if (given == request.headers.end() || given->second != "Bearer " + token) {
+            log(request.method + " " + request.path + " 401");
+            return Response{401, "unauthorized", {{"X-Request-Id", the_id}}};
+        }
+        log(request.method + " " + request.path + " 200");
+        return Response{200, "noon", {{"X-Request-Id", the_id}}};
+    };
+    routes["/report"] = [=](const Request& request) -> Response {
+        auto id = request.headers.find("X-Request-Id");
+        std::string the_id = id == request.headers.end() ? new_id() : id->second;
+        log(request.method + " " + request.path + " 200");
+        throw std::runtime_error("the printer is on fire");
+    };
+    return [routes](const Request& request) {
+        auto it = routes.find(request.path);
+        if (it == routes.end()) return Response{404, "not found"};
+        return it->second(request);
+    };
+}
+-- exercises/23_http_services/04_http_middleware/http_middleware_test.cpp --
+#include "http_middleware.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+Middleware tag(const std::string& name) {
+    return [name](Handler next) -> Handler {
+        return [name, next](const Request& r) {
+            auto response = next(r);
+            response.body = name + "(" + response.body + ")";
+            return response;
+        };
+    };
+}
+struct Lines {
+    std::vector<std::string> all;
+    Log log() {
+        return [this](const std::string& s) { all.push_back(s); };
+    }
+};
+Response call(const Handler& h, const Request& r) {
+    try {
+        return h(r);
+    } catch (...) {
+        return {0, "an exception got out"};
+    }
+}
+Request get(std::string path, std::map<std::string, std::string> headers = {}) { return {"GET", std::move(path), std::move(headers)}; }
+const Handler hello = [](const Request&) { return Response{200, "hello"}; };
+}  // namespace
+
+TEST_CASE("chain: the first layer is the outermost") {
+    CHECK(call(chain({tag("a"), tag("b"), tag("c")}, hello), get("/")).body == "a(b(c(hello)))");
+    CHECK(call(chain({}, hello), get("/")).body == "hello");
+}
+
+TEST_CASE("recover turns exceptions into 500") {
+    Lines lines;
+    Handler bad = [](const Request&) -> Response { throw std::runtime_error("secret"); };
+    Handler worse = [](const Request&) -> Response { throw 42; };
+    auto r = call(recover(lines.log())(bad), get("/"));
+    CHECK(r.status == 500);
+    CHECK(r.body == "internal error");
+    CHECK(call(recover(lines.log())(worse), get("/")).status == 500);
+    CHECK(call(recover(lines.log())(hello), get("/")).body == "hello");
+    CHECK(lines.all == std::vector<std::string>{"error: secret", "error: unknown"});
+}
+
+TEST_CASE("request_id") {
+    int made = 0;
+    auto layer = request_id([&] { return "new" + std::to_string(++made); });
+    Handler show = [](const Request& r) {
+        auto it = r.headers.find("X-Request-Id");
+        return Response{200, it == r.headers.end() ? "(none)" : it->second};
+    };
+    auto fresh = call(layer(show), get("/"));
+    CHECK_MESSAGE(fresh.body == "new1", "the handler should find the id in the headers of its request");
+    CHECK(fresh.headers["X-Request-Id"] == "new1");
+    auto given = call(layer(show), get("/", {{"X-Request-Id", "abc"}}));
+    CHECK(given.body == "abc");
+    CHECK(given.headers["X-Request-Id"] == "abc");
+    CHECK_MESSAGE(made == 1, "no new id is needed when the client sent one");
+}
+
+TEST_CASE("access_log writes the status that was really sent") {
+    Lines lines;
+    Handler missing = [](const Request&) { return Response{404, "?"}; };
+    call(access_log(lines.log())(hello), get("/a"));
+    call(access_log(lines.log())(missing), {"POST", "/b"});
+    CHECK(lines.all == std::vector<std::string>{"GET /a 200", "POST /b 404"});
+}
+
+TEST_CASE("require_token") {
+    int calls = 0;
+    Handler counting = [&](const Request&) { return Response{200, std::to_string(++calls)}; };
+    auto h = require_token("s3cret", {"/open"})(counting);
+    CHECK(call(h, get("/")).status == 401);
+    CHECK(call(h, get("/")).body == "unauthorized");
+    for (std::string wrong : {"", "s3cret", "Bearer", "Bearer ", "Bearer s3cre", "Bearer s3cret2", "Basic s3cret"}) {
+        CAPTURE(wrong);
+        CHECK(call(h, get("/", {{"Authorization", wrong}})).status == 401);
+    }
+    CHECK_MESSAGE(calls == 0, "the handler must not run for a refused request");
+    CHECK(call(h, get("/", {{"Authorization", "Bearer s3cret"}})).status == 200);
+    CHECK(call(h, get("/open")).status == 200);
+    CHECK_MESSAGE(call(h, get("/open/../secret")).status == 401, "only exactly this path is open");
+}
+
+TEST_CASE("the app: every answer has an id and a line in the log") {
+    Lines lines;
+    int n = 0;
+    auto app = make_app("t", [&] { return "id" + std::to_string(++n); }, lines.log());
+    const std::map<std::string, std::string> token{{"Authorization", "Bearer t"}};
+    struct Case {
+        std::string path;
+        bool with_token;
+        int status;
+        std::string body;
+    };
+    for (const auto& c : std::vector<Case>{{"/health", false, 200, "ok"},
+                                           {"/time", true, 200, "noon"},
+                                           {"/time", false, 401, "unauthorized"},
+                                           {"/report", true, 500, "internal error"},
+                                           {"/report", false, 401, "unauthorized"},
+                                           {"/nothing", true, 404, "not found"},
+                                           {"/nothing", false, 401, "unauthorized"}}) {
+        CAPTURE(c.path);
+        CAPTURE(c.with_token);
+        lines.all.clear();
+        auto r = call(app, get(c.path, c.with_token ? token : std::map<std::string, std::string>{}));
+        CHECK(r.status == c.status);
+        CHECK(r.body == c.body);
+        CHECK_MESSAGE(r.headers["X-Request-Id"] == "id" + std::to_string(n), "the response has no id, or a wrong one");
+        std::string expected = "GET " + c.path + " " + std::to_string(c.status);
+        int found = 0;
+        for (auto& l : lines.all) found += l == expected;
+        CHECK_MESSAGE(found == 1, "expected exactly one line \"" << expected << "\" in the log, found " << found);
+    }
+}
+
+TEST_CASE("the app survives a log that throws") {
+    bool full = false;
+    auto app = make_app("t", [] { return "id"; }, [&](const std::string&) {
+        if (full) throw std::runtime_error("disk full");
+    });
+    CHECK(call(app, get("/health")).status == 200);
+    full = true;
+    CHECK_MESSAGE(call(app, get("/health")).status == 500, "an exception from the log came out of the app, or got lost");
+}
+-- exercises/23_http_services/05_http_retry/http_retry.hpp --
+// http_retry: When the other side hiccups
+//
+// Networks fail for a moment, servers restart. Trying again often helps, so every client
+// has a loop for it. A careless loop does harm, though:
+//
+//   * POST /payments timed out. Did the payment happen? You can't know. Try again, and the
+//     customer may pay twice. Safe to repeat are the *idempotent* methods, where twice is
+//     the same as once: GET, HEAD, PUT, DELETE, OPTIONS. A POST may be repeated only if it
+//     has an "Idempotency-Key" header, by which the server recognises the repetition.
+//   * 404 stays 404. Only some answers are worth another try: 429 (too many requests), 502,
+//     503 and 504. And no answer at all.
+//   * A thousand clients that repeat at once keep a weak server down. So wait, and double
+//     the time after each attempt ("exponential backoff"): 100 ms, 200 ms, 400 ms, ...
+//   * Without a time limit, one server that never answers makes your program hang.
+//
+// An httplib client gives a `Result`, which is false if there was no answer:
+//
+//     httplib::Client client("127.0.0.1", 8080);
+//     client.set_read_timeout(std::chrono::seconds(5));       // also connection and write
+//     if (auto result = client.Get("/")) use(result->status, result->body);
+//
+// YOUR TASK: repair both functions.
+//
+// * `send_with_retry` follows the rules above, and `policy`: at most `attempts` calls in all,
+//   waiting `first_delay`, doubled each time, never more than `max_delay`. If the answer has a
+//   header "Retry-After" with a number of seconds, wait that long instead (also at most
+//   max_delay). It returns the last answer. No waiting after the last attempt.
+// * `http_transport` works, but it waits much too long. Connecting, reading and writing may
+//   each take `timeout`.
+//
+// Check it:  ./cppling check http_retry
+// Stuck?     ./cppling hint http_retry
+#pragma once
+
+#include <httplib.h>
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+
+struct Call {
+    std::string method = "GET";
+    std::string path = "/";
+    std::map<std::string, std::string> headers = {};
+    std::string body = {};
+};
+
+struct Answer {
+    int status = 0;
+    std::string body = {};
+    std::map<std::string, std::string> headers = {};
+};
+
+using Milliseconds = std::chrono::milliseconds;
+using Transport = std::function<std::optional<Answer>(const Call&)>;  // std::nullopt: no answer
+using Sleep = std::function<void(Milliseconds)>;
+
+struct Policy {
+    int attempts = 4;
+    Milliseconds first_delay{100};
+    Milliseconds max_delay{2000};
+};
+
+inline std::optional<Answer> send_with_retry(const Transport& send, const Call& call, const Policy& policy, const Sleep& sleep) {
+    while (true) {
+        auto answer = send(call);
+        if (answer && answer->status == 200) return answer;
+        sleep(policy.first_delay);
+    }
+}
+
+// Real HTTP for the function above.
+inline Transport http_transport(std::string host, int port, Milliseconds timeout) {
+    return [=](const Call& call) -> std::optional<Answer> {
+        (void)timeout;
+        httplib::Client client(host, port);
+        httplib::Request request;
+        request.method = call.method;
+        request.path = call.path;
+        request.body = call.body;
+        for (auto& [name, value] : call.headers) request.set_header(name, value);
+        auto result = client.send(request);
+        if (!result) return std::nullopt;
+        Answer answer{result->status, result->body};
+        for (auto& [name, value] : result->headers) answer.headers[name] = value;
+        return answer;
+    };
+}
+-- exercises/23_http_services/05_http_retry/http_retry_test.cpp --
+#include "http_retry.hpp"
+
+#include <doctest/doctest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "running.hpp"
+
+namespace {
+using namespace std::chrono_literals;
+
+// Plays a list of answers and notes how long the client wanted to sleep.
+struct Stage {
+    std::vector<std::optional<Answer>> script;  // the last one is repeated
+    int calls = 0;
+    std::vector<long> slept = {};
+
+    std::optional<Answer> run(const Call& call, const Policy& policy = {}) {
+        return send_with_retry(
+            [this](const Call&) {
+                if (++calls > 50) throw std::runtime_error("50 attempts and still no end");
+                return script[std::min<std::size_t>(static_cast<std::size_t>(calls), script.size()) - 1];
+            },
+            call, policy, [this](Milliseconds t) { slept.push_back(static_cast<long>(t.count())); });
+    }
+};
+using Longs = std::vector<long>;
+Answer status(int s) { return {s, "body " + std::to_string(s)}; }
+}  // namespace
+
+TEST_CASE("a good answer comes back at once") {
+    for (int s : {200, 201, 204, 301}) {
+        CAPTURE(s);
+        Stage stage{{status(s)}};
+        auto a = stage.run({"GET"});
+        REQUIRE(a.has_value());
+        CHECK(a->status == s);
+        CHECK(stage.calls == 1);
+        CHECK(stage.slept.empty());
+    }
+}
+
+TEST_CASE("a hiccup is repaired, with growing pauses") {
+    Stage stage{{std::nullopt, status(503), status(502), status(200)}};
+    auto a = stage.run({"GET"});
+    REQUIRE(a.has_value());
+    CHECK(a->status == 200);
+    CHECK(stage.calls == 4);
+    CHECK(stage.slept == Longs{100, 200, 400});
+}
+
+TEST_CASE("it gives up and returns the last answer") {
+    Stage stage{{status(504), status(503)}};
+    auto a = stage.run({"GET"}, {.attempts = 3, .first_delay = 10ms, .max_delay = 1000ms});
+    REQUIRE(a.has_value());
+    CHECK(a->status == 503);
+    CHECK(stage.calls == 3);
+    CHECK_MESSAGE((stage.slept == Longs{10, 20}), "there is nothing to wait for after the last attempt");
+    Stage silent{{std::nullopt}};
+    CHECK(!silent.run({"GET"}).has_value());
+    CHECK(silent.calls == 4);
+}
+
+TEST_CASE("the pauses have a maximum") {
+    Stage stage{{status(503)}};
+    stage.run({"GET"}, {.attempts = 45, .first_delay = 100ms, .max_delay = 500ms});
+    REQUIRE(stage.slept.size() == 44);
+    CHECK(Longs(stage.slept.begin(), stage.slept.begin() + 5) == Longs{100, 200, 400, 500, 500});
+    CHECK_MESSAGE(stage.slept.back() == 500, "doubling 44 times: did a number overflow?");
+}
+
+TEST_CASE("mistakes of the client are not repeated") {
+    for (int s : {400, 401, 404, 409, 422, 500, 501}) {
+        CAPTURE(s);
+        Stage stage{{status(s)}};
+        auto a = stage.run({"GET"});
+        REQUIRE(a.has_value());
+        CHECK(a->status == s);
+        CHECK(stage.calls == 1);
+    }
+}
+
+TEST_CASE("only idempotent methods are repeated") {
+    for (std::string m : {"GET", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
+        CAPTURE(m);
+        Stage stage{{std::nullopt, status(200)}};
+        stage.run({m});
+        CHECK(stage.calls == 2);
+    }
+    for (std::string m : {"POST", "PATCH"}) {
+        CAPTURE(m);
+        Stage stage{{std::nullopt, status(200)}};
+        CHECK(!stage.run({m}).has_value());
+        CHECK_MESSAGE(stage.calls == 1, "a customer may just have paid twice");
+    }
+    Stage with_key{{status(503), status(200)}};
+    with_key.run({"POST", "/payments", {{"Idempotency-Key", "k1"}}});
+    CHECK_MESSAGE(with_key.calls == 2, "with a key the server recognises the repetition");
+}
+
+TEST_CASE("the server may say how long to wait") {
+    Policy policy{.attempts = 5, .first_delay = 100ms, .max_delay = 5000ms};
+    Stage stage{{Answer{429, "", {{"Retry-After", "3"}}}, Answer{503, "", {{"Retry-After", "60"}}}, Answer{503, "", {{"Retry-After", "soon"}}}, status(200)}};
+    stage.run({"GET"}, policy);
+    CHECK_MESSAGE((stage.slept == Longs{3000, 5000, 400}), "3 s as asked, 60 s limited to 5 s, and the usual 400 ms for a text that is no number");
+    Stage huge{{Answer{503, "", {{"Retry-After", "99999999999999999"}}}, status(200)}};
+    huge.run({"GET"}, policy);
+    REQUIRE(huge.slept.size() == 1);
+    CHECK(huge.slept[0] >= 100);
+    CHECK(huge.slept[0] <= 5000);
+}
+
+TEST_CASE("with a real server that recovers") {
+    std::atomic<int> requests = 0;
+    Running server([&](httplib::Server& s) {
+        s.Get("/", [&](const httplib::Request&, httplib::Response& r) {
+            if (++requests < 3) r.status = 503;
+            else r.set_content("back again", "text/plain");
+        });
+    });
+    auto a = send_with_retry(http_transport("127.0.0.1", server.port(), 2000ms), {"GET", "/"}, {.attempts = 10, .first_delay = 1ms}, [](auto) {});
+    REQUIRE(a.has_value());
+    CHECK(a->body == "back again");
+    CHECK(requests == 3);
+}
+
+TEST_CASE("a server that never answers") {
+    // The system accepts the connection for us, but nobody ever reads from it.
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof address;
+    REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&address), size) == 0);
+    REQUIRE(::listen(fd, 8) == 0);
+    ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &size);
+    auto start = std::chrono::steady_clock::now();
+    auto a = http_transport("127.0.0.1", ntohs(address.sin_port), 100ms)({"GET", "/"});
+    auto took = std::chrono::steady_clock::now() - start;
+    ::close(fd);
+    CHECK(!a.has_value());
+    CHECK_MESSAGE(took < 2s, "the timeout was 100 ms, but the call took " << std::chrono::duration_cast<Milliseconds>(took).count() << " ms");
+}
+-- exercises/23_http_services/05_http_retry/running.hpp --
+// Runs an httplib server on a free port of this computer, for as long as the
+// object lives. You don't edit this file.
+#pragma once
+
+#include <httplib.h>
+
+#include <functional>
+#include <stdexcept>
+#include <thread>
+
+class Running {
+public:
+    explicit Running(const std::function<void(httplib::Server&)>& setup) {
+        setup(server_);
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0) throw std::runtime_error("no free port");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~Running() {
+        server_.stop();
+        thread_.join();
+    }
+    Running(const Running&) = delete;
+
+    int port() const { return port_; }
+    httplib::Client client() const {
+        httplib::Client c("127.0.0.1", port_);
+        c.set_connection_timeout(2);
+        c.set_read_timeout(3);
+        return c;
+    }
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};
+-- exercises/23_http_services/06_signed_tokens/hmac.hpp --
+// HMAC-SHA256: a fingerprint of a text that only somebody with the key can compute.
+// Correct, but written for learning. At work use a library, such as OpenSSL or
+// libsodium. You don't edit this file.
+#pragma once
+
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace crypto {
+
+inline std::string sha256(std::string_view input) {
+    static constexpr std::array<std::uint32_t, 64> k{
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be,
+        0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa,
+        0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85,
+        0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+        0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+    std::array<std::uint32_t, 8> h{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    std::string data(input);
+    data += '\x80';
+    while (data.size() % 64 != 56) data += '\0';
+    std::uint64_t bits = std::uint64_t{input.size()} * 8;
+    for (int s = 56; s >= 0; s -= 8) data += static_cast<char>((bits >> s) & 0xFF);
+    for (std::size_t block = 0; block < data.size(); block += 64) {
+        std::array<std::uint32_t, 64> w{};
+        for (std::size_t i = 0; i < 64; ++i) w[i / 4] = (w[i / 4] << 8) | static_cast<unsigned char>(data[block + i]);
+        for (std::size_t i = 16; i < 64; ++i) {
+            auto a = w[i - 15], b = w[i - 2];
+            w[i] = w[i - 16] + (std::rotr(a, 7) ^ std::rotr(a, 18) ^ (a >> 3)) + w[i - 7] + (std::rotr(b, 17) ^ std::rotr(b, 19) ^ (b >> 10));
+        }
+        auto v = h;
+        for (std::size_t i = 0; i < 64; ++i) {
+            auto t1 = v[7] + (std::rotr(v[4], 6) ^ std::rotr(v[4], 11) ^ std::rotr(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i];
+            auto t2 = (std::rotr(v[0], 2) ^ std::rotr(v[0], 13) ^ std::rotr(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+            v = {t1 + t2, v[0], v[1], v[2], v[3] + t1, v[4], v[5], v[6]};
+        }
+        for (std::size_t i = 0; i < 8; ++i) h[i] += v[i];
+    }
+    std::string out;
+    for (auto word : h)
+        for (int s = 24; s >= 0; s -= 8) out += static_cast<char>((word >> s) & 0xFF);
+    return out;
+}
+
+// 64 hexadecimal digits
+inline std::string hmac(std::string_view key, std::string_view message) {
+    std::string k(key.size() > 64 ? sha256(key) : std::string(key));
+    k.resize(64, '\0');
+    std::string inner, outer;
+    for (char c : k) {
+        inner += static_cast<char>(c ^ 0x36);
+        outer += static_cast<char>(c ^ 0x5c);
+    }
+    std::string hex;
+    for (unsigned char c : sha256(outer + sha256(inner + std::string(message)))) {
+        hex += "0123456789abcdef"[c >> 4];
+        hex += "0123456789abcdef"[c & 15];
+    }
+    return hex;
+}
+
+}  // namespace crypto
+-- exercises/23_http_services/06_signed_tokens/signed_tokens.hpp --
+// signed_tokens: Bug hunt: the forged badge
+//
+// After the login, the server gives the client a *token*, a kind of badge: "this is ada,
+// valid until second 5000". The client sends it with each request. What stops ada from
+// writing "admin" on it? A signature that only the server can compute, because it needs a
+// secret key:
+//
+//     ada.5000.3f9a...            user . expiry . HMAC(key, everything before)
+//
+// HMAC is a fingerprint of a text and a key. Change one letter and it is completely
+// different. JSON Web Tokens (JWT) work like this.
+//
+// There is also an attack with a stopwatch. `==` stops at the first difference. So a wrong
+// signature with a right first letter takes a few nanoseconds longer, and an attacker who
+// measures often enough finds the signature letter by letter. Hence secrets are compared in
+// *constant time*: look at every byte, always, and collect the differences.
+//
+// YOUR TASK: this code works for honest people. Close all the holes:
+//
+// * A badge is valid only with exactly our signature for exactly this user and expiry.
+// * The expiry is a number with digits only. From that second on, the token is invalid.
+// * `sign` refuses names that would make a token ambiguous: a std::invalid_argument for
+//   an empty name or one with a '.'.
+// * `constant_time_equal` reads every byte of both ranges, unless the lengths differ, and
+//   `verify` uses it for the signature.
+//
+// Check it:  ./cppling check signed_tokens
+// Stuck?     ./cppling hint signed_tokens
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include "hmac.hpp"  // crypto::hmac(key, message)
+
+// Works with strings, but also with other containers of bytes (such as those in the tests).
+template <class Bytes>
+bool constant_time_equal(const Bytes& a, const Bytes& b) {
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+        if (static_cast<unsigned char>(a[i]) != static_cast<unsigned char>(b[i])) return false;
+    }
+    return true;
+}
+
+inline std::string sign(const std::string& key, const std::string& user, long expires) {
+    return user + "." + std::to_string(expires) + "." + crypto::hmac(key, user);
+}
+
+// The user of a valid token, otherwise std::nullopt. `now` is in seconds, as `expires` is.
+inline std::optional<std::string> verify(const std::string& key, const std::string& token, long now) {
+    auto first = token.find('.');
+    auto last = token.rfind('.');
+    if (first == std::string::npos || first == last) return std::nullopt;
+    std::string user = token.substr(0, first);
+    long expires = std::atol(token.substr(first + 1, last - first - 1).c_str());
+    std::string signature = token.substr(last + 1);
+    if (expires < now) return std::nullopt;
+    if (!constant_time_equal(signature, crypto::hmac(key, user))) return std::nullopt;
+    return user;
+}
+-- exercises/23_http_services/06_signed_tokens/signed_tokens_test.cpp --
+#include "signed_tokens.hpp"
+
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+const std::string key = "a very secret key";
+
+// A byte that counts how often anybody looks at it.
+struct Watched {
+    unsigned char value = 0;
+    static inline int looks = 0;
+    explicit operator unsigned char() const {
+        ++looks;
+        return value;
+    }
+};
+std::vector<Watched> watched(const std::string& s) {
+    std::vector<Watched> v;
+    for (char c : s) v.push_back({static_cast<unsigned char>(c)});
+    return v;
+}
+int looks(const std::string& a, const std::string& b) {
+    Watched::looks = 0;
+    (void)constant_time_equal(watched(a), watched(b));
+    return Watched::looks;
+}
+}  // namespace
+
+TEST_CASE("the fingerprint function is the real one") {
+    CHECK(crypto::hmac("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+}
+
+TEST_CASE("an honest user gets in") {
+    auto token = sign(key, "ada", 5000);
+    CHECK(token.starts_with("ada.5000."));
+    CHECK(verify(key, token, 4000) == "ada");
+    CHECK(verify(key, token, 4999) == "ada");
+}
+
+TEST_CASE("a token expires") {
+    auto token = sign(key, "ada", 5000);
+    CHECK_MESSAGE(verify(key, token, 5000) == std::nullopt, "from second 5000 on it is invalid");
+    CHECK(verify(key, token, 9999) == std::nullopt);
+}
+
+TEST_CASE("a changed name is noticed") {
+    auto token = sign(key, "ada", 5000);
+    CHECK(verify(key, "eva" + token.substr(3), 4000) == std::nullopt);
+    CHECK(verify("another key", token, 4000) == std::nullopt);
+}
+
+TEST_CASE("nobody can make their own token last longer") {
+    auto token = sign(key, "ada", 5000);
+    CHECK_MESSAGE(verify(key, "ada.9000" + token.substr(8), 6000) == std::nullopt, "ada changed 5000 into 9000, and it was accepted");
+}
+
+TEST_CASE("the whole signature is needed") {
+    auto token = sign(key, "ada", 5000);
+    for (std::size_t cut = 1; cut <= 64; ++cut) {
+        CAPTURE(cut);
+        CHECK_MESSAGE(verify(key, token.substr(0, token.size() - cut), 4000) == std::nullopt, "accepted with this many digits missing");
+    }
+    CHECK_MESSAGE(verify(key, "admin.9999999999.", 4000) == std::nullopt, "a badge without any signature");
+    CHECK(verify(key, token + "0", 4000) == std::nullopt);
+    for (std::size_t i = token.size() - 64; i < token.size(); ++i) {
+        CAPTURE(i);
+        auto wrong = token;
+        wrong[i] = wrong[i] == '0' ? '1' : '0';
+        CHECK(verify(key, wrong, 4000) == std::nullopt);
+    }
+}
+
+TEST_CASE("the expiry has to be a number, even with a correct signature") {
+    for (std::string expiry : {"", "x", "5000x", " 5000", "+5000", "99999999999999999999999"}) {
+        CAPTURE(expiry);
+        std::string content = "ada." + expiry;
+        CHECK(verify(key, content + "." + crypto::hmac(key, content), 10) == std::nullopt);
+    }
+}
+
+TEST_CASE("text that isn't a token at all") {
+    for (std::string text : {"", ".", "..", "...", "ada", "ada.5000", ".5000."}) {
+        CAPTURE(text);
+        CHECK(verify(key, text, 10) == std::nullopt);
+    }
+    CHECK_MESSAGE(verify(key, ".5000." + crypto::hmac(key, ".5000"), 10) == std::nullopt, "a badge without a name");
+}
+
+TEST_CASE("names that would confuse us are refused") {
+    CHECK_THROWS_AS(sign(key, "", 5000), std::invalid_argument);
+    CHECK_THROWS_AS(sign(key, "ada.9000", 5000), std::invalid_argument);
+}
+
+TEST_CASE("constant_time_equal compares correctly") {
+    CHECK(constant_time_equal(std::string("abc"), std::string("abc")));
+    CHECK(constant_time_equal(std::string(), std::string()));
+    CHECK(!constant_time_equal(std::string("abc"), std::string("abd")));
+    CHECK(!constant_time_equal(std::string("abc"), std::string("xbc")));
+    CHECK_MESSAGE(!constant_time_equal(std::string("abc"), std::string("ab")), "different lengths");
+    CHECK(!constant_time_equal(std::string(), std::string("a")));
+    CHECK_MESSAGE(!constant_time_equal(std::string("\x01\x02"), std::string("\x02\x01")), "two differences must not cancel each other out");
+}
+
+TEST_CASE("constant_time_equal does the same work wherever the difference is") {
+    int equal = looks("0123456789", "0123456789");
+    CHECK(equal == 20);
+    CHECK_MESSAGE(looks("x123456789", "0123456789") == equal, "a difference at the start is found faster: that can be measured");
+    CHECK(looks("012345678x", "0123456789") == equal);
+}
+-- exercises/23_http_services/07_etag_tests/conditional_get.hpp --
+// The code you test. It is correct: don't change it.
+#pragma once
+
+#include <string>
+#include <string_view>
+
+struct Document {
+    std::string content;
+    int version = 1;
+};
+
+struct Reply {
+    int status = 0;
+    std::string body;
+    std::string etag;
+};
+
+// Answers "GET this document". `if_none_match` is the value of the header with that name,
+// or empty if the client didn't send it.
+//
+// * The ETag of a document is its version in quotes, with a v: "v7" (the quotes included).
+//   Every reply contains it.
+// * Normally the reply is 200 with the content.
+// * If the client already has this version, it is 304 (Not Modified) with an empty body.
+//   The client has it if if_none_match
+//     - is the ETag, or
+//     - is a list, separated by commas, that contains the ETag: "v5", "v7". Spaces around
+//       the commas are optional. Or
+//     - contains the ETag with W/ in front ("weak"): W/"v7". Or
+//     - is a single star: *
+inline Reply conditional_get(const Document& document, std::string_view if_none_match) {
+    const std::string etag = "\"v" + std::to_string(document.version) + "\"";
+    bool known = if_none_match == "*";
+    while (!if_none_match.empty()) {
+        auto comma = if_none_match.find(',');
+        std::string_view tag = if_none_match.substr(0, comma);
+        if_none_match.remove_prefix(comma == std::string_view::npos ? if_none_match.size() : comma + 1);
+        while (tag.starts_with(' ')) tag.remove_prefix(1);
+        while (tag.ends_with(' ')) tag.remove_suffix(1);
+        if (tag.starts_with("W/")) tag.remove_prefix(2);
+        if (tag == etag) known = true;
+    }
+    if (known) return {304, "", etag};
+    return {200, document.content, etag};
+}
+-- exercises/23_http_services/07_etag_tests/etag_tests_test.cpp --
+// etag_tests: Nothing new? Then say so
+//
+// A page is loaded a thousand times, but changes once a week. Sending it each time is a
+// waste. HTTP has a neat trick: the server gives each version a label, the *ETag*. The
+// client keeps page and label, and the next time it asks: "give me the page, unless it is
+// still this version".
+//
+//     client                                        server
+//       | GET /page                                    |
+//       |--------------------------------------------->|
+//       |<---------- 200, ETag: "v7", the whole page --|
+//       |                                              |
+//       | GET /page                                    |
+//       | If-None-Match: "v7"                          |
+//       |--------------------------------------------->|
+//       |<---------- 304, ETag: "v7", no body ---------|   take your copy
+//
+// A mistake here is nasty: users see an old page for days, and it works fine for the
+// developer, who has nothing stored yet. Reason enough for good tests.
+//
+// YOUR TASK: write tests for `conditional_get`. Read its comment first. `cppling` runs your
+// tests on the correct code and on versions with planted bugs, and they must catch each one.
+// Raw strings save you from escaping quotes:  R"("v7")"  is the text  "v7"  with quotes.
+//
+// Check it:  ./cppling check etag_tests
+// Stuck?     ./cppling hint etag_tests
+#include <doctest/doctest.h>
+
+#include <string>
+
+#include "conditional_get.hpp"
+
+TEST_CASE("a client without a copy gets the whole document") {
+    Document page{"hello", 7};
+    CHECK(conditional_get(page, "").status == 200);
+}
+
+// TODO: more tests
+-- exercises/23_http_services/08_http_pagination/event_store.hpp --
+// A store with many events. It behaves like a table in a database. You don't edit this file.
+#pragma once
+
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct Event {
+    long id = 0;
+    std::string text;
+};
+
+class EventStore {
+public:
+    void add(long id, std::string text) {
+        std::scoped_lock lock(mutex_);
+        events_.push_back({id, std::move(text)});
+        std::ranges::sort(events_, {}, &Event::id);
+    }
+
+    // At most `limit` events with an id greater than `after`, ordered by id.
+    std::vector<Event> read(long after, std::size_t limit) const {
+        std::scoped_lock lock(mutex_);
+        largest_read_ = std::max(largest_read_, limit);
+        ++reads_;
+        auto first = std::ranges::upper_bound(events_, after, {}, &Event::id);
+        auto n = std::min(limit, static_cast<std::size_t>(events_.end() - first));
+        return {first, first + static_cast<std::ptrdiff_t>(n)};
+    }
+
+    // For the tests: how was the store used?
+    std::size_t largest_read() const {
+        std::scoped_lock lock(mutex_);
+        return largest_read_;
+    }
+    int reads() const {
+        std::scoped_lock lock(mutex_);
+        return reads_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<Event> events_;
+    mutable std::size_t largest_read_ = 0;
+    mutable int reads_ = 0;
+};
+-- exercises/23_http_services/08_http_pagination/http_pagination.hpp --
+// http_pagination: A million rows, please
+//
+// "GET /events" is fine with ten events. With a million, the server needs gigabytes for the
+// answer, and the browser gives up. Two ways out:
+//
+// 1. Pages. The simple way is "page 7, 100 per page". But if something is added or deleted
+//    while the user turns the pages, events come twice or are missed. And databases are slow
+//    at skipping. Better is a *cursor*: "100 events after number 731".
+//
+//        GET /events?limit=2            {"events":[...], "next":"731"}
+//        GET /events?limit=2&after=731  {"events":[...], "next":null}      <- the end
+//
+//    How do you know whether there is more? Ask the store for one event more than you need.
+//
+// 2. Streaming, for an export of everything. The body is sent in *chunks* while it is being
+//    made, so only a small part is in memory at any time. In httplib:
+//
+//        response.set_chunked_content_provider("text/plain",
+//            [](std::size_t offset, httplib::DataSink& sink) {
+//                sink.write(data, size);     // returns false if the client has gone
+//                sink.done();                // nothing more will come
+//                return true;                // false: break the connection off
+//            });
+//
+//    The function is called again and again until done(). It runs *after* your route has
+//    returned! Whatever it needs to remember between the calls must live in the lambda (with
+//    `mutable`) or in a shared_ptr.
+//
+// YOUR TASK: write `add_routes`.
+//
+// * GET /events as above, application/json. An event is {"id":731,"text":"..."}. `limit` is 1
+//   to 100, the default is 20, larger numbers count as 100. `after` is a number of 0 or more,
+//   the default is 0. Anything else: 400 with {"error":"..."} (choose the text).
+// * GET /export: every event as one line of JSON (application/x-ndjson), read from the store in
+//   pieces of 100 at most.
+//
+// Check it:  ./cppling check http_pagination
+// Stuck?     ./cppling hint http_pagination
+#pragma once
+
+#include <httplib.h>
+
+#include <nlohmann/json.hpp>
+#include <string>
+
+#include "event_store.hpp"
+
+// The store lives longer than the server.
+inline void add_routes(httplib::Server& server, const EventStore& store) {
+    // TODO
+    (void)server;
+    (void)store;
+}
+-- exercises/23_http_services/08_http_pagination/http_pagination_test.cpp --
+#include "http_pagination.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "running.hpp"
+
+using nlohmann::json;
+
+namespace {
+json get(httplib::Client& c, const std::string& path, int expected = 200) {
+    auto r = c.Get(path);
+    REQUIRE_MESSAGE(static_cast<bool>(r), "no answer for " << path);
+    INFO("the body: " << r->body.substr(0, 200));
+    REQUIRE_MESSAGE(r->status == expected, "GET " << path);
+    CHECK(r->get_header_value("Content-Type") == "application/json");
+    auto j = json::parse(r->body, nullptr, false);
+    REQUIRE_MESSAGE(j.is_object(), "expected a JSON object");
+    return j;
+}
+std::vector<long> ids(const json& page) {
+    std::vector<long> v;
+    for (auto& e : page.at("events")) v.push_back(e.at("id").get<long>());
+    return v;
+}
+// ids 10, 20, 30, ...
+void fill(EventStore& store, int n) {
+    for (int i = 1; i <= n; ++i) store.add(i * 10, "event " + std::to_string(i));
+}
+using Longs = std::vector<long>;
+}  // namespace
+
+TEST_CASE("the first page, the next one, and the end") {
+    EventStore store;
+    fill(store, 5);
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    auto c = server.client();
+    auto page = get(c, "/events?limit=2");
+    CHECK(page["events"][0] == json{{"id", 10}, {"text", "event 1"}});
+    CHECK(ids(page) == Longs{10, 20});
+    CHECK(page["next"] == "20");
+    page = get(c, "/events?limit=2&after=20");
+    CHECK(ids(page) == Longs{30, 40});
+    page = get(c, "/events?limit=2&after=40");
+    CHECK(ids(page) == Longs{50});
+    CHECK(page["next"] == nullptr);
+}
+
+TEST_CASE("a last page that is exactly full has no next one") {
+    EventStore store;
+    fill(store, 4);
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    auto c = server.client();
+    auto page = get(c, "/events?limit=2&after=20");
+    CHECK(ids(page) == Longs{30, 40});
+    CHECK_MESSAGE(page["next"] == nullptr, "the next page would be empty");
+    page = get(c, "/events?after=40");
+    CHECK_MESSAGE(page["events"] == json::array(), "no events is an empty list, not null");
+    CHECK(page["next"] == nullptr);
+}
+
+TEST_CASE("nothing comes twice when events are deleted or added while reading") {
+    EventStore store;
+    fill(store, 4);
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    auto c = server.client();
+    auto page = get(c, "/events?limit=2");
+    store.add(5, "a late one at the start");
+    CHECK(ids(get(c, "/events?limit=2&after=" + page["next"].get<std::string>())) == Longs{30, 40});
+    CHECK_MESSAGE((ids(get(c, "/events?after=25")) == Longs{30, 40}), "the event of the cursor may have been deleted");
+}
+
+TEST_CASE("the size of a page") {
+    EventStore store;
+    fill(store, 250);
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    auto c = server.client();
+    CHECK(ids(get(c, "/events")).size() == 20);
+    CHECK(ids(get(c, "/events?limit=1")).size() == 1);
+    CHECK(ids(get(c, "/events?limit=100")).size() == 100);
+    CHECK_MESSAGE(ids(get(c, "/events?limit=1000000")).size() == 100, "larger numbers count as 100");
+    CHECK_MESSAGE(store.largest_read() <= 101, "a page needs at most 101 events, but one read asked for " << store.largest_read());
+}
+
+TEST_CASE("nonsense in the parameters") {
+    EventStore store;
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    auto c = server.client();
+    for (std::string query : {"limit=0", "limit=-1", "limit=x", "limit=2x", "limit=", "after=-1", "after=abc", "after=", "after=99999999999999999999999"}) {
+        CAPTURE(query);
+        CHECK(get(c, "/events?" + query, 400).contains("error"));
+    }
+}
+
+TEST_CASE("the export contains everything and is read in pieces") {
+    for (int n : {0, 1, 100, 1234}) {
+        CAPTURE(n);
+        EventStore store;
+        fill(store, n);
+        Running server([&](httplib::Server& s) { add_routes(s, store); });
+        auto r = server.client().Get("/export");
+        REQUIRE(static_cast<bool>(r));
+        CHECK(r->status == 200);
+        CHECK(r->get_header_value("Content-Type") == "application/x-ndjson");
+        CHECK_MESSAGE(r->get_header_value("Transfer-Encoding") == "chunked", "the export should be streamed");
+        std::istringstream in(r->body);
+        int count = 0;
+        bool in_order = true;
+        for (std::string line; std::getline(in, line);) {
+            auto e = json::parse(line, nullptr, false);
+            ++count;
+            in_order = in_order && e.is_object() && e.value("id", 0) == count * 10 && e.value("text", "") == "event " + std::to_string(count);
+        }
+        CHECK(count == n);
+        CHECK(in_order);
+        CHECK_MESSAGE(store.largest_read() <= 100, "read at most 100 events at once");
+        CHECK_MESSAGE(store.reads() <= n / 100 + 2, "that many reads were not necessary");
+    }
+}
+
+TEST_CASE("two exports at the same time don't disturb each other") {
+    EventStore store;
+    fill(store, 500);
+    Running server([&](httplib::Server& s) { add_routes(s, store); });
+    std::string a, b;
+    {
+        std::thread other([&] {
+            if (auto r = server.client().Get("/export")) a = r->body;
+        });
+        if (auto r = server.client().Get("/export")) b = r->body;
+        other.join();
+    }
+    CHECK(!a.empty());
+    CHECK(a == b);
+}
+-- exercises/23_http_services/08_http_pagination/running.hpp --
+// Runs an httplib server on a free port of this computer, for as long as the
+// object lives. You don't edit this file.
+#pragma once
+
+#include <httplib.h>
+
+#include <functional>
+#include <stdexcept>
+#include <thread>
+
+class Running {
+public:
+    explicit Running(const std::function<void(httplib::Server&)>& setup) {
+        setup(server_);
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0) throw std::runtime_error("no free port");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~Running() {
+        server_.stop();
+        thread_.join();
+    }
+    Running(const Running&) = delete;
+
+    int port() const { return port_; }
+    httplib::Client client() const {
+        httplib::Client c("127.0.0.1", port_);
+        c.set_connection_timeout(2);
+        c.set_read_timeout(3);
+        return c;
+    }
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};
+-- exercises/23_http_services/09_link_shortener/link_shortener.hpp --
+// link_shortener: Checkpoint: a link shortener
+//
+// A complete little service: long addresses in, short ones out. It has everything a real one
+// has: routes, JSON, checks of the input, a token for administrators, paging and threads.
+//
+//     POST   /links          {"url": "https://...", "code": "docs"}     needs the token
+//                            201 {"code": "docs", "url": "...", "visits": 0}
+//                            and a header "Location: /docs"
+//     GET    /links          200 {"links": [...], "next": "docs"}       needs the token
+//     GET    /links/docs     200 {"code": ..., "url": ..., "visits": 3} needs the token
+//     DELETE /links/docs     204 without a body                        needs the token
+//     GET    /docs           302, header "Location: https://...", counts one visit
+//
+// The rules:
+//
+//  1. Every body is application/json. Every error is {"error": "some text"}: 400 (not a JSON
+//     object), 401 (no or a wrong token), 404, 409 (the code exists), 413 (the body is larger
+//     than 10'000 bytes), 422 (a value is wrong).
+//  2. The token comes as "Authorization: Bearer <token>". It is checked before anything else
+//     under /links, also before the body.
+//  3. "url": a string that starts with http:// or https://, has something after it, and contains
+//     no space and no control character (codes below 32, and 127). A "\r\n" in a header would let
+//     an attacker add headers of their own!
+//  4. "code" is optional: 1 to 20 characters from a-z, 0-9 and '-'. "links" is reserved: 422. If it
+//     is missing, make one of 6 characters that isn't in use.
+//  5. GET /links is sorted by code. "limit" is 1 to 100 with the default 20 (otherwise 422), and
+//     "after" is the last code of the page before. "next" is null on the last page.
+//  6. All of it is called by several threads at once. No visit may get lost, and no code be given
+//     out twice.
+//
+// YOUR TASK: write it. Separate two things: a class for the links that knows nothing about HTTP,
+// and the thin layer of routes. That makes it easier to think about, and to test.
+//
+// server.set_payload_max_length(...) makes httplib refuse large bodies. And
+// `set_error_handler` is a good place for answers that httplib gives by itself (404, 413).
+//
+// Check it:  ./cppling check link_shortener
+// Stuck?     ./cppling hint link_shortener
+#pragma once
+
+#include <httplib.h>
+
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <string>
+
+class LinkShortener {
+public:
+    explicit LinkShortener(std::string token) : token_(std::move(token)) {}
+
+    // The object lives longer than the server.
+    void add_routes(httplib::Server& server) {
+        // TODO
+        (void)server;
+    }
+
+private:
+    std::string token_;
+};
+-- exercises/23_http_services/09_link_shortener/link_shortener_test.cpp --
+#include "link_shortener.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "running.hpp"
+
+using nlohmann::json;
+
+namespace {
+const std::string page = "https://example.org/a/long/page?x=1";
+
+struct Service {
+    LinkShortener links{"s3cret"};
+    Running server{[this](httplib::Server& s) { links.add_routes(s); }};
+    httplib::Client c = server.client();
+    httplib::Headers token{{"Authorization", "Bearer s3cret"}};
+
+    httplib::Result post(const json& j) { return c.Post("/links", token, j.dump(), "application/json"); }
+    void add(const std::string& code) { REQUIRE(status(post({{"url", page}, {"code", code}})) == 201); }
+
+    static int status(const httplib::Result& r) { return r ? r->status : -1; }
+    static json body(const httplib::Result& r) {
+        REQUIRE(static_cast<bool>(r));
+        CHECK_MESSAGE(r->get_header_value("Content-Type") == "application/json", "every body is application/json");
+        return json::parse(r->body, nullptr, false);
+    }
+    static void is_error(const httplib::Result& r, int expected) {
+        REQUIRE_MESSAGE(static_cast<bool>(r), "no answer");
+        CHECK(r->status == expected);
+        auto j = body(r);
+        CHECK_MESSAGE((j.is_object() && j.contains("error") && j["error"].is_string()), "errors look like {\"error\": \"text\"}, but got: " << r->body);
+    }
+};
+}  // namespace
+
+TEST_CASE("create a link, use it, look at it, delete it") {
+    Service s;
+    auto created = s.post({{"url", page}, {"code", "docs"}});
+    REQUIRE(Service::status(created) == 201);
+    CHECK(Service::body(created) == json{{"code", "docs"}, {"url", page}, {"visits", 0}});
+    CHECK(created->get_header_value("Location") == "/docs");
+
+    for (int i = 0; i < 3; ++i) {
+        auto visit = s.c.Get("/docs");
+        REQUIRE(Service::status(visit) == 302);
+        CHECK(visit->get_header_value("Location") == page);
+    }
+    CHECK(Service::body(s.c.Get("/links/docs", s.token)) == json{{"code", "docs"}, {"url", page}, {"visits", 3}});
+
+    auto deleted = s.c.Delete("/links/docs", s.token);
+    CHECK(Service::status(deleted) == 204);
+    CHECK(deleted->body == "");
+    Service::is_error(s.c.Get("/docs"), 404);
+    Service::is_error(s.c.Get("/links/docs", s.token), 404);
+    Service::is_error(s.c.Delete("/links/docs", s.token), 404);
+}
+
+TEST_CASE("without a code, the service makes one") {
+    Service s;
+    std::set<std::string> codes;
+    for (int i = 0; i < 30; ++i) {
+        auto r = s.post({{"url", page}});
+        REQUIRE(Service::status(r) == 201);
+        std::string code = Service::body(r)["code"];
+        CAPTURE(code);
+        CHECK(code.size() == 6);
+        CHECK(code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string::npos);
+        codes.insert(code);
+        CHECK(Service::status(s.c.Get("/" + code)) == 302);
+    }
+    CHECK_MESSAGE(codes.size() == 30, "the same code was given out twice");
+}
+
+TEST_CASE("everything under /links needs the token") {
+    Service s;
+    s.add("docs");
+    for (std::string wrong : {"", "s3cret", "Bearer ", "Bearer s3cre", "Bearer s3crets", "bearer s3cret"}) {
+        CAPTURE(wrong);
+        httplib::Headers h{{"Authorization", wrong}};
+        Service::is_error(s.c.Get("/links", h), 401);
+        Service::is_error(s.c.Get("/links/docs", h), 401);
+        Service::is_error(s.c.Delete("/links/docs", h), 401);
+        Service::is_error(s.c.Post("/links", h, "not even JSON", "application/json"), 401);
+    }
+    Service::is_error(s.c.Get("/links"), 401);
+    CHECK_MESSAGE(Service::status(s.c.Get("/docs")) == 302, "visiting is free for everybody, and the link must still be there");
+}
+
+TEST_CASE("bodies that make no sense") {
+    Service s;
+    for (std::string text : {"", "{", "[]", "42", "null"}) {
+        CAPTURE(text);
+        Service::is_error(s.c.Post("/links", s.token, text, "application/json"), 400);
+    }
+    Service::is_error(s.c.Post("/links", s.token, std::string(10'001, 'x'), "application/json"), 413);
+    CHECK_MESSAGE(Service::status(s.post({{"url", "https://example.org/" + std::string(9'000, 'x')}})) == 201, "9 kB are allowed");
+}
+
+TEST_CASE("wrong values") {
+    Service s;
+    for (json url : std::vector<json>{nullptr, 5, "", "example.org", "ftp://example.org", "javascript:alert(1)", "http://", "https://", "https://a b",
+                                      "https://a\r\nSet-Cookie: x=1", "https://a\x7f", " https://a"}) {
+        CAPTURE(url.dump());
+        Service::is_error(s.post({{"url", url}}), 422);
+    }
+    Service::is_error(s.post({{"code", "abc"}}), 422);
+    for (json code : std::vector<json>{nullptr, 5, "", "Docs", "a b", "a/b", "a_b", "123456789012345678901", "links"}) {
+        CAPTURE(code.dump());
+        Service::is_error(s.post({{"url", page}, {"code", code}}), 422);
+    }
+    CHECK(Service::status(s.post({{"url", "http://a"}, {"code", "12345678901234567-20"}})) == 201);
+}
+
+TEST_CASE("a code can be used once") {
+    Service s;
+    s.add("docs");
+    Service::is_error(s.post({{"url", "https://other.org"}, {"code", "docs"}}), 409);
+    CHECK_MESSAGE(s.c.Get("/docs")->get_header_value("Location") == page, "the old link must not change");
+}
+
+TEST_CASE("the list, page by page") {
+    Service s;
+    CHECK(Service::body(s.c.Get("/links", s.token)) == json{{"links", json::array()}, {"next", nullptr}});
+    for (std::string code : {"d", "a", "c", "b"}) s.add(code);
+    auto codes = [](const json& j) {
+        std::string all;
+        for (auto& l : j.at("links")) all += l.at("code").get<std::string>();
+        return all;
+    };
+    auto first = Service::body(s.c.Get("/links?limit=2", s.token));
+    CHECK(codes(first) == "ab");
+    CHECK(first["next"] == "b");
+    CHECK(first["links"][0] == json{{"code", "a"}, {"url", page}, {"visits", 0}});
+    auto second = Service::body(s.c.Get("/links?limit=2&after=b", s.token));
+    CHECK(codes(second) == "cd");
+    CHECK_MESSAGE(second["next"] == nullptr, "this was the last page");
+    CHECK(codes(Service::body(s.c.Get("/links?after=bb", s.token))) == "cd");
+    for (std::string bad : {"0", "101", "-1", "x", "5x", ""}) {
+        CAPTURE(bad);
+        Service::is_error(s.c.Get("/links?limit=" + bad, s.token), 422);
+    }
+}
+
+TEST_CASE("addresses that don't exist") {
+    Service s;
+    Service::is_error(s.c.Get("/nothing"), 404);
+    Service::is_error(s.c.Get("/"), 404);
+    Service::is_error(s.c.Get("/a/b/c"), 404);
+}
+
+TEST_CASE("many clients at once") {
+    Service s;
+    s.add("hot");
+    std::mutex m;
+    std::set<std::string> codes;
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&] {
+                auto c = s.server.client();
+                for (int i = 0; i < 25; ++i) {
+                    c.Get("/hot");
+                    auto r = c.Post("/links", s.token, json{{"url", page}}.dump(), "application/json");
+                    if (!r || r->status != 201) continue;
+                    std::scoped_lock lock(m);
+                    codes.insert(json::parse(r->body, nullptr, false).value("code", ""));
+                }
+            });
+    }
+    CHECK_MESSAGE(codes.size() == 100, "100 links should have 100 different codes");
+    CHECK_MESSAGE(Service::body(s.c.Get("/links/hot", s.token))["visits"] == 100, "visits got lost");
+}
+-- exercises/23_http_services/09_link_shortener/running.hpp --
+// Runs an httplib server on a free port of this computer, for as long as the
+// object lives. You don't edit this file.
+#pragma once
+
+#include <httplib.h>
+
+#include <functional>
+#include <stdexcept>
+#include <thread>
+
+class Running {
+public:
+    explicit Running(const std::function<void(httplib::Server&)>& setup) {
+        setup(server_);
+        port_ = server_.bind_to_any_port("127.0.0.1");
+        if (port_ <= 0) throw std::runtime_error("no free port");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~Running() {
+        server_.stop();
+        thread_.join();
+    }
+    Running(const Running&) = delete;
+
+    int port() const { return port_; }
+    httplib::Client client() const {
+        httplib::Client c("127.0.0.1", port_);
+        c.set_connection_timeout(2);
+        c.set_read_timeout(3);
+        return c;
+    }
+
+private:
+    httplib::Server server_;
+    int port_ = 0;
+    std::thread thread_;
+};

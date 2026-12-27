@@ -53,9 +53,9 @@ TEST_CASE("a file keeps the data") {
 
 TEST_CASE("wrong SQL throws, with the reason") {
     Database db(":memory:");
-    auto e = error_of([&] { db.exec("SELECT * FROM nothing"); });
+    auto e = error_of([&] { db.exec("SELECT * FROM missing"); });
     CHECK(e.code() == SQLITE_ERROR);
-    CHECK(std::string(e.what()) == "no such table: nothing");
+    CHECK(std::string(e.what()) == "no such table: missing");
     db.exec("CREATE TABLE t (n INTEGER UNIQUE); INSERT INTO t VALUES (1)");
     CHECK(error_of([&] { db.exec("INSERT INTO t VALUES (1)"); }).code() == SQLITE_CONSTRAINT);
     CHECK_MESSAGE(count(db, "t") == 1, "the database can still be used after an error");

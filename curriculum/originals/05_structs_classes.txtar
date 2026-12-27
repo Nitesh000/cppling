@@ -1,0 +1,1236 @@
+-- exercises/05_structs_classes/01_order_total/order_total.hpp --
+// order_total: Order up!
+//
+// A `struct` bundles values that belong together, and gives each a name:
+//
+//     struct Point {
+//         int x = 0;        // a member, with the value it starts with
+//         int y = 0;
+//     };                    // note the semicolon
+//
+//     Point p{3, 4};              // in the order of the members
+//     Point q{.x = 3, .y = 4};    // the same, with names
+//     Point r;                    // x and y are 0
+//     p.x = 10;
+//
+// Always give numbers a starting value. Without `= 0`, `Point r;` would contain
+// whatever was in memory before.
+//
+// YOUR TASK:
+//   1. A customer wants two teas, but an Item doesn't know how many there are.
+//      Add a member `quantity`, a whole number that starts at 1. Put it after
+//      the price.
+//   2. Write total and most_expensive.
+//
+// Prices are whole cents. Never use `double` for money: 0.1 + 0.2 isn't 0.3
+// there.
+//
+// Check it:  ./cppling check order_total
+// Stuck?     ./cppling hint order_total
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct Item {
+    std::string name;
+    int price_cents = 0;  // the price of one piece
+};
+
+struct Order {
+    std::string customer;
+    std::vector<Item> items;
+};
+
+// Returns what the whole order costs, in cents.
+inline int total(const Order& order) {
+    // TODO
+    return -static_cast<int>(order.items.size());
+}
+
+// Returns a copy of the item with the highest price for ONE piece. When there
+// are several, returns the first. An empty order gives an Item without a name
+// that costs 0.
+inline Item most_expensive(const Order& order) {
+    // TODO
+    Item best;
+    best.name = order.customer;
+    return best;
+}
+-- exercises/05_structs_classes/01_order_total/order_total_test.cpp --
+#include "order_total.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+TEST_CASE("a new item is there once and costs nothing") {
+    Item item;
+    CHECK(item.quantity == 1);
+    CHECK(item.price_cents == 0);
+}
+
+TEST_CASE("the total counts every piece") {
+    const Order order{"Ada", {{"Tea", 250, 2}, {"Scone", 325, 1}}};
+    CHECK(total(order) == 825);
+}
+
+TEST_CASE("an item without a quantity counts once") {
+    Item cake;
+    cake.name = "Cake";
+    cake.price_cents = 400;
+    CHECK(total(Order{"Bob", {cake, cake}}) == 800);
+}
+
+TEST_CASE("an empty order costs nothing") {
+    CHECK(total(Order{"Eve", {}}) == 0);
+}
+
+TEST_CASE("most_expensive compares the price of one piece") {
+    const Order order{"Ada", {{"Tea", 250, 10}, {"Cake", 400, 1}, {"Water", 100, 50}}};
+    CHECK(most_expensive(order).name == "Cake");
+    CHECK(most_expensive(order).price_cents == 400);
+}
+
+TEST_CASE("the first of equally expensive items wins") {
+    CHECK(most_expensive(Order{"Ada", {{"Tea", 1, 1}, {"Cocoa", 300, 1}, {"Latte", 300, 1}}}).name == "Cocoa");
+}
+
+TEST_CASE("the most expensive item of nothing has no name and costs 0") {
+    const Item nothing = most_expensive(Order{"Eve", {}});
+    CHECK(nothing.name == "");
+    CHECK(nothing.price_cents == 0);
+}
+-- exercises/05_structs_classes/02_bank_account/bank_account.hpp --
+// bank_account: The bank's promise
+//
+// Some values must follow a rule at all times: "the balance is never negative".
+// Such a rule is called an invariant. When everybody can change the value
+// directly, everybody can break the rule. A `class` protects it:
+//
+//     class Lamp {
+//     public:                         // everybody may use this part
+//         void press() { on_ = !on_; }
+//         bool is_on() const { return on_; }
+//
+//     private:                        // only the functions of Lamp may use this
+//         bool on_ = false;
+//     };
+//
+// Functions inside a class are called member functions or methods. They see the
+// members directly. The `_` at the end is a habit of many teams that marks
+// private members. (`const` after a method means: it changes nothing. More on
+// that soon.)
+//
+// `struct` and `class` are nearly the same. In a struct everything is public
+// unless you say otherwise, in a class everything is private.
+//
+// YOUR TASK: this bank loses money.
+//   1. Nobody outside the class may reach `cents_` any more.
+//   2. deposit and withdraw accept only amounts above 0, and an account never
+//      goes below 0. When they refuse, they return false and change nothing.
+//   3. transfer moves money completely or not at all.
+//
+// Check it:  ./cppling check bank_account
+// Stuck?     ./cppling hint bank_account
+
+#pragma once
+
+class Account {
+public:
+    int cents_ = 0;
+
+    int balance() const { return cents_; }
+
+    bool deposit(int cents) {
+        cents_ += cents;
+        return true;
+    }
+
+    bool withdraw(int cents) {
+        cents_ -= cents;
+        return true;
+    }
+};
+
+// Moves money from one account to the other. Returns false, and changes neither
+// account, when that isn't possible.
+inline bool transfer(Account& from, Account& to, int cents) {
+    from.cents_ -= cents;
+    to.cents_ += cents;
+    return true;
+}
+-- exercises/05_structs_classes/02_bank_account/bank_account_test.cpp --
+#include "bank_account.hpp"
+
+#include <doctest/doctest.h>
+
+#include <initializer_list>
+
+namespace {
+
+// True when code outside the class can reach the member cents_.
+template <typename T>
+concept has_open_vault = requires(T account) { account.cents_; };
+
+Account account_with(int cents) {
+    Account account;
+    if (cents > 0) account.deposit(cents);
+    return account;
+}
+
+}  // namespace
+
+TEST_CASE("nobody outside the class can reach the money") {
+    const bool open = has_open_vault<Account>;
+    CHECK_MESSAGE(!open, "any code can still write account.cents_ = 1000000");
+}
+
+TEST_CASE("a new account is empty") {
+    CHECK(Account{}.balance() == 0);
+}
+
+TEST_CASE("deposit adds money") {
+    Account account;
+    CHECK(account.deposit(500));
+    CHECK(account.deposit(1));
+    CHECK(account.balance() == 501);
+}
+
+TEST_CASE("deposit refuses zero and negative amounts") {
+    Account account = account_with(500);
+    CHECK_FALSE(account.deposit(0));
+    CHECK_FALSE(account.deposit(-100));
+    CHECK(account.balance() == 500);
+}
+
+TEST_CASE("withdraw takes money out, up to the last cent") {
+    Account account = account_with(500);
+    CHECK(account.withdraw(200));
+    CHECK(account.balance() == 300);
+    CHECK(account.withdraw(300));
+    CHECK(account.balance() == 0);
+}
+
+TEST_CASE("withdraw never goes below zero") {
+    Account account = account_with(500);
+    CHECK_FALSE(account.withdraw(501));
+    CHECK(account.balance() == 500);
+}
+
+TEST_CASE("withdrawing a negative amount is not a secret deposit") {
+    Account account = account_with(500);
+    CHECK_FALSE(account.withdraw(-1000));
+    CHECK_FALSE(account.withdraw(0));
+    CHECK(account.balance() == 500);
+}
+
+TEST_CASE("transfer moves money") {
+    Account ada = account_with(500);
+    Account bob = account_with(100);
+    CHECK(transfer(ada, bob, 400));
+    CHECK(ada.balance() == 100);
+    CHECK(bob.balance() == 500);
+}
+
+TEST_CASE("a refused transfer changes neither account") {
+    Account ada = account_with(500);
+    Account bob = account_with(100);
+    for (int cents : {501, 0, -50}) {
+        CAPTURE(cents);
+        CHECK_FALSE(transfer(ada, bob, cents));
+        CHECK(ada.balance() == 500);
+        CHECK(bob.balance() == 100);
+    }
+}
+-- exercises/05_structs_classes/03_constructors/constructors.hpp --
+// constructors: Born ready
+//
+// A constructor has the name of the class and runs when an object is created.
+// Its job: afterwards the object is complete and valid.
+//
+//     class Circle {
+//     public:
+//         explicit Circle(double r) : radius_(r) {}
+//                                   ^^^^^^^^^^^^ member initialiser list
+//     private:
+//         double radius_;
+//     };
+//     Circle c{2.5};
+//
+// The list after the `:` creates the members with their first value. The body
+// between { } runs later, when all members exist already. There you can only
+// assign new values, and a `const` member never accepts a new value.
+//
+// Members are always created in the order in which the class DECLARES them, at
+// the bottom. The order in the list doesn't matter.
+//
+// `explicit` on a constructor with one parameter forbids silent conversions.
+// Without it, a function that wants a Circle would accept a plain 2.5.
+//
+// YOUR TASK: repair the two classes.
+//   1. Ticket doesn't compile. Its number must stay const.
+//   2. Room sometimes has a crazy area. Read about the order above. Room keeps
+//      its three members, and area() keeps returning area_.
+//   3. A number must not silently turn into a Ticket.
+//
+// Check it:  ./cppling check constructors
+// Stuck?     ./cppling hint constructors
+
+#pragma once
+
+#include <string>
+
+class Ticket {
+public:
+    // A ticket for any seat.
+    Ticket(int number) {
+        number_ = number;
+        seat_ = "any";
+    }
+
+    // A ticket for one particular seat.
+    Ticket(int number, const std::string& seat) {
+        number_ = number;
+        seat_ = seat;
+    }
+
+    int number() const { return number_; }
+    const std::string& seat() const { return seat_; }
+
+private:
+    const int number_;
+    std::string seat_;
+};
+
+class Room {
+public:
+    Room(int width, int length) : width_(width), length_(length), area_(width_ * length_) {}
+
+    int width() const { return width_; }
+    int length() const { return length_; }
+    int area() const { return area_; }
+
+private:
+    int area_;
+    int width_;
+    int length_;
+};
+-- exercises/05_structs_classes/03_constructors/constructors_test.cpp --
+#include "constructors.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+
+TEST_CASE("a ticket without a seat is for any seat") {
+    const Ticket ticket{7};
+    CHECK(ticket.number() == 7);
+    CHECK(ticket.seat() == "any");
+}
+
+TEST_CASE("a ticket can have a seat") {
+    const Ticket ticket{8, "12A"};
+    CHECK(ticket.number() == 8);
+    CHECK(ticket.seat() == "12A");
+}
+
+TEST_CASE("the number of a ticket never changes") {
+    // An object with a const member can't be assigned to.
+    const bool assignable = std::is_copy_assignable_v<Ticket>;
+    CHECK_MESSAGE(!assignable, "number_ must stay a const member");
+}
+
+TEST_CASE("a plain number is not a ticket") {
+    const bool converts = std::is_convertible_v<int, Ticket>;
+    CHECK_MESSAGE(!converts, "a function that wants a Ticket still accepts a number such as 42");
+}
+
+TEST_CASE("a room knows its area from the start") {
+    for (int width = 1; width <= 6; ++width) {
+        const Room room{width, 5};
+        CAPTURE(width);
+        CHECK(room.width() == width);
+        CHECK(room.length() == 5);
+        CHECK_MESSAGE(room.area() == width * 5, "which member is created first, and what does it need?");
+    }
+}
+-- exercises/05_structs_classes/04_const_methods/const_methods.hpp --
+// const_methods: Look, don't touch
+//
+// Functions often take an object as `const Thing&`: no copy, and a promise not
+// to change it. The compiler enforces that promise, so it only allows methods
+// that promise the same. The promise is the word `const` after the brackets:
+//
+//     class Lamp {
+//     public:
+//         bool is_on() const { return on_; }   // only looks
+//         void press() { on_ = !on_; }         // changes the lamp
+//         ...
+//     };
+//
+//     void print(const Lamp& lamp) {
+//         lamp.is_on();    // fine
+//         lamp.press();    // doesn't compile
+//     }
+//
+// A method that returns a reference to a member needs care too. A plain
+// reference is an open door: the caller can change the member through it. A
+// `const std::vector<int>&` lets the caller look, and still copies nothing.
+//
+// YOUR TASK: make the file compile. Add `const` where it belongs, and only
+// there. The function `describe` is right as it is, so don't change it. `songs()`
+// must not copy the songs, and nobody may change them through it.
+//
+// Check it:  ./cppling check const_methods
+// Stuck?     ./cppling hint const_methods
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+class Playlist {
+public:
+    explicit Playlist(const std::string& name) : name_(name) {}
+
+    const std::string& name() { return name_; }
+
+    void add(const std::string& song) { songs_.push_back(song); }
+
+    std::size_t size() { return songs_.size(); }
+
+    bool contains(const std::string& song) {
+        for (const std::string& s : songs_) {
+            if (s == song) return true;
+        }
+        return false;
+    }
+
+    std::vector<std::string>& songs() { return songs_; }
+
+private:
+    std::string name_;
+    std::vector<std::string> songs_;
+};
+
+// Returns something like "Morning (2 songs): Sunrise, Coffee".
+inline std::string describe(const Playlist& list) {
+    std::string text = list.name() + " (" + std::to_string(list.size()) + " songs)";
+    std::string separator = ": ";
+    for (const std::string& song : list.songs()) {
+        text += separator + song;
+        separator = ", ";
+    }
+    return text;
+}
+-- exercises/05_structs_classes/04_const_methods/const_methods_test.cpp --
+#include "const_methods.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+
+template <typename T>
+concept can_look = requires(const T& list) {
+    list.name();
+    list.size();
+    list.contains("x");
+    list.songs();
+};
+
+template <typename T>
+concept can_add_to_const = requires(const T& list) { list.add("x"); };
+
+template <typename T>
+concept songs_can_be_changed_from_outside = requires(T& list) { list.songs().push_back("x"); };
+
+}  // namespace
+
+TEST_CASE("describe shows the name, the number and the songs") {
+    Playlist list{"Morning"};
+    CHECK(describe(list) == "Morning (0 songs)");
+    list.add("Sunrise");
+    list.add("Coffee");
+    CHECK(describe(list) == "Morning (2 songs): Sunrise, Coffee");
+}
+
+TEST_CASE("a const playlist can be looked at") {
+    const bool ok = can_look<Playlist>;
+    CHECK_MESSAGE(ok, "name, size, contains and songs must all work on a const Playlist");
+}
+
+TEST_CASE("contains finds songs") {
+    Playlist list{"Morning"};
+    list.add("Sunrise");
+    CHECK(list.contains("Sunrise"));
+    CHECK_FALSE(list.contains("Sunset"));
+}
+
+TEST_CASE("nothing can be added to a const playlist") {
+    const bool possible = can_add_to_const<Playlist>;
+    CHECK_MESSAGE(!possible, "add changes the playlist, so it can't promise to be const");
+}
+
+TEST_CASE("nobody can change the songs through songs()") {
+    const bool possible = songs_can_be_changed_from_outside<Playlist>;
+    CHECK_MESSAGE(!possible, "list.songs().push_back(...) still compiles, so songs() is an open door");
+}
+
+TEST_CASE("songs() doesn't copy") {
+    const bool is_reference = std::is_reference_v<decltype(std::declval<const Playlist&>().songs())>;
+    CHECK_MESSAGE(is_reference, "songs() returns a copy of the whole list. Return a reference that can only be read.");
+}
+-- exercises/05_structs_classes/05_money_operators/money_operators.hpp --
+// money_operators: Teaching + new tricks
+//
+// `a + b` works for numbers and strings. You can make it work for your own types
+// as well: an operator is a function with a special name.
+//
+//     struct Point { int x = 0; int y = 0; };
+//
+//     Point operator+(const Point& a, const Point& b) {
+//         return {a.x + b.x, a.y + b.y};
+//     }
+//
+// Operators that change the left side, like `+=`, are usually methods. They
+// return `*this`, the object itself, so that `a += b += c` works:
+//
+//     Point& operator+=(const Point& other) { x += other.x; ...; return *this; }
+//
+// Printing is an operator too. It gets the stream, writes to it and returns it:
+//
+//     std::ostream& operator<<(std::ostream& out, const Point& p) {
+//         return out << p.x << '/' << p.y;
+//     }
+//
+// Inside a class, write `friend` in front of an operator with two parameters: it
+// is then an ordinary function that may use the private members.
+//
+// YOUR TASK: complete the operators of Money. Printing shows the amount with
+// exactly two digits after the point: 12.05, 0.50, and -3.20 for a debt.
+//
+// Check it:  ./cppling check money_operators
+// Stuck?     ./cppling hint money_operators
+
+#pragma once
+
+#include <ostream>
+
+class Money {
+public:
+    Money() = default;  // zero
+    explicit Money(int cents) : cents_(cents) {}
+
+    int cents() const { return cents_; }
+
+    // `= default` lets the compiler write it: equal when all members are equal.
+    // It gives you != for free.
+    friend bool operator==(const Money& a, const Money& b) = default;
+
+    Money& operator+=(const Money& other) {
+        // TODO
+        cents_ = other.cents_;
+        return *this;
+    }
+
+    friend Money operator+(const Money& a, const Money& b) {
+        // TODO
+        return a == b ? a : b;
+    }
+
+    friend Money operator-(const Money& a, const Money& b) {
+        // TODO
+        return a == b ? a : b;
+    }
+
+    // Three teas: price * 3
+    friend Money operator*(const Money& price, int count) {
+        // TODO
+        return count == 0 ? price : Money{count};
+    }
+
+    friend std::ostream& operator<<(std::ostream& out, const Money& money) {
+        // TODO
+        return out << money.cents_;
+    }
+
+private:
+    int cents_ = 0;
+};
+-- exercises/05_structs_classes/05_money_operators/money_operators_test.cpp --
+#include "money_operators.hpp"
+
+#include <doctest/doctest.h>
+
+#include <sstream>
+#include <string>
+
+namespace {
+
+std::string printed(const Money& money) {
+    std::ostringstream out;
+    out << money;
+    return out.str();
+}
+
+}  // namespace
+
+TEST_CASE("+ adds two amounts") {
+    CHECK((Money{250} + Money{325}).cents() == 575);
+    CHECK((Money{250} + Money{}).cents() == 250);
+    CHECK((Money{5} + Money{5}).cents() == 10);
+}
+
+TEST_CASE("- subtracts, and the result can be a debt") {
+    CHECK((Money{250} - Money{100}).cents() == 150);
+    CHECK((Money{100} - Money{250}).cents() == -150);
+    CHECK((Money{5} - Money{5}).cents() == 0);
+}
+
+TEST_CASE("* multiplies an amount by a number") {
+    CHECK((Money{250} * 3).cents() == 750);
+    CHECK((Money{250} * 0).cents() == 0);
+}
+
+TEST_CASE("+= changes the left side") {
+    Money sum;
+    sum += Money{100};
+    sum += Money{23};
+    CHECK(sum.cents() == 123);
+}
+
+TEST_CASE("+= returns the object itself, so it can be used in a chain") {
+    Money a{1};
+    Money b{10};
+    a += b += Money{100};
+    CHECK(b.cents() == 110);
+    CHECK(a.cents() == 111);
+    CHECK_MESSAGE(&(a += b) == &a, "+= must return *this, by reference");
+}
+
+TEST_CASE("+ leaves both amounts alone") {
+    const Money a{1};
+    const Money b{2};
+    CHECK((a + b).cents() == 3);
+    CHECK(a.cents() == 1);
+    CHECK(b.cents() == 2);
+}
+
+TEST_CASE("printing always shows two digits after the point") {
+    CHECK(printed(Money{1234}) == "12.34");
+    CHECK(printed(Money{1200}) == "12.00");
+    CHECK(printed(Money{1205}) == "12.05");
+}
+
+TEST_CASE("printing small amounts") {
+    CHECK(printed(Money{50}) == "0.50");
+    CHECK(printed(Money{7}) == "0.07");
+    CHECK(printed(Money{}) == "0.00");
+}
+
+TEST_CASE("printing debts") {
+    CHECK(printed(Money{-320}) == "-3.20");
+    CHECK(printed(Money{-50}) == "-0.50");
+    CHECK(printed(Money{-7}) == "-0.07");
+}
+
+TEST_CASE("prints can be chained") {
+    std::ostringstream out;
+    out << Money{100} << " and " << Money{200};
+    CHECK(out.str() == "1.00 and 2.00");
+}
+-- exercises/05_structs_classes/06_spaceship/spaceship.hpp --
+// spaceship: The spaceship operator
+//
+// To sort your own type, C++ must know what "smaller" means. Instead of writing
+// <, >, <= and >= one by one, you write a single operator, `<=>`. People call it
+// the spaceship. It answers "how do a and b compare?":
+//
+//     3 <=> 5        // std::strong_ordering::less
+//     5 <=> 5        // std::strong_ordering::equal
+//     7 <=> 5        // std::strong_ordering::greater
+//
+// Compare the answer with 0: `(a <=> b) < 0` means "a is smaller", and
+// `(a <=> b) != 0` means "they differ".
+//
+// Often the members should simply be compared one after the other, from top to
+// bottom. The compiler can write that for you, == included:
+//
+//     struct Date {
+//         int year = 0, month = 0, day = 0;
+//         friend auto operator<=>(const Date&, const Date&) = default;
+//     };
+//
+// When another member decides first, write the operator yourself.
+//
+// YOUR TASK:
+//   1. Version: 1.10.0 is newer than 1.9.3. Change one member function so that
+//      versions are compared from left to right.
+//   2. Card: the rank decides first. When the ranks are equal, the suit decides,
+//      in the order in which the enum lists them. Don't move the members.
+//   3. winner: returns the highest card. The hand is not empty.
+//
+// Check it:  ./cppling check spaceship
+// Stuck?     ./cppling hint spaceship
+
+#pragma once
+
+#include <compare>
+#include <vector>
+
+struct Version {
+    int big = 0;
+    int small = 0;
+    int patch = 0;
+
+    friend bool operator==(const Version&, const Version&) = default;
+    // TODO
+    friend std::strong_ordering operator<=>(const Version&, const Version&) { return std::strong_ordering::equal; }
+};
+
+enum class Suit { clubs, diamonds, hearts, spades };
+
+struct Card {
+    Suit suit = Suit::clubs;
+    int rank = 2;  // 2 to 14, where 11 is the jack and 14 the ace
+
+    friend bool operator==(const Card&, const Card&) = default;
+    // TODO
+    friend std::strong_ordering operator<=>(const Card& a, const Card& b) { return a.suit <=> b.suit; }
+};
+
+inline Card winner(const std::vector<Card>& hand) {
+    // TODO
+    return hand[0];
+}
+-- exercises/05_structs_classes/06_spaceship/spaceship_test.cpp --
+#include "spaceship.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+Version version(int big, int small, int patch) { return {big, small, patch}; }
+Card card(Suit suit, int rank) { return {suit, rank}; }
+
+}  // namespace
+
+TEST_CASE("versions are compared from left to right") {
+    CHECK_MESSAGE(version(1, 0, 0) < version(2, 0, 0), "1.0.0 is older than 2.0.0");
+    CHECK_MESSAGE(version(1, 9, 9) < version(2, 0, 0), "1.9.9 is older than 2.0.0");
+    CHECK_MESSAGE(version(1, 9, 3) < version(1, 10, 0), "1.9.3 is older than 1.10.0");
+    CHECK_MESSAGE(version(1, 2, 3) < version(1, 2, 4), "1.2.3 is older than 1.2.4");
+}
+
+TEST_CASE("the other comparisons of versions agree") {
+    CHECK(version(2, 0, 0) > version(1, 9, 9));
+    CHECK(version(1, 2, 3) >= version(1, 2, 3));
+    CHECK(version(1, 2, 3) <= version(1, 2, 3));
+    CHECK_FALSE(version(1, 2, 3) < version(1, 2, 3));
+    CHECK(version(1, 2, 3) == version(1, 2, 3));
+    CHECK(version(1, 2, 3) != version(1, 2, 4));
+}
+
+TEST_CASE("the rank of a card decides first") {
+    CHECK_MESSAGE(card(Suit::spades, 3) < card(Suit::clubs, 14), "the ace of clubs beats the 3 of spades");
+    CHECK_MESSAGE(card(Suit::hearts, 11) > card(Suit::spades, 10), "the jack of hearts beats the 10 of spades");
+}
+
+TEST_CASE("the suit decides between equal ranks") {
+    CHECK(card(Suit::clubs, 9) < card(Suit::diamonds, 9));
+    CHECK(card(Suit::diamonds, 9) < card(Suit::hearts, 9));
+    CHECK(card(Suit::hearts, 9) < card(Suit::spades, 9));
+}
+
+TEST_CASE("equal cards are neither smaller nor greater") {
+    const Card a{Suit::hearts, 9};
+    const Card b{Suit::hearts, 9};
+    CHECK(a == b);
+    CHECK_FALSE(a < b);
+    CHECK_FALSE(a > b);
+    CHECK(a <= b);
+}
+
+TEST_CASE("cards can be sorted") {
+    std::vector<Card> hand{{Suit::spades, 2}, {Suit::clubs, 14}, {Suit::clubs, 2}, {Suit::hearts, 10}};
+    std::ranges::sort(hand);
+    const std::vector<Card> expected{{Suit::clubs, 2}, {Suit::spades, 2}, {Suit::hearts, 10}, {Suit::clubs, 14}};
+    const bool sorted = hand == expected;
+    CHECK_MESSAGE(sorted, "expected the order: 2 of clubs, 2 of spades, 10 of hearts, ace of clubs");
+}
+
+TEST_CASE("the highest card wins, wherever it is in the hand") {
+    const Card ace{Suit::diamonds, 14};
+    CHECK((winner({ace, {Suit::spades, 13}, {Suit::clubs, 14}}) == ace));
+    CHECK((winner({{Suit::spades, 13}, {Suit::clubs, 14}, ace}) == ace));
+    CHECK((winner({{Suit::spades, 13}, ace, {Suit::clubs, 14}}) == ace));
+    CHECK((winner({ace}) == ace));
+}
+-- exercises/05_structs_classes/07_ticket_machine/ticket_machine.hpp --
+// ticket_machine: Bug hunt: everybody is number 1
+//
+// Normally each object has its own members. A `static` member exists only once
+// and belongs to the class, so all objects share it:
+//
+//     class Star {
+//     public:
+//         Star() { ++count_; }
+//         static int count() { return count_; }   // called as Star::count()
+//     private:
+//         inline static int count_ = 0;           // one for all stars
+//     };
+//
+// (`inline` allows you to write the starting value right here.)
+//
+// The other topic is enums. The values of a plain `enum` are little more than
+// numbers: the compiler lets you mix up two different enums. The values of an
+// `enum class` only compare with their own kind, and you write their full name:
+//
+//     enum class Size { small, large };
+//     Size s = Size::small;
+//
+// The museum has a new ticket machine, and there are complaints. All visitors
+// are number 1, and some pay the wrong price.
+//
+// YOUR TASK:
+//   1. Tickets are numbered 1, 2, 3 and so on, one row for all of them. issued()
+//      returns how many were made so far, and works without a ticket.
+//   2. Turn both enums into an `enum class`. The compiler then points at the
+//      price bug by itself.
+//
+// Check it:  ./cppling check ticket_machine
+// Stuck?     ./cppling hint ticket_machine
+
+#pragma once
+
+enum Visitor { child, adult, senior };
+enum Weekday { monday, tuesday, wednesday, thursday, friday, saturday, sunday };
+
+class Ticket {
+public:
+    Ticket() {
+        ++issued_;
+        number_ = issued_;
+    }
+
+    int number() const { return number_; }
+    int issued() const { return issued_; }
+
+private:
+    int issued_ = 0;
+    int number_ = 0;
+};
+
+// Children never pay. Everybody else pays 12, or 15 on Saturday and Sunday. On
+// Tuesday, seniors pay 6.
+inline int price(Visitor visitor, Weekday day) {
+    if (visitor == child) return 0;
+    if (visitor == tuesday) return 6;
+    if (day == saturday || day == sunday) return 15;
+    return 12;
+}
+-- exercises/05_structs_classes/07_ticket_machine/ticket_machine_test.cpp --
+#include "ticket_machine.hpp"
+
+#include <doctest/doctest.h>
+
+#include <type_traits>
+
+namespace {
+
+template <typename T>
+concept counts_without_an_object = requires { T::issued(); };
+
+template <typename T>
+constexpr bool is_enum_class = std::is_enum_v<T> && !std::is_convertible_v<T, int>;
+
+}  // namespace
+
+TEST_CASE("every ticket has the next number") {
+    const Ticket first;
+    const Ticket second;
+    const Ticket third;
+    CHECK(second.number() == first.number() + 1);
+    CHECK(third.number() == first.number() + 2);
+}
+
+TEST_CASE("a ticket keeps its number when others are made") {
+    const Ticket mine;
+    const int number = mine.number();
+    const Ticket other;
+    CHECK(mine.number() == number);
+    CHECK(other.number() != number);
+}
+
+TEST_CASE("all tickets agree on how many were issued") {
+    const Ticket a;
+    const Ticket b;
+    CHECK(a.issued() == b.number());
+    CHECK(b.issued() == b.number());
+}
+
+TEST_CASE("issued works without a ticket") {
+    const bool ok = counts_without_an_object<Ticket>;
+    CHECK_MESSAGE(ok, "Ticket::issued() doesn't work yet: the question is about all tickets, not about one");
+}
+
+TEST_CASE("both enums are enum classes") {
+    const bool visitor = is_enum_class<Visitor>;
+    const bool weekday = is_enum_class<Weekday>;
+    CHECK_MESSAGE(visitor, "Visitor is still a plain enum");
+    CHECK_MESSAGE(weekday, "Weekday is still a plain enum");
+}
+
+TEST_CASE("children never pay") {
+    CHECK(price(Visitor::child, Weekday::monday) == 0);
+    CHECK(price(Visitor::child, Weekday::tuesday) == 0);
+    CHECK(price(Visitor::child, Weekday::sunday) == 0);
+}
+
+TEST_CASE("adults pay 12, or 15 at the weekend") {
+    CHECK(price(Visitor::adult, Weekday::monday) == 12);
+    CHECK(price(Visitor::adult, Weekday::tuesday) == 12);
+    CHECK(price(Visitor::adult, Weekday::friday) == 12);
+    CHECK(price(Visitor::adult, Weekday::saturday) == 15);
+    CHECK(price(Visitor::adult, Weekday::sunday) == 15);
+}
+
+TEST_CASE("seniors pay 6, but only on Tuesday") {
+    CHECK(price(Visitor::senior, Weekday::tuesday) == 6);
+    CHECK(price(Visitor::senior, Weekday::monday) == 12);
+    CHECK(price(Visitor::senior, Weekday::wednesday) == 12);
+    CHECK(price(Visitor::senior, Weekday::saturday) == 15);
+}
+-- exercises/05_structs_classes/08_parking_tests/parking.hpp --
+// The code under test. It is correct, so you don't need to change it.
+#pragma once
+
+#include <string>
+#include <vector>
+
+class Garage {
+public:
+    explicit Garage(int places) : places_(places) {}
+
+    // Lets a car in. Returns false when the garage is full or when a car with
+    // this number plate is already inside.
+    bool enter(const std::string& plate) {
+        if (free_places() == 0) return false;
+        if (is_inside(plate)) return false;
+        cars_.push_back(plate);
+        return true;
+    }
+
+    // Lets a car out. Returns false when it isn't inside.
+    bool leave(const std::string& plate) {
+        for (auto it = cars_.begin(); it != cars_.end(); ++it) {
+            if (*it == plate) {
+                cars_.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool is_inside(const std::string& plate) const {
+        for (const std::string& car : cars_) {
+            if (car == plate) return true;
+        }
+        return false;
+    }
+
+    int free_places() const { return places_ - static_cast<int>(cars_.size()); }
+
+private:
+    int places_;
+    std::vector<std::string> cars_;
+};
+-- exercises/05_structs_classes/08_parking_tests/parking_tests.cpp --
+// parking_tests: Now you write the tests
+//
+// Until now, tests checked your code. This time you write them. A test creates
+// an object, does something with it and checks the result:
+//
+//     TEST_CASE("a new lamp is off") {      // a sentence that should be true
+//         Lamp lamp;
+//         CHECK(lamp.is_on() == false);     // stops nothing, reports a mistake
+//     }
+//
+// Good tests ask what could go wrong: the edges (the last free place), the
+// refusals (a full garage), and whether a refusal really changed nothing.
+//
+// The file parking.hpp contains a class Garage that works. The checker plants
+// one bug after the other into a copy of it and runs your tests. A test suite
+// is good when every bug makes at least one test fail.
+//
+// YOUR TASK: read parking.hpp, and add tests to this file until all planted bugs
+// are caught. When one survives, the checker tells you which.
+//
+// Check it:  ./cppling check parking_tests
+// Stuck?     ./cppling hint parking_tests
+
+#include "parking.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("a car can enter an empty garage") {
+    Garage garage{3};
+    CHECK(garage.enter("ADA-1"));
+}
+
+// TODO: more tests
+-- exercises/05_structs_classes/09_tic_tac_toe/tic_tac_toe.hpp --
+// tic_tac_toe: Checkpoint: tic-tac-toe
+//
+// Checkpoint! You build a class that knows the rules of a game. Two players, X
+// and O, take turns and put their mark on a board of 3 x 3 squares. Whoever has
+// three in a row (across, down or diagonal) wins.
+//
+//     X O .        row 0         The squares are numbered (row, column),
+//     . X O        row 1         both from 0 to 2. X always begins.
+//     . . X        row 2         Here X has won.
+//
+// A good class makes wrong states impossible. No code outside should be able to
+// put two X in one move, overwrite a mark, or play on after the end. So the
+// board is private, and the only way to change it is `play`.
+//
+// YOUR TASK: complete the class. You decide which private members it needs. An
+// idea for the squares: `std::array<std::array<Mark, 3>, 3> squares_{};`
+//
+//   - play:      puts the mark of the next player on the square. Returns false
+//                and changes nothing when the square doesn't exist or is taken, or
+//                when the game is over.
+//   - at:        the mark on a square of the board.
+//   - next:      whose turn it is. `Mark::none` when the game is over.
+//   - winner:    Mark::none as long as nobody has won.
+//   - over:      true when somebody has won or the board is full.
+//   - replay:    a new game in which these moves were played, one after the
+//                other. Moves that aren't allowed are skipped.
+//   - <<:        three lines such as "XO.", each with '\n' at the end.
+//   - ==:        two games are equal when their boards look the same.
+//
+// Think about which methods deserve a `const`: the tests use const games.
+//
+// Check it:  ./cppling check tic_tac_toe
+// Stuck?     ./cppling hint tic_tac_toe
+
+#pragma once
+
+#include <ostream>
+#include <vector>
+
+enum class Mark { none, x, o };
+
+struct Move {
+    int row = 0;
+    int column = 0;
+};
+
+class Game {
+public:
+    bool play(int row, int column) {
+        // TODO
+        return row == column;
+    }
+
+    // The square must exist.
+    Mark at(int row, int column) const {
+        // TODO
+        return row == column ? Mark::o : Mark::x;
+    }
+
+    Mark next() const {
+        // TODO
+        return Mark::none;
+    }
+
+    Mark winner() const {
+        // TODO
+        return Mark::o;
+    }
+
+    bool over() const {
+        // TODO
+        return true;
+    }
+
+    static Game replay(const std::vector<Move>& moves) {
+        Game game;
+        // TODO
+        if (moves.empty()) game.play(0, 0);
+        return game;
+    }
+
+    friend std::ostream& operator<<(std::ostream& out, const Game& game) {
+        // TODO
+        return out << "TODO " << game.over();
+    }
+
+    friend bool operator==(const Game& a, const Game& b) {
+        // TODO
+        return &a == &b;
+    }
+
+private:
+    // TODO: your members
+};
+-- exercises/05_structs_classes/09_tic_tac_toe/tic_tac_toe_test.cpp --
+#include "tic_tac_toe.hpp"
+
+#include <doctest/doctest.h>
+
+#include <initializer_list>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string printed(const Game& game) {
+    std::ostringstream out;
+    out << game;
+    return out.str();
+}
+
+std::string name(Mark mark) {
+    if (mark == Mark::x) return "x";
+    if (mark == Mark::o) return "o";
+    return "none";
+}
+
+}  // namespace
+
+TEST_CASE("a new game is empty, and X begins") {
+    const Game game;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            CAPTURE(row);
+            CAPTURE(column);
+            CHECK(name(game.at(row, column)) == "none");
+        }
+    }
+    CHECK(name(game.next()) == "x");
+    CHECK(name(game.winner()) == "none");
+    CHECK_FALSE(game.over());
+}
+
+TEST_CASE("the players take turns") {
+    Game game;
+    CHECK(game.play(1, 1));
+    CHECK(name(game.next()) == "o");
+    CHECK(game.play(0, 2));
+    CHECK(name(game.next()) == "x");
+    CHECK(name(game.at(1, 1)) == "x");
+    CHECK(name(game.at(0, 2)) == "o");
+}
+
+TEST_CASE("a taken square can't be used again, and the turn doesn't change") {
+    Game game;
+    game.play(1, 1);
+    CHECK_FALSE(game.play(1, 1));
+    CHECK(name(game.at(1, 1)) == "x");
+    CHECK(name(game.next()) == "o");
+}
+
+TEST_CASE("squares outside the board are refused") {
+    Game game;
+    for (const Move move : {Move{-1, 0}, Move{0, -1}, Move{3, 0}, Move{0, 3}, Move{100, 100}}) {
+        CAPTURE(move.row);
+        CAPTURE(move.column);
+        CHECK_FALSE(game.play(move.row, move.column));
+    }
+    CHECK(name(game.next()) == "x");
+}
+
+TEST_CASE("the game prints as three lines") {
+    CHECK(printed(Game{}) == "...\n...\n...\n");
+    CHECK(printed(Game::replay({{0, 0}, {0, 1}, {1, 1}, {1, 2}})) == "XO.\n.XO\n...\n");
+}
+
+TEST_CASE("three in a row win, for all eight lines") {
+    const std::vector<std::vector<Move>> lines{
+        {{0, 0}, {0, 1}, {0, 2}}, {{1, 0}, {1, 1}, {1, 2}}, {{2, 0}, {2, 1}, {2, 2}},  // across
+        {{0, 0}, {1, 0}, {2, 0}}, {{0, 1}, {1, 1}, {2, 1}}, {{0, 2}, {1, 2}, {2, 2}},  // down
+        {{0, 0}, {1, 1}, {2, 2}}, {{0, 2}, {1, 1}, {2, 0}},                            // diagonal
+    };
+    for (const auto& line : lines) {
+        // O answers on two squares that aren't part of the line.
+        std::vector<Move> others;
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                bool part = false;
+                for (const Move m : line) part = part || (m.row == row && m.column == column);
+                if (!part && others.size() < 2) others.push_back({row, column});
+            }
+        }
+        const Game game = Game::replay({line[0], others[0], line[1], others[1], line[2]});
+        CAPTURE(printed(game));
+        CHECK(name(game.winner()) == "x");
+        CHECK(game.over());
+        CHECK(name(game.next()) == "none");
+    }
+}
+
+TEST_CASE("O can win too") {
+    const Game game = Game::replay({{0, 0}, {1, 0}, {0, 1}, {1, 1}, {2, 2}, {1, 2}});
+    CAPTURE(printed(game));
+    CHECK(name(game.winner()) == "o");
+}
+
+TEST_CASE("two in a row and a mixed row are no win") {
+    const Game game = Game::replay({{0, 0}, {0, 2}, {0, 1}});
+    CAPTURE(printed(game));
+    CHECK(name(game.winner()) == "none");
+    CHECK_FALSE(game.over());
+}
+
+TEST_CASE("nobody can play after a win") {
+    Game game = Game::replay({{0, 0}, {1, 0}, {0, 1}, {1, 1}, {0, 2}});
+    const std::string before = printed(game);
+    CHECK_FALSE(game.play(1, 2));
+    CHECK(printed(game) == before);
+    CHECK(name(game.winner()) == "x");
+}
+
+TEST_CASE("a full board without a winner is a draw") {
+    const Game game = Game::replay({{0, 0}, {0, 1}, {0, 2}, {1, 1}, {1, 0}, {1, 2}, {2, 1}, {2, 0}, {2, 2}});
+    CAPTURE(printed(game));
+    CHECK(name(game.winner()) == "none");
+    CHECK(game.over());
+    CHECK(name(game.next()) == "none");
+}
+
+TEST_CASE("a win with the ninth move is a win, not a draw") {
+    const Game game = Game::replay({{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}, {2, 1}, {2, 0}, {2, 2}});
+    CAPTURE(printed(game));
+    CHECK(name(game.winner()) == "x");
+    CHECK(game.over());
+}
+
+TEST_CASE("replay skips moves that aren't allowed") {
+    const Game game = Game::replay({{0, 0}, {0, 0}, {5, 5}, {1, 1}});
+    CHECK(printed(game) == "X..\n.O.\n...\n");
+}
+
+TEST_CASE("games with the same board are equal, however they got there") {
+    const Game a = Game::replay({{0, 0}, {1, 1}, {2, 0}});
+    const Game b = Game::replay({{2, 0}, {1, 1}, {0, 0}});
+    const Game c = Game::replay({{2, 0}, {1, 1}, {0, 1}});
+    const bool same = a == b;
+    const bool different = a != c;
+    CHECK_MESSAGE(same, "the same marks on the same squares, in another order");
+    CHECK_MESSAGE(different, "one mark is on another square");
+}

@@ -1,0 +1,1935 @@
+-- exercises/26_performance/01_measure_time/measure_time.hpp --
+// measure_time: Measure before you optimise
+//
+// The first rule of performance: measure, don't guess. Even experts are often wrong about what is slow. But measuring a
+// small function is harder than it looks:
+//
+//   - One call takes a few nanoseconds, and reading the clock takes about 20. So call the function many times between
+//     two looks at the clock, and divide.
+//   - The first calls are slow: caches are cold, memory is fetched from the system. So warm up first, without measuring.
+//   - Other programs interrupt yours. A few samples come out much too slow. An average would mix them in. The MEDIAN
+//     (the middle one after sorting) ignores them, and the BEST sample is the one with the least disturbance.
+//
+//     samples, sorted:   [102] [103] [103] [105] [890]
+//                        best         median       somebody opened a web browser
+//
+//   - The compiler removes work whose result nobody uses. keep(value) below pretends to use it. Benchmark libraries
+//     have the same function, called DoNotOptimize.
+//
+// The clock is a template parameter, so that the tests can use a fake one and don't depend on this computer.
+//
+// YOUR TASK: write measure and verdict.
+//   measure(work, options)
+//     - calls work() options.warmup times without measuring
+//     - takes options.samples samples. Each one calls work() options.iterations times. Look at the clock exactly once
+//       before and once after these calls.
+//     - returns the best and the median sample, in nanoseconds PER CALL. For an even number of samples, the median is
+//       the average of the two in the middle.
+//   verdict(before, after) compares the medians:
+//     - "2.0x faster" or "1.5x slower", with one digit after the point
+//     - "no clear difference" if the bigger median is less than 1.05 times the smaller one: that may just be noise
+//
+// Check it:  ./cppling check measure_time
+// Stuck?     ./cppling hint measure_time
+
+#pragma once
+
+#include <chrono>
+#include <string>
+
+struct Options {
+    int warmup = 100;
+    int samples = 11;
+    int iterations = 1000;
+};
+
+struct Measurement {
+    double best = 0;    // nanoseconds per call
+    double median = 0;  // nanoseconds per call
+};
+
+// Tells the compiler that somebody might look at `value`, so it must really be computed. It costs nothing.
+template <class T>
+void keep(const T& value) {
+    asm volatile("" : : "g"(&value) : "memory");
+}
+
+template <class Clock = std::chrono::steady_clock, class Work>
+Measurement measure(Work&& work, const Options& options = {}) {
+    const auto start = Clock::now();
+    work();
+    const std::chrono::duration<double, std::nano> took = Clock::now() - start;
+    return {took.count(), took.count()};  // TODO: one single sample proves nothing
+}
+
+inline std::string verdict(const Measurement& before, const Measurement& after) {
+    return "";  // TODO
+}
+-- exercises/26_performance/01_measure_time/measure_time_test.cpp --
+#include "measure_time.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <cstddef>
+#include <vector>
+
+namespace {
+// A clock that only moves when somebody tells it to.
+struct FakeClock {
+    using duration = std::chrono::nanoseconds;
+    using rep = duration::rep;
+    using period = duration::period;
+    using time_point = std::chrono::time_point<FakeClock>;
+    static constexpr bool is_steady = true;
+    static inline duration current{0};
+    static inline int looks = 0;
+    static time_point now() {
+        ++looks;
+        return time_point(current);
+    }
+};
+
+// The time that each call takes, in ns. After the last entry, calls take 0 ns.
+struct Script {
+    std::vector<int> ns;
+    std::size_t calls = 0;
+    void operator()() {
+        if (calls < ns.size()) FakeClock::current += std::chrono::nanoseconds(ns[calls]);
+        ++calls;
+    }
+};
+
+Measurement run(Script& script, Options o) {
+    FakeClock::looks = 0;
+    return measure<FakeClock>(script, o);
+}
+}  // namespace
+
+TEST_CASE("the work is called warmup + samples * iterations times") {
+    Script s;
+    run(s, {.warmup = 7, .samples = 5, .iterations = 10});
+    CHECK(s.calls == 57);
+}
+
+TEST_CASE("the clock is read only around each sample") {
+    Script s;
+    run(s, {.warmup = 7, .samples = 5, .iterations = 10});
+    CHECK_MESSAGE(FakeClock::looks == 10, "two looks per sample. Looking at the clock takes longer than many functions");
+}
+
+TEST_CASE("the result is the time of one call") {
+    Script s{.ns = std::vector<int>(100, 40)};
+    auto m = run(s, {.warmup = 0, .samples = 4, .iterations = 25});
+    CHECK(m.best == doctest::Approx(40));
+    CHECK(m.median == doctest::Approx(40));
+}
+
+TEST_CASE("fractions of a nanosecond are not lost") {
+    Script s{.ns = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}};
+    auto m = run(s, {.warmup = 0, .samples = 3, .iterations = 4});
+    CHECK(m.median == doctest::Approx(0.25));
+}
+
+TEST_CASE("slow first calls don't count") {
+    Script s{.ns = {5000, 900, 10, 10, 10}};
+    auto m = run(s, {.warmup = 2, .samples = 3, .iterations = 1});
+    CHECK(m.best == doctest::Approx(10));
+    CHECK(m.median == doctest::Approx(10));
+}
+
+TEST_CASE("the median is the middle one after sorting") {
+    Script s{.ns = {105, 890, 102, 103, 104}};
+    auto m = run(s, {.warmup = 0, .samples = 5, .iterations = 1});
+    CHECK(m.best == doctest::Approx(102));
+    CHECK_MESSAGE(m.median == doctest::Approx(104), "one interrupted sample must not change the picture");
+}
+
+TEST_CASE("with an even number of samples, the median lies between the two in the middle") {
+    Script s{.ns = {10, 40, 20, 1000}};
+    auto m = run(s, {.warmup = 0, .samples = 4, .iterations = 1});
+    CHECK(m.median == doctest::Approx(30));
+}
+
+TEST_CASE("it works with the real clock") {
+    int calls = 0;
+    auto m = measure([&] { keep(++calls); }, {.warmup = 1, .samples = 3, .iterations = 100});
+    CHECK(calls == 301);
+    CHECK(m.best >= 0);
+    CHECK(m.median >= m.best);
+}
+
+TEST_CASE("the verdict compares the medians") {
+    CHECK(verdict({.best = 1, .median = 200}, {.best = 1, .median = 100}) == "2.0x faster");
+    CHECK(verdict({.best = 1, .median = 100}, {.best = 1, .median = 150}) == "1.5x slower");
+    CHECK(verdict({.best = 1, .median = 100}, {.best = 1, .median = 8}) == "12.5x faster");
+    CHECK(verdict({.best = 1, .median = 100}, {.best = 9, .median = 110}) == "1.1x slower");
+}
+
+TEST_CASE("small differences are noise") {
+    CHECK(verdict({.best = 1, .median = 100}, {.best = 1, .median = 100}) == "no clear difference");
+    CHECK(verdict({.best = 1, .median = 100}, {.best = 1, .median = 104}) == "no clear difference");
+    CHECK(verdict({.best = 1, .median = 104}, {.best = 1, .median = 100}) == "no clear difference");
+}
+-- exercises/26_performance/02_needless_copies/needless_copies.hpp --
+// needless_copies: The copies nobody asked for
+//
+// In C++, copying is the default, and it is silent. `auto x = y;` copies, a parameter without & copies, a loop
+// `for (auto x : list)` copies every element. For an int that's perfect. For a photo of 20 megabytes it isn't.
+//
+//     void print(Report r);          // copies the report for every call
+//     void print(const Report& r);   // looks at the original
+//
+// A growing std::vector is another source: when it is full, it gets a bigger block and moves everything over. If you
+// know the final size, tell it: `v.reserve(n)`. And `v.emplace_back(a, b)` builds the element in its final place.
+//
+// This is usually the cheapest speed-up in a C++ program, and the code gets no uglier.
+//
+// YOUR TASK: the functions below are correct, but they copy far too much. Type Photo counts its copies and moves.
+// Bring them down, and keep the results the same. You may change parameter and return types, as long as the calls in the
+// tests still compile. No function needs a single copy, if the caller doesn't need its photos any more:
+//   - load:         no copies, and at most one move per photo
+//   - total_pixels, largest: no copies, no moves
+//   - only_wide:    called with std::move(photos), no copies
+//   - append:       called with std::move(more), no copies
+//
+// Check it:  ./cppling check needless_copies
+// Stuck?     ./cppling hint needless_copies
+
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "photo.hpp"
+
+inline std::vector<Photo> load(const std::vector<std::string>& names) {
+    std::vector<Photo> photos;
+    int width = 100;
+    for (auto name : names) {
+        Photo photo(name, width, 100);
+        photos.push_back(photo);
+        width += 10;
+    }
+    return photos;
+}
+
+inline long total_pixels(std::vector<Photo> photos) {
+    long total = 0;
+    for (auto photo : photos) total += photo.pixels();
+    return total;
+}
+
+// Expects at least one photo.
+inline Photo largest(std::vector<Photo> photos) {
+    Photo best = photos[0];
+    for (auto photo : photos)
+        if (photo.pixels() > best.pixels()) best = photo;
+    return best;
+}
+
+// Photos that are wider than high, in the same order.
+inline std::vector<Photo> only_wide(std::vector<Photo> photos) {
+    std::vector<Photo> result;
+    for (auto photo : photos)
+        if (photo.width > photo.height) result.push_back(photo);
+    return result;
+}
+
+inline void append(std::vector<Photo>& all, std::vector<Photo> more) {
+    for (auto photo : more) all.push_back(photo);
+}
+-- exercises/26_performance/02_needless_copies/needless_copies_test.cpp --
+#include "needless_copies.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+void reset() { Photo::copies = Photo::moves = 0; }
+
+std::vector<std::string> names(int n) {
+    std::vector<std::string> r;
+    for (int i = 0; i < n; ++i) r.push_back("photo" + std::to_string(i));
+    return r;
+}
+
+std::vector<Photo> album() {
+    std::vector<Photo> p;
+    p.reserve(4);
+    p.emplace_back("tower", 100, 300);
+    p.emplace_back("beach", 400, 200);
+    p.emplace_back("square", 200, 200);
+    p.emplace_back("river", 300, 100);
+    return p;
+}
+}  // namespace
+
+TEST_CASE("load creates each photo once, in its final place") {
+    const auto n = names(100);
+    reset();
+    const auto photos = load(n);
+    const int copies = Photo::copies, moves = Photo::moves;
+    REQUIRE(photos.size() == 100);
+    CHECK(photos[0].name == "photo0");
+    CHECK(photos[0].width == 100);
+    CHECK(photos[99].name == "photo99");
+    CHECK(photos[99].width == 1090);
+    CHECK_MESSAGE(copies == 0, "loading 100 photos made " << copies << " copies");
+    CHECK_MESSAGE(moves <= 100, "loading 100 photos made " << moves << " moves. Does the vector move house again and again?");
+}
+
+TEST_CASE("total_pixels only looks") {
+    const auto photos = album();
+    reset();
+    const long total = total_pixels(photos);
+    const int copies = Photo::copies, moves = Photo::moves;
+    CHECK(total == 30000 + 80000 + 40000 + 30000);
+    CHECK_MESSAGE(copies == 0, "adding up 4 photos made " << copies << " copies");
+    CHECK(moves == 0);
+}
+
+TEST_CASE("largest finds the photo without copying any") {
+    const auto photos = album();
+    reset();
+    const Photo& big = largest(photos);
+    const int copies = Photo::copies, moves = Photo::moves;
+    CHECK(big.name == "beach");
+    CHECK_MESSAGE(copies == 0, "searching 4 photos made " << copies << " copies");
+    CHECK(moves == 0);
+}
+
+TEST_CASE("the first of several equally large photos wins") {
+    std::vector<Photo> photos;
+    photos.reserve(2);
+    photos.emplace_back("one", 10, 10);
+    photos.emplace_back("two", 10, 10);
+    CHECK(largest(photos).name == "one");
+}
+
+TEST_CASE("only_wide reuses the photos it was given") {
+    auto photos = album();
+    reset();
+    const auto wide = only_wide(std::move(photos));
+    const int copies = Photo::copies;
+    REQUIRE(wide.size() == 2);
+    CHECK(wide[0].name == "beach");
+    CHECK(wide[1].name == "river");
+    CHECK_MESSAGE(copies == 0, "filtering 4 photos made " << copies << " copies, although the caller gave them away");
+}
+
+TEST_CASE("only_wide leaves the photos of the caller alone, unless they were given away") {
+    const auto photos = album();
+    CHECK(only_wide(photos).size() == 2);
+    CHECK(photos.size() == 4);
+    CHECK(photos[1].name == "beach");
+}
+
+TEST_CASE("append takes the photos over") {
+    auto all = album();
+    auto more = album();
+    reset();
+    append(all, std::move(more));
+    const int copies = Photo::copies;
+    REQUIRE(all.size() == 8);
+    CHECK(all[3].name == "river");
+    CHECK(all[4].name == "tower");
+    CHECK(all[7].name == "river");
+    CHECK_MESSAGE(copies == 0, "appending 4 photos made " << copies << " copies, although the caller gave them away");
+}
+
+TEST_CASE("append with photos the caller keeps") {
+    auto all = album();
+    const auto more = album();
+    append(all, more);
+    CHECK(all.size() == 8);
+    CHECK(more[1].name == "beach");
+}
+-- exercises/26_performance/02_needless_copies/photo.hpp --
+// A photo that counts how often it is copied and moved. You don't need to change this file.
+#pragma once
+
+#include <string>
+#include <utility>
+
+struct Photo {
+    std::string name;
+    int width = 0;
+    int height = 0;
+
+    static inline int copies = 0;
+    static inline int moves = 0;
+
+    Photo(std::string n, int w, int h) : name(std::move(n)), width(w), height(h) {}
+    Photo(const Photo& o) : name(o.name), width(o.width), height(o.height) { ++copies; }
+    Photo(Photo&& o) noexcept : name(std::move(o.name)), width(o.width), height(o.height) { ++moves; }
+    Photo& operator=(const Photo& o) {
+        name = o.name;
+        width = o.width;
+        height = o.height;
+        ++copies;
+        return *this;
+    }
+    Photo& operator=(Photo&& o) noexcept {
+        name = std::move(o.name);
+        width = o.width;
+        height = o.height;
+        ++moves;
+        return *this;
+    }
+
+    long pixels() const { return long(width) * height; }
+};
+-- exercises/26_performance/03_string_building/counting_new.cpp --
+// Every program may replace the global operator new and delete. These versions count, then use malloc.
+#include "counting_new.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace {
+std::atomic<std::size_t> allocations{0};
+std::atomic<std::size_t> bytes{0};
+
+void* counted(std::size_t size, std::size_t alignment) {
+    ++allocations;
+    bytes += size;
+    void* p = nullptr;
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    if (posix_memalign(&p, alignment, size ? size : 1) != 0) throw std::bad_alloc();
+    return p;
+}
+}  // namespace
+
+HeapUse heap_use() { return {allocations, bytes}; }
+
+void* operator new(std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new[](std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new(std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void* operator new[](std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+-- exercises/26_performance/03_string_building/counting_new.hpp --
+// Counts every use of the heap in the whole program. You don't need to change this file.
+#pragma once
+
+#include <cstddef>
+
+struct HeapUse {
+    std::size_t allocations = 0;
+    std::size_t bytes = 0;
+};
+
+HeapUse heap_use();  // since the start of the program
+
+// How much heap a piece of code uses.
+template <class F>
+HeapUse heap_use_of(F&& code) {
+    const HeapUse before = heap_use();
+    code();
+    const HeapUse after = heap_use();
+    return {after.allocations - before.allocations, after.bytes - before.bytes};
+}
+-- exercises/26_performance/03_string_building/string_building.hpp --
+// string_building: Text without a thousand little strings
+//
+// Every std::string that is longer than about 15 characters owns a block on the heap. An expression with + creates a new
+// string for each step:
+//
+//     line = line + name + ";";      // copy line, append name, append ";", throw the old line away
+//
+// Inside a loop it gets worse. The text so far is copied again in each round. For 1000 lines that adds up to
+// 1 + 2 + 3 + ... + 1000 lines: half a million, instead of 1000.
+//
+// Appending in place, `text += name`, reuses the memory of the string. And like a vector, a string knows reserve():
+// tell it the final size, and one single allocation is enough. A generous estimate is fine.
+//
+// YOUR TASK: make the three functions economical. The tests count each use of the heap. The goals:
+//   - to_csv:      at most 3 allocations for 1000 rows (std::to_string of a small number is free: it fits into the
+//                  small buffer inside the string)
+//   - join:        at most 1 allocation
+//   - replace_all: at most 2 allocations, and it has to walk over the text only once or twice
+//
+// Check it:  ./cppling check string_building
+// Stuck?     ./cppling hint string_building
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Row {
+    std::string name;
+    int year = 0;
+    int stars = 0;
+};
+
+// name,year,stars
+// Ada,1815,5
+inline std::string to_csv(const std::vector<Row>& rows) {
+    std::string csv = "name,year,stars\n";
+    for (const auto& row : rows) csv = csv + row.name + "," + std::to_string(row.year) + "," + std::to_string(row.stars) + "\n";
+    return csv;
+}
+
+// join({"a", "b", "c"}, ", ") is "a, b, c".
+inline std::string join(const std::vector<std::string>& parts, std::string_view separator) {
+    std::string result;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0) result = result + std::string(separator);
+        result = result + parts[i];
+    }
+    return result;
+}
+
+// Replaces each `from` by `to`, from left to right. Inserted text is not searched again. An empty `from` changes nothing.
+inline std::string replace_all(std::string_view text, std::string_view from, std::string_view to) {
+    if (from.empty()) return std::string(text);
+    std::string result;
+    while (!text.empty()) {
+        if (text.starts_with(from)) {
+            result = result + std::string(to);
+            text.remove_prefix(from.size());
+        } else {
+            result = result + std::string(text.substr(0, 1));
+            text.remove_prefix(1);
+        }
+    }
+    return result;
+}
+-- exercises/26_performance/03_string_building/string_building_test.cpp --
+#include "string_building.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "counting_new.hpp"
+
+namespace {
+// Runs the code, checks its use of the heap, and returns the text.
+template <class F>
+std::string economical(std::size_t allowed, F&& make) {
+    std::string text;
+    const auto use = heap_use_of([&] { text = make(); });
+    CHECK_MESSAGE(use.allocations <= allowed, "that took " << use.allocations << " allocations for a text of " << text.size() << " bytes");
+    CHECK_MESSAGE(use.bytes <= 4 * text.size() + 1000, "all allocations together took " << use.bytes << " bytes for a text of " << text.size() << " bytes");
+    return text;
+}
+}  // namespace
+
+TEST_CASE("to_csv writes a heading and one line per row") {
+    CHECK(to_csv({}) == "name,year,stars\n");
+    CHECK(to_csv({{"Ada", 1815, 5}, {"", -1, 0}}) == "name,year,stars\nAda,1815,5\n,-1,0\n");
+}
+
+TEST_CASE("to_csv is economical") {
+    std::vector<Row> rows;
+    std::string expected = "name,year,stars\n";
+    for (int i = 0; i < 1000; ++i) {
+        rows.push_back({"customer " + std::to_string(i), 1900 + i % 100, i % 6});
+        expected.append(rows.back().name).append(",").append(std::to_string(1900 + i % 100)).append(",");
+        expected.append(std::to_string(i % 6)).append("\n");
+    }
+    const auto csv = economical(3, [&] { return to_csv(rows); });
+    CHECK_MESSAGE((csv == expected), "the text has changed");
+}
+
+TEST_CASE("join puts separators only between the parts") {
+    CHECK(join({}, ", ") == "");
+    CHECK(join({"one"}, ", ") == "one");
+    CHECK(join({"a", "b", "c"}, ", ") == "a, b, c");
+    CHECK(join({"", ""}, "-") == "-");
+    CHECK(join({"a", "b"}, "") == "ab");
+}
+
+TEST_CASE("join knows the final size") {
+    const std::vector<std::string> parts(500, "a part that is not very short");
+    const auto text = economical(1, [&] { return join(parts, "; "); });
+    CHECK(text.size() == 500 * 29 + 499 * 2);
+}
+
+TEST_CASE("replace_all replaces every occurrence") {
+    CHECK(replace_all("a cat and a cat", "cat", "dog") == "a dog and a dog");
+    CHECK(replace_all("aaaa", "aa", "b") == "bb");
+    CHECK(replace_all("aaa", "aa", "b") == "ba");
+    CHECK(replace_all("abc", "x", "y") == "abc");
+    CHECK(replace_all("", "x", "y") == "");
+    CHECK(replace_all("x", "x", "") == "");
+    CHECK(replace_all("abc", "", "-") == "abc");
+    CHECK_MESSAGE(replace_all("a", "a", "aa") == "aa", "inserted text must not be searched again");
+}
+
+TEST_CASE("replace_all is economical, whether the text shrinks or grows") {
+    std::string text, longer, shorter;
+    for (int i = 0; i < 400; ++i) {
+        text += "Dear {name}, ";
+        longer += "Dear Maximiliane Alexandra von und zu Hohenstein, ";
+        shorter += "Dear M, ";
+    }
+    const auto grown = economical(2, [&] { return replace_all(text, "{name}", "Maximiliane Alexandra von und zu Hohenstein"); });
+    CHECK_MESSAGE((grown == longer), "the text is wrong");
+    const auto shrunk = economical(2, [&] { return replace_all(text, "{name}", "M"); });
+    CHECK_MESSAGE((shrunk == shorter), "the text is wrong");
+}
+-- exercises/26_performance/04_soa_particles/soa_particles.hpp --
+// soa_particles: Turn the data on its side
+//
+// An array of structs (AoS) keeps everything about one particle together. That feels natural. But a loop often needs
+// only some of the members, and the cache still loads all of them:
+//
+//     AoS:  [x y vx vy mass colour id][x y vx vy mass colour id][x y vx ...
+//     SoA:  [x x x x x x x x ...][y y y y y y y y ...][vx vx vx ...] ...
+//
+// A structure of arrays (SoA) has one array per member. A loop over x reads x and nothing else, and because equal
+// values lie side by side, the compiler can handle 4, 8 or 16 of them with one instruction (SIMD). Game engines, column
+// databases and machine learning libraries all store their data like this.
+//
+// The price: one particle is now spread over many arrays. They must always stay in step. A good class hides that behind
+// its interface.
+//
+// YOUR TASK: refactor class Particles from AoS to SoA. The functions keep their meaning:
+//   - add, size, get, step work as before.
+//   - remove(i) stays cheap: the last particle takes the place of number i.
+//   - New: xs(), ys(), vxs(), vys(), masses() and ids() show the columns as spans, without copying. Each span has one
+//     entry per particle, side by side in memory, and always shows the current values.
+//
+// Check it:  ./cppling check soa_particles
+// Stuck?     ./cppling hint soa_particles
+
+#pragma once
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
+struct Particle {
+    float x = 0, y = 0;    // position
+    float vx = 0, vy = 0;  // velocity
+    float mass = 1;
+    int id = 0;
+};
+
+class Particles {
+public:
+    void add(const Particle& p) { all_.push_back(p); }
+    std::size_t size() const { return all_.size(); }
+    Particle get(std::size_t i) const { return all_[i]; }
+
+    void remove(std::size_t i) {
+        all_[i] = all_.back();
+        all_.pop_back();
+    }
+
+    // Moves every particle by velocity * dt.
+    void step(float dt) {
+        for (auto& p : all_) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+        }
+    }
+
+    std::span<const float> xs() const { return {}; }      // TODO
+    std::span<const float> ys() const { return {}; }      // TODO
+    std::span<const float> vxs() const { return {}; }     // TODO
+    std::span<const float> vys() const { return {}; }     // TODO
+    std::span<const float> masses() const { return {}; }  // TODO
+    std::span<const int> ids() const { return {}; }       // TODO
+
+private:
+    std::vector<Particle> all_;
+};
+-- exercises/26_performance/04_soa_particles/soa_particles_test.cpp --
+#include "soa_particles.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
+namespace {
+Particle numbered(int i) {
+    auto f = float(i);
+    return {.x = f, .y = 10 * f, .vx = 1 + f, .vy = -f, .mass = 100 + f, .id = 1000 + i};
+}
+
+Particles some(int n) {
+    Particles p;
+    for (int i = 0; i < n; ++i) p.add(numbered(i));
+    return p;
+}
+
+void check_same(const Particle& got, const Particle& want) {
+    CHECK(got.x == want.x);
+    CHECK(got.y == want.y);
+    CHECK(got.vx == want.vx);
+    CHECK(got.vy == want.vy);
+    CHECK(got.mass == want.mass);
+    CHECK(got.id == want.id);
+}
+
+// Every column has the right length and agrees with get().
+void check_columns(const Particles& p) {
+    REQUIRE(p.xs().size() == p.size());
+    REQUIRE(p.ys().size() == p.size());
+    REQUIRE(p.vxs().size() == p.size());
+    REQUIRE(p.vys().size() == p.size());
+    REQUIRE(p.masses().size() == p.size());
+    REQUIRE(p.ids().size() == p.size());
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        CAPTURE(i);
+        check_same({p.xs()[i], p.ys()[i], p.vxs()[i], p.vys()[i], p.masses()[i], p.ids()[i]}, p.get(i));
+    }
+}
+}  // namespace
+
+TEST_CASE("what goes in comes out") {
+    Particles p;
+    CHECK(p.size() == 0);
+    p = some(5);
+    REQUIRE(p.size() == 5);
+    for (int i = 0; i < 5; ++i) check_same(p.get(std::size_t(i)), numbered(i));
+}
+
+TEST_CASE("the columns show every particle") {
+    check_columns(some(0));
+    check_columns(some(100));
+}
+
+TEST_CASE("step moves the particles, and the columns know it") {
+    auto p = some(20);
+    p.step(0.5f);
+    CHECK(p.get(3).x == 3 + 4 * 0.5f);
+    CHECK(p.get(3).y == 30 - 3 * 0.5f);
+    CHECK(p.get(3).vx == 4);
+    check_columns(p);
+}
+
+TEST_CASE("the last particle takes the place of a removed one, in all columns") {
+    auto p = some(5);
+    p.remove(1);
+    REQUIRE(p.size() == 4);
+    check_same(p.get(0), numbered(0));
+    check_same(p.get(1), numbered(4));
+    check_same(p.get(3), numbered(3));
+    check_columns(p);
+    p.remove(3);
+    CHECK(p.size() == 3);
+    check_same(p.get(2), numbered(2));
+    check_columns(p);
+    for (int i = 0; i < 3; ++i) p.remove(0);
+    CHECK(p.size() == 0);
+    p.add(numbered(9));
+    check_same(p.get(0), numbered(9));
+    check_columns(p);
+}
+
+TEST_CASE("the spans are views, not copies") {
+    auto p = some(10);
+    const auto xs = p.xs();
+    REQUIRE(xs.size() == 10);
+    const float before = xs[2];
+    p.step(1);
+    CHECK_MESSAGE(xs[2] != before, "after step, a span from earlier should see the new position. Is there a second copy of the data?");
+    CHECK(p.xs().data() == xs.data());
+}
+-- exercises/26_performance/05_branchless/branchless.hpp --
+// branchless: Don't make the CPU guess
+//
+// A CPU works on many instructions at the same time, like a production line. At an `if` it doesn't know yet which way
+// the program goes, so it GUESSES, and works ahead. A right guess costs nothing. After a wrong one, it throws the work
+// away and starts again: about 15 to 20 cycles lost, enough time for dozens of additions.
+//
+// CPUs guess amazingly well when there is a pattern. With random data there is none, and half of the guesses are wrong.
+// That's why this loop is several times faster on sorted data:
+//
+//     for (int x : data)
+//         if (x < 100) ++n;
+//
+// The way out: compute with the result of the comparison instead of branching on it. A bool converts to 0 or 1. For
+// example, a price that is 5 lower for members, without an if:
+//
+//     price -= 5 * static_cast<int>(is_member);
+//
+// YOUR TASK: rewrite the three functions, so that no branch depends on the values. Loops over the length are fine: they
+// are easy to guess. The tests call your templates with the type from probe.hpp, which counts every decision (`if`,
+// `?:`, `&&`, `while`) made on a comparison of two values.
+//   - count_below: how many values are less than limit.
+//   - keep_below: copies those values to `out`, in the same order, and returns how many there are. `out` is as long as
+//     `in`, and what you write behind the result doesn't matter.
+//   - find_place: `sorted` is ascending. Returns the position of the first value that is not less than `value`, or
+//     sorted.size(). It must still be a binary search, with at most about log2(n) + 2 comparisons.
+//
+// Check it:  ./cppling check branchless
+// Stuck?     ./cppling hint branchless
+
+#pragma once
+
+#include <cstddef>
+#include <span>
+
+template <class T>
+std::size_t count_below(std::span<const T> values, T limit) {
+    std::size_t n = 0;
+    for (const T& v : values)
+        if (v < limit) ++n;
+    return n;
+}
+
+template <class T>
+std::size_t keep_below(std::span<const T> in, std::span<T> out, T limit) {
+    std::size_t n = 0;
+    for (const T& v : in)
+        if (v < limit) out[n++] = v;
+    return n;
+}
+
+template <class T>
+std::size_t find_place(std::span<const T> sorted, T value) {
+    std::size_t first = 0;
+    std::size_t last = sorted.size();
+    while (first < last) {
+        const std::size_t middle = first + (last - first) / 2;
+        if (sorted[middle] < value)
+            first = middle + 1;
+        else
+            last = middle;
+    }
+    return first;
+}
+-- exercises/26_performance/05_branchless/branchless_test.cpp --
+#include "branchless.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <random>
+#include <span>
+#include <vector>
+
+#include "probe.hpp"
+
+namespace {
+std::vector<int> random_numbers(std::size_t n) {
+    std::mt19937 random(7);
+    std::vector<int> v(n);
+    for (int& x : v) x = int(random() % 200);
+    return v;
+}
+
+std::vector<Probe> probes(const std::vector<int>& values) {
+    std::vector<Probe> p;
+    for (int v : values) p.push_back({v});
+    return p;
+}
+
+void reset() { Bit::branches = Probe::comparisons = 0; }
+}  // namespace
+
+TEST_CASE("count_below counts") {
+    const std::vector<int> v{5, 1, 9, 5, 3};
+    CHECK(count_below<int>(v, 5) == 2);
+    CHECK(count_below<int>(v, 0) == 0);
+    CHECK(count_below<int>(v, 100) == 5);
+    CHECK(count_below<int>({}, 100) == 0);
+}
+
+TEST_CASE("count_below doesn't decide anything") {
+    const auto v = probes(random_numbers(1000));
+    reset();
+    const auto n = count_below<Probe>(v, Probe{100});
+    CHECK_MESSAGE(Bit::branches == 0, Bit::branches << " branches depended on the 1000 values");
+    CHECK(n == std::size_t(std::ranges::count_if(random_numbers(1000), [](int x) { return x < 100; })));
+}
+
+TEST_CASE("keep_below keeps the order") {
+    const std::vector<int> v{5, 1, 9, 5, 3};
+    std::vector<int> out(5);
+    REQUIRE(keep_below<int>(v, out, 6) == 4);
+    out.resize(4);
+    CHECK(out == std::vector<int>{5, 1, 5, 3});
+    CHECK(keep_below<int>({}, {}, 6) == 0);
+    out.assign(5, 0);
+    CHECK(keep_below<int>(v, out, 1) == 0);
+    REQUIRE(keep_below<int>(v, out, 10) == 5);
+    CHECK(out == v);
+}
+
+TEST_CASE("keep_below doesn't decide anything") {
+    const auto numbers = random_numbers(1000);
+    const auto v = probes(numbers);
+    std::vector<Probe> out(v.size());
+    reset();
+    const auto n = keep_below<Probe>(v, out, Probe{100});
+    CHECK_MESSAGE(Bit::branches == 0, Bit::branches << " branches depended on the 1000 values");
+    std::vector<int> want;
+    std::ranges::copy_if(numbers, std::back_inserter(want), [](int x) { return x < 100; });
+    REQUIRE(n == want.size());
+    for (std::size_t i = 0; i < n; ++i) CHECK(out[i].value == want[i]);
+}
+
+TEST_CASE("find_place agrees with std::lower_bound for every length") {
+    for (std::size_t n = 0; n <= 40; ++n) {
+        std::vector<int> v;
+        for (std::size_t i = 0; i < n; ++i) v.push_back(int(i / 3) * 10);  // with equal values
+        for (int value = -5; value <= 145; value += 5) {
+            CAPTURE(n);
+            CAPTURE(value);
+            CHECK(find_place<int>(v, value) == std::size_t(std::ranges::lower_bound(v, value) - v.begin()));
+        }
+    }
+}
+
+TEST_CASE("find_place searches without deciding") {
+    auto numbers = random_numbers(1000);
+    std::ranges::sort(numbers);
+    const auto v = probes(numbers);
+    for (int value : {-1, 0, 57, 100, 199, 500}) {
+        CAPTURE(value);
+        reset();
+        const auto at = find_place<Probe>(v, Probe{value});
+        CHECK_MESSAGE(Bit::branches == 0, Bit::branches << " branches depended on the values");
+        CHECK_MESSAGE(Probe::comparisons <= 12, "that took " << Probe::comparisons << " comparisons for 1000 sorted values. Is it still a binary search?");
+        CHECK(at == std::size_t(std::ranges::lower_bound(numbers, value) - numbers.begin()));
+    }
+}
+-- exercises/26_performance/05_branchless/probe.hpp --
+// A number that notices when a program makes a decision based on it. You don't need to change this file.
+//
+// Comparing two probes gives a Bit. A Bit converts to 0 or 1 for free. But when it is used as a bool, in an `if`, `?:`,
+// `&&`, `||` or the condition of a loop, that counts as a branch that depends on the data.
+#pragma once
+
+#include <cstddef>
+
+struct Bit {
+    static inline int branches = 0;
+    std::size_t value;
+
+    operator std::size_t() const { return value; }
+    explicit operator bool() const {
+        ++branches;
+        return value != 0;
+    }
+    friend Bit operator!(Bit b) { return {1 - b.value}; }
+    friend Bit operator&(Bit a, Bit b) { return {a.value & b.value}; }
+    friend Bit operator|(Bit a, Bit b) { return {a.value | b.value}; }
+};
+
+struct Probe {
+    static inline int comparisons = 0;
+    int value = 0;
+
+    friend Bit operator<(Probe a, Probe b) { return compare(a.value < b.value); }
+    friend Bit operator>(Probe a, Probe b) { return compare(a.value > b.value); }
+    friend Bit operator<=(Probe a, Probe b) { return compare(a.value <= b.value); }
+    friend Bit operator>=(Probe a, Probe b) { return compare(a.value >= b.value); }
+
+private:
+    static Bit compare(bool result) {
+        ++comparisons;
+        return {static_cast<std::size_t>(result)};
+    }
+};
+-- exercises/26_performance/06_false_sharing/false_sharing.hpp --
+// false_sharing: Neighbours that slow each other down
+//
+// Each CPU core has its own cache, and only one core at a time may write to a cache line (64 bytes). Before core B can
+// write, it must take the line away from core A. This handover takes about 100 times longer than an addition.
+//
+// It happens even if the two cores write to DIFFERENT variables, as long as these lie in the same line. Nothing is
+// shared in your program, and yet the hardware must share. This is called false sharing:
+//
+//     one line:   [ counter 0 ][ counter 1 ][ counter 2 ][ counter 3 ] ...
+//                   ^ core A     ^ core B     ^ core C       all of them fight for the line
+//
+// The program is correct, no tool reports an error, but with 8 threads it may be slower than with one. The remedy is
+// distance. `alignas(64)` puts a type at the beginning of a line and rounds its size up to a multiple of 64:
+//
+//     struct alignas(64) Seat { int guest; };      // sizeof(Seat) == 64
+//
+// YOUR TASK: the memory layout costs speed in two places. Repair both, without changing the interfaces.
+//   1. ShardedCounter gives each thread a counter of its own, a "shard". Two shards must never share a cache line.
+//   2. In QueueState, two threads work at the same time. The producer writes `tail` and `cached_head`, the consumer
+//      writes `head` and `cached_tail`. What one thread writes must not share a line with what the other one writes.
+//      What belongs to the same thread should stay together in one line.
+//
+// Check it:  ./cppling check false_sharing
+// Stuck?     ./cppling hint false_sharing
+
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <vector>
+
+inline constexpr std::size_t cache_line = 64;
+
+class ShardedCounter {
+public:
+    explicit ShardedCounter(std::size_t shards) : shards_(shards) {}
+
+    // Each thread uses its own shard, so there is no contention.
+    void add(std::size_t shard, long n) { shards_[shard].fetch_add(n, std::memory_order_relaxed); }
+
+    long total() const {
+        long sum = 0;
+        for (const auto& s : shards_) sum += s.load(std::memory_order_relaxed);
+        return sum;
+    }
+
+    // Where the counter lives, for the tests.
+    const void* address(std::size_t shard) const { return &shards_[shard]; }
+
+private:
+    std::vector<std::atomic<long>> shards_;
+};
+
+struct QueueState {
+    std::atomic<std::size_t> head{0};  // written by the consumer
+    std::atomic<std::size_t> tail{0};  // written by the producer
+    std::size_t cached_head = 0;       // used only by the producer
+    std::size_t cached_tail = 0;       // used only by the consumer
+};
+-- exercises/26_performance/06_false_sharing/false_sharing_test.cpp --
+#include "false_sharing.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <thread>
+#include <vector>
+
+namespace {
+std::uintptr_t line(const void* p) { return reinterpret_cast<std::uintptr_t>(p) / 64; }
+}  // namespace
+
+TEST_CASE("the counter adds up the work of all threads") {
+    ShardedCounter counter(4);
+    CHECK(counter.total() == 0);
+    {
+        std::vector<std::jthread> threads;
+        for (std::size_t t = 0; t < 4; ++t)
+            threads.emplace_back([&counter, t] {
+                for (int i = 0; i < 5000; ++i) counter.add(t, long(t));
+            });
+    }
+    CHECK(counter.total() == 5000 * (0 + 1 + 2 + 3));
+}
+
+TEST_CASE("the total can be read while threads are counting") {
+    ShardedCounter counter(2);
+    std::jthread worker([&] {
+        for (int i = 0; i < 1000; ++i) counter.add(1, 1);
+    });
+    long last = 0;
+    for (int i = 0; i < 100; ++i) {
+        const long now = counter.total();
+        CHECK(now >= last);
+        last = now;
+    }
+    worker.join();
+    CHECK(counter.total() == 1000);
+}
+
+TEST_CASE("every shard has a cache line of its own") {
+    for (std::size_t n : {2, 3, 7, 16}) {
+        const ShardedCounter counter(n);
+        for (std::size_t i = 1; i < n; ++i) {
+            CAPTURE(n);
+            CAPTURE(i);
+            CHECK_MESSAGE(line(counter.address(i)) != line(counter.address(i - 1)), "this shard and the one before it are in the same line");
+        }
+    }
+}
+
+TEST_CASE("producer and consumer stay out of each other's lines") {
+    const auto q = std::make_unique<QueueState>();
+    CHECK_MESSAGE(line(&q->tail) != line(&q->head), "both threads write to this line");
+    CHECK_MESSAGE(line(&q->tail) != line(&q->cached_tail), "the producer writes tail, the consumer writes cached_tail");
+    CHECK_MESSAGE(line(&q->head) != line(&q->cached_head), "the consumer writes head, the producer writes cached_head");
+    CHECK_MESSAGE(line(&q->cached_head) != line(&q->cached_tail), "both threads write to this line");
+}
+
+TEST_CASE("what belongs to one thread stays together") {
+    const auto q = std::make_unique<QueueState>();
+    CHECK_MESSAGE(line(&q->tail) == line(&q->cached_head), "the producer uses both, so one line should bring both");
+    CHECK_MESSAGE(line(&q->head) == line(&q->cached_tail), "the consumer uses both, so one line should bring both");
+    CHECK_MESSAGE(sizeof(QueueState) == 128, "two lines are enough");
+}
+
+TEST_CASE("two queues in an array don't disturb each other either") {
+    const std::vector<QueueState> queues(3);
+    CHECK(line(&queues[0]) + 2 == line(&queues[1]));
+    CHECK(line(&queues[0].head) != line(&queues[1].tail));
+}
+-- exercises/26_performance/07_hash_tuning/counting_new.cpp --
+// Every program may replace the global operator new and delete. These versions count, then use malloc.
+#include "counting_new.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace {
+std::atomic<std::size_t> allocations{0};
+std::atomic<std::size_t> bytes{0};
+
+void* counted(std::size_t size, std::size_t alignment) {
+    ++allocations;
+    bytes += size;
+    void* p = nullptr;
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    if (posix_memalign(&p, alignment, size ? size : 1) != 0) throw std::bad_alloc();
+    return p;
+}
+}  // namespace
+
+HeapUse heap_use() { return {allocations, bytes}; }
+
+void* operator new(std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new[](std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new(std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void* operator new[](std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+-- exercises/26_performance/07_hash_tuning/counting_new.hpp --
+// Counts every use of the heap in the whole program. You don't need to change this file.
+#pragma once
+
+#include <cstddef>
+
+struct HeapUse {
+    std::size_t allocations = 0;
+    std::size_t bytes = 0;
+};
+
+HeapUse heap_use();  // since the start of the program
+
+// How much heap a piece of code uses.
+template <class F>
+HeapUse heap_use_of(F&& code) {
+    const HeapUse before = heap_use();
+    code();
+    const HeapUse after = heap_use();
+    return {after.allocations - before.allocations, after.bytes - before.bytes};
+}
+-- exercises/26_performance/07_hash_tuning/hash_tuning.hpp --
+// hash_tuning: Hash maps in the fast lane
+//
+// std::unordered_map finds a key in constant time, IF the hash function spreads the keys well. Keys with the same hash
+// end up in the same bucket and must be compared one after the other. With a bad hash, the map is a slow linked list:
+//
+//     good:  [a] [b] [ ] [c] [d]           bad:  [ ] [ ] [a]->[b]->[c]->[d] [ ] [ ]
+//
+// Two more things cost time. A growing map REHASHES: it gets a bigger table and distributes everything again. If you
+// know the number of keys, reserve(n) avoids that. And a map with std::string keys wants a std::string for each search.
+// If you have a std::string_view, you would have to build a string, only to throw it away again.
+//
+// C++20 helps: if both the hash and the comparison contain a type named is_transparent, then find() accepts everything
+// that they accept.
+//
+//     struct AnyCase {                          // the same idea for a std::set, which needs only a comparison
+//         using is_transparent = void;
+//         bool operator()(std::string_view a, std::string_view b) const;
+//     };
+//
+// YOUR TASK:
+//   1. CellHash: x ^ y gives 0 for every cell on the diagonal, and (1, 2) collides with (2, 1). Write a better hash. Cells
+//      in a grid should get different hashes, and their lowest bits should be spread well, too.
+//   2. WordCounter: reading a word that is already known must not use the heap, neither in add nor in count. The
+//      constructor should prepare the table for `expected` different words. Each new word may cost two allocations: its
+//      node and its long text.
+//
+// Check it:  ./cppling check hash_tuning
+// Stuck?     ./cppling hint hash_tuning
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+struct Cell {
+    int x = 0;
+    int y = 0;
+    bool operator==(const Cell&) const = default;
+};
+
+struct CellHash {
+    std::size_t operator()(const Cell& c) const { return std::hash<int>{}(c.x) ^ std::hash<int>{}(c.y); }
+};
+
+class WordCounter {
+public:
+    explicit WordCounter(std::size_t expected) {
+        static_cast<void>(expected);  // TODO
+    }
+
+    void add(std::string_view word) {
+        const std::string key(word);
+        if (counts_.count(key) == 0) counts_[key] = 0;
+        counts_[key] += 1;
+    }
+
+    int count(std::string_view word) const {
+        const auto it = counts_.find(std::string(word));
+        return it == counts_.end() ? 0 : it->second;
+    }
+
+    std::size_t size() const { return counts_.size(); }
+
+private:
+    std::unordered_map<std::string, int> counts_;
+};
+-- exercises/26_performance/07_hash_tuning/hash_tuning_test.cpp --
+#include "hash_tuning.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "counting_new.hpp"
+
+namespace {
+std::vector<Cell> grid(int from, int to) {
+    std::vector<Cell> cells;
+    for (int x = from; x < to; ++x)
+        for (int y = from; y < to; ++y) cells.push_back({x, y});
+    return cells;
+}
+
+// The longest chain, if a table with 1024 buckets uses the lowest 10 bits of the hash.
+int longest_chain(const std::vector<Cell>& cells) {
+    std::vector<int> buckets(1024);
+    for (const auto& c : cells) ++buckets[CellHash{}(c) % 1024];
+    return *std::ranges::max_element(buckets);
+}
+
+std::vector<std::string> long_words(int n) {
+    std::vector<std::string> words;
+    for (int i = 0; i < n; ++i) words.push_back("a-word-that-needs-the-heap-" + std::to_string(i));
+    return words;
+}
+}  // namespace
+
+TEST_CASE("1: equal cells have equal hashes") {
+    CHECK(CellHash{}({3, -4}) == CellHash{}({3, -4}));
+    std::unordered_map<Cell, int, CellHash> map;
+    map[{1, 2}] = 12;
+    map[{2, 1}] = 21;
+    CHECK(map.at({1, 2}) == 12);
+    CHECK(map.at({2, 1}) == 21);
+}
+
+TEST_CASE("1: the cells of a grid get different hashes") {
+    for (int from : {0, -50, 1000}) {
+        CAPTURE(from);
+        std::set<std::size_t> hashes;
+        for (const auto& c : grid(from, from + 100)) hashes.insert(CellHash{}(c));
+        CHECK_MESSAGE(hashes.size() >= 9990, "10000 cells have only " << hashes.size() << " different hashes");
+    }
+}
+
+TEST_CASE("1: the low bits are spread as well") {
+    // 10240 cells or fewer in 1024 buckets: about 10 per bucket would be perfect.
+    CHECK_MESSAGE(longest_chain(grid(0, 100)) <= 40, "one bucket got " << longest_chain(grid(0, 100)) << " of 10000 cells");
+    std::vector<Cell> steps;
+    for (int x = 0; x < 100; ++x)
+        for (int y = 0; y < 100; ++y) steps.push_back({x * 1024, y * 1024});
+    CHECK_MESSAGE(longest_chain(steps) <= 40, "for cells that are 1024 apart, one bucket got " << longest_chain(steps) << " of 10000 cells");
+}
+
+TEST_CASE("2: words are counted") {
+    WordCounter w(10);
+    for (const char* word : {"to", "be", "or", "not", "to", "be"}) w.add(word);
+    CHECK(w.count("to") == 2);
+    CHECK(w.count("not") == 1);
+    CHECK(w.count("question") == 0);
+    CHECK(w.size() == 4);
+}
+
+TEST_CASE("2: the counter keeps its own copy of each word") {
+    WordCounter w(1);
+    std::string word = "a-word-that-needs-the-heap";
+    w.add(word);
+    word.assign(word.size(), 'x');
+    CHECK(w.count("a-word-that-needs-the-heap") == 1);
+}
+
+TEST_CASE("2: searching doesn't use the heap") {
+    const auto words = long_words(100);
+    WordCounter w(100);
+    for (const auto& word : words) w.add(word);
+    int sum = 0;
+    const auto use = heap_use_of([&] {
+        for (const auto& word : words) sum += w.count(word);
+        sum += w.count("a-long-word-that-is-not-in-the-map-at-all");
+    });
+    CHECK(sum == 100);
+    CHECK_MESSAGE(use.allocations == 0, "101 searches used the heap " << use.allocations << " times");
+}
+
+TEST_CASE("2: adding a known word doesn't use the heap") {
+    const auto words = long_words(100);
+    WordCounter w(100);
+    for (const auto& word : words) w.add(word);
+    const auto use = heap_use_of([&] {
+        for (const auto& word : words) w.add(word);
+    });
+    CHECK(w.count(words[7]) == 2);
+    CHECK_MESSAGE(use.allocations == 0, "100 known words used the heap " << use.allocations << " times");
+}
+
+TEST_CASE("2: new words cost two allocations each, and the table never grows") {
+    const auto words = long_words(5000);
+    WordCounter w(5000);
+    const auto use = heap_use_of([&] {
+        for (const auto& word : words) w.add(word);
+    });
+    CHECK(w.size() == 5000);
+    CHECK_MESSAGE(use.allocations <= 10000, "5000 new words used the heap " << use.allocations << " times, 10000 are enough");
+}
+-- exercises/26_performance/08_dependency_chains/dependency_chains.hpp --
+// dependency_chains: Adding eight numbers at once
+//
+// A modern CPU core can start two or more floating point additions in every cycle, but each takes about 4 cycles until
+// its result is ready. Now look at a simple sum:
+//
+//     sum = sum + a[0];   sum = sum + a[1];   sum = sum + a[2];  ...
+//
+// Each addition needs the result of the one before. It is one long CHAIN, and the CPU spends most of its time waiting.
+//
+//     one chain:      a0 -> a1 -> a2 -> a3 -> a4 -> a5 -> a6 -> a7        8 steps
+//     two chains:     a0 -> a2 -> a4 -> a6 \.
+//                     a1 -> a3 -> a5 -> a7 -> together                    5 steps
+//
+// With 8 independent sums ("lanes"), the CPU works on all of them at the same time. Even better: the compiler sees that
+// 8 equal operations stand side by side, and uses SIMD instructions, which add 4, 8 or 16 numbers at once.
+//
+// Why doesn't the compiler do this on its own? Because floating point numbers are rounded, (a + b) + c and a + (b + c)
+// can differ in the last digit. The compiler must not change your results. You may decide that it doesn't matter.
+//
+// YOUR TASK: rewrite sum and dot, so that the longest chain gets at least 7 times shorter for 1024 numbers. The type
+// Traced in traced.hpp measures it. All lengths must work, not only multiples of 8, and don't do more than a few extra
+// operations.
+//
+// Check it:  ./cppling check dependency_chains
+// Stuck?     ./cppling hint dependency_chains
+
+#pragma once
+
+#include <cstddef>
+#include <span>
+
+// The sum of all values.
+template <class T>
+T sum(std::span<const T> a) {
+    T total{};
+    for (std::size_t i = 0; i < a.size(); ++i) total += a[i];
+    return total;
+}
+
+// a[0] * b[0] + a[1] * b[1] + ...   Both have the same length.
+template <class T>
+T dot(std::span<const T> a, std::span<const T> b) {
+    T total{};
+    for (std::size_t i = 0; i < a.size(); ++i) total += a[i] * b[i];
+    return total;
+}
+-- exercises/26_performance/08_dependency_chains/dependency_chains_test.cpp --
+#include "dependency_chains.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <vector>
+
+#include "traced.hpp"
+
+namespace {
+// Different powers and signs, so that a forgotten or doubled element changes the result.
+template <class T>
+std::vector<T> numbers(std::size_t n, int seed) {
+    std::vector<T> v;
+    for (std::size_t i = 0; i < n; ++i) v.push_back(T(double((i * 7919 + std::size_t(seed)) % 1009) - 300));
+    return v;
+}
+}  // namespace
+
+TEST_CASE("sum is right for every length") {
+    for (std::size_t n = 0; n <= 50; ++n) {
+        const auto v = numbers<double>(n, 1);
+        double want = 0;
+        for (double x : v) want += x;
+        CAPTURE(n);
+        CHECK(sum<double>(v) == want);  // whole numbers, so nothing is rounded
+    }
+}
+
+TEST_CASE("dot is right for every length") {
+    for (std::size_t n = 0; n <= 50; ++n) {
+        const auto a = numbers<double>(n, 1), b = numbers<double>(n, 500);
+        double want = 0;
+        for (std::size_t i = 0; i < n; ++i) want += a[i] * b[i];
+        CAPTURE(n);
+        CHECK(dot<double>(a, b) == want);
+    }
+}
+
+TEST_CASE("it works for floats and ints, too") {
+    CHECK(sum<float>(std::vector<float>(100, 0.5f)) == 50.0f);
+    CHECK(dot<int>(std::vector<int>(9, 2), std::vector<int>(9, 3)) == 54);
+}
+
+TEST_CASE("sum has no long chain") {
+    const auto v = numbers<Traced>(1024, 1);
+    Traced::operations = 0;
+    const auto s = sum<Traced>(v);
+    CHECK_MESSAGE(s.depth <= 1024 / 7, "the longest chain has " << s.depth << " steps for 1024 numbers");
+    CHECK_MESSAGE(Traced::operations <= 1024 + 32, "that took " << Traced::operations << " operations for 1024 numbers");
+}
+
+TEST_CASE("dot has no long chain") {
+    const auto a = numbers<Traced>(1024, 1), b = numbers<Traced>(1024, 2);
+    Traced::operations = 0;
+    const auto s = dot<Traced>(a, b);
+    CHECK_MESSAGE(s.depth <= 1024 / 7, "the longest chain has " << s.depth << " steps for 1024 pairs");
+    CHECK_MESSAGE(Traced::operations <= 2 * 1024 + 32, "that took " << Traced::operations << " operations for 1024 pairs");
+}
+-- exercises/26_performance/08_dependency_chains/traced.hpp --
+// A number that knows how long the CPU has to wait for it. You don't need to change this file.
+//
+// depth is the length of the longest chain of calculations that must happen one after the other. The CPU can work on
+// independent calculations at the same time, but no CPU can shorten a chain.
+#pragma once
+
+#include <algorithm>
+
+struct Traced {
+    static inline int operations = 0;
+    double value = 0;
+    int depth = 0;
+
+    Traced() = default;
+    Traced(double v) : value(v) {}
+
+    friend Traced operator+(Traced a, Traced b) { return next(a.value + b.value, a, b); }
+    friend Traced operator*(Traced a, Traced b) { return next(a.value * b.value, a, b); }
+    Traced& operator+=(Traced o) { return *this = *this + o; }
+
+private:
+    static Traced next(double value, Traced a, Traced b) {
+        ++operations;
+        Traced r(value);
+        r.depth = std::max(a.depth, b.depth) + 1;
+        return r;
+    }
+};
+-- exercises/26_performance/09_quadratic_report/num.hpp --
+// A number that counts what is done with it. You don't need to change this file.
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <functional>
+
+struct Num {
+    static inline long steps = 0;  // comparisons, additions, subtractions and hashes
+    long value = 0;
+
+    friend bool operator==(Num a, Num b) {
+        ++steps;
+        return a.value == b.value;
+    }
+    friend std::strong_ordering operator<=>(Num a, Num b) {
+        ++steps;
+        return a.value <=> b.value;
+    }
+    friend Num operator+(Num a, Num b) {
+        ++steps;
+        return {a.value + b.value};
+    }
+    friend Num operator-(Num a, Num b) {
+        ++steps;
+        return {a.value - b.value};
+    }
+    Num& operator+=(Num o) { return *this = *this + o; }
+    Num& operator-=(Num o) { return *this = *this - o; }
+};
+
+template <>
+struct std::hash<Num> {
+    std::size_t operator()(Num n) const noexcept {
+        ++Num::steps;
+        return static_cast<std::size_t>(n.value) * 0x9e3779b97f4a7c15u;
+    }
+};
+-- exercises/26_performance/09_quadratic_report/quadratic_report.hpp --
+// quadratic_report: The report that never ends
+//
+// All tricks of this chapter make a program perhaps 2 to 20 times faster. A better ALGORITHM can make it a million times
+// faster. What counts is how the work grows with the size n of the input:
+//
+//     n              n steps     n * log2(n)        n * n
+//     1 000          1 000       10 000             1 000 000
+//     1 000 000      1 ms        20 ms              17 minutes      (at 1 ns per step)
+//
+// Quadratic code is dangerous because it looks innocent, and is fast in every test with ten elements. Look for a loop
+// inside a loop, also a hidden one: std::find, vector::erase, or a function call that contains a loop.
+//
+// The usual remedies: remember what you have seen (a hash set), sort first and then search in halves (binary search), or
+// update the last result instead of computing the next one from scratch.
+//
+// YOUR TASK: a daily report was fine when the company was small. Now it takes all night. Give each function a better
+// algorithm with the same results. n is the number of values, q the number of ranges. Type Num counts every step.
+//   - has_duplicate: about n steps, or n * log(n)
+//   - window_sums: about 2n steps, no matter how long the window is
+//   - count_in_ranges: about (n + q) * log(n) steps
+//
+// Check it:  ./cppling check quadratic_report
+// Stuck?     ./cppling hint quadratic_report
+
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+#include "num.hpp"
+
+struct Range {
+    Num from;
+    Num to;  // still inside the range
+};
+
+// Does any value occur more than once?
+inline bool has_duplicate(const std::vector<Num>& values) {
+    for (std::size_t i = 0; i < values.size(); ++i)
+        for (std::size_t j = i + 1; j < values.size(); ++j)
+            if (values[i] == values[j]) return true;
+    return false;
+}
+
+// The sums of all windows with `length` values: window_sums({1, 2, 3, 4}, 2) is {3, 5, 7}.
+// Empty if the window is longer than the data. length is at least 1.
+inline std::vector<Num> window_sums(const std::vector<Num>& values, std::size_t length) {
+    std::vector<Num> sums;
+    for (std::size_t start = 0; start + length <= values.size(); ++start) {
+        Num sum;
+        for (std::size_t i = start; i < start + length; ++i) sum += values[i];
+        sums.push_back(sum);
+    }
+    return sums;
+}
+
+// For each range: how many values lie inside? A range whose `from` is above its `to` contains nothing.
+inline std::vector<std::size_t> count_in_ranges(const std::vector<Num>& values, const std::vector<Range>& ranges) {
+    std::vector<std::size_t> counts;
+    for (const auto& r : ranges) {
+        std::size_t n = 0;
+        for (const auto& v : values)
+            if (r.from <= v && v <= r.to) ++n;
+        counts.push_back(n);
+    }
+    return counts;
+}
+-- exercises/26_performance/09_quadratic_report/quadratic_report_test.cpp --
+#include "quadratic_report.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <vector>
+
+#include "num.hpp"
+
+namespace {
+std::vector<Num> nums(std::vector<long> values) {
+    std::vector<Num> r;
+    for (long v : values) r.push_back({v});
+    return r;
+}
+
+std::vector<Num> shuffled(long n) {  // 0 to n-1, each once; n must not be a multiple of 7919
+    std::vector<Num> r;
+    for (long i = 0; i < n; ++i) r.push_back({i * 7919 % n});
+    return r;
+}
+
+std::vector<long> plain(const std::vector<Num>& values) {
+    std::vector<long> r;
+    for (Num n : values) r.push_back(n.value);
+    return r;
+}
+
+template <class F>
+long steps_of(F&& code) {
+    Num::steps = 0;
+    code();
+    return Num::steps;
+}
+}  // namespace
+
+TEST_CASE("has_duplicate finds equal values anywhere") {
+    CHECK_FALSE(has_duplicate({}));
+    CHECK_FALSE(has_duplicate(nums({1})));
+    CHECK_FALSE(has_duplicate(nums({1, 2, 3, -1})));
+    CHECK(has_duplicate(nums({1, 2, 3, 1})));
+    CHECK(has_duplicate(nums({5, 5})));
+    CHECK(has_duplicate(nums({0, -7, 3, -7, 9})));
+}
+
+TEST_CASE("has_duplicate copes with 4000 values") {
+    const auto values = shuffled(4000);
+    bool found = true;
+    const long steps = steps_of([&] { found = has_duplicate(values); });
+    CHECK_FALSE(found);
+    CHECK_MESSAGE(steps <= 4000 * 40, "that took " << steps << " steps for 4000 values");
+}
+
+TEST_CASE("window_sums adds up each window") {
+    CHECK(plain(window_sums(nums({1, 2, 3, 4}), 2)) == std::vector<long>{3, 5, 7});
+    CHECK(plain(window_sums(nums({1, 2, 3, 4}), 1)) == std::vector<long>{1, 2, 3, 4});
+    CHECK(plain(window_sums(nums({1, -2, 3, 4}), 4)) == std::vector<long>{6});
+    CHECK(window_sums(nums({1, 2, 3, 4}), 5).empty());
+    CHECK(window_sums({}, 1).empty());
+}
+
+TEST_CASE("window_sums doesn't care how long the window is") {
+    const auto values = shuffled(4000);
+    for (std::size_t length : {2, 100, 2000}) {
+        CAPTURE(length);
+        std::vector<Num> sums;
+        const long steps = steps_of([&] { sums = window_sums(values, length); });
+        REQUIRE(sums.size() == 4001 - length);
+        long last = 0;
+        for (std::size_t i = 4000 - length; i < 4000; ++i) last += values[i].value;
+        CHECK(sums.back().value == last);
+        CHECK_MESSAGE(steps <= 4000 * 3, "that took " << steps << " steps for 4000 values");
+    }
+}
+
+TEST_CASE("count_in_ranges includes both ends") {
+    const auto values = nums({10, 40, 20, 20, 30});
+    const auto counts = count_in_ranges(values, {{{20}, {30}}, {{0}, {9}}, {{0}, {100}}, {{41}, {99}}, {{20}, {20}}, {{40}, {40}}, {{11}, {19}}});
+    CHECK(counts == std::vector<std::size_t>{3, 0, 5, 0, 2, 1, 0});
+    CHECK(count_in_ranges({}, {{{1}, {2}}}) == std::vector<std::size_t>{0});
+    CHECK(count_in_ranges(values, {}).empty());
+}
+
+TEST_CASE("a range that is upside down contains nothing") {
+    CHECK(count_in_ranges(nums({10, 20, 30, 40}), {{{35}, {15}}, {{20}, {10}}}) == std::vector<std::size_t>{0, 0});
+}
+
+TEST_CASE("count_in_ranges copes with 4000 values and 4000 ranges") {
+    const auto values = shuffled(4000);
+    std::vector<Range> ranges;
+    for (long i = 0; i < 4000; ++i) ranges.push_back({{i / 2}, {i}});
+    std::vector<std::size_t> counts;
+    const long steps = steps_of([&] { counts = count_in_ranges(values, ranges); });
+    REQUIRE(counts.size() == 4000);
+    CHECK(counts[100] == 51);
+    CHECK(counts[3999] == 2001);
+    CHECK_MESSAGE(steps <= 8000 * 40, "that took " << steps << " steps for 4000 values and 4000 ranges");
+}
+-- exercises/26_performance/10_checkpoint_log_report/checkpoint_log_report.hpp --
+// checkpoint_log_report: Checkpoint: a million lines, please
+//
+// A web server writes one line per request into its log: the method, the path, the status and the size of the answer.
+//
+//     GET /products/chairs 200 5120
+//     POST /login 401 87
+//
+// analyse() turns such a log into a short report. It was written by somebody who learned C++ last month. It is correct,
+// but for every line it creates a stream, several strings and a copy of the statistics. On the real log, which has
+// gigabytes, it runs for a quarter of an hour.
+//
+// A log like this has many lines but few different paths. So a good program needs the heap a few dozen times, for the
+// table of paths, and not once per line. The text is already in memory. A std::string_view can point into it, and
+// std::from_chars (from <charconv>) reads a number directly out of characters:
+//
+//     int port = 0;
+//     auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), port);
+//     // error == std::errc{} means success, end points behind the last character that was used
+//
+// YOUR TASK: rewrite analyse. The rules, which the current version already follows:
+//   - Lines end with '\n', the last one perhaps without. Parts are separated by exactly one space.
+//   - A good line has exactly four parts, none of them empty. Status and size are whole numbers of digits only, the
+//     status from 100 to 599. The size fits into a long. All other lines count as `broken`, also empty ones.
+//   - An answer with a status of 400 or more is an error.
+//   - `top` has the 3 paths with the most requests, or fewer if there are fewer paths. If two have the same number, the
+//     one that comes first in the alphabet wins.
+//   - The report must stay valid when the log is gone.
+// The goal: at most 100 allocations for 20 000 lines with 25 different paths.
+//
+// Check it:  ./cppling check checkpoint_log_report
+// Stuck?     ./cppling hint checkpoint_log_report
+
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct PathStats {
+    std::string path;
+    long requests = 0;
+    long errors = 0;
+    long bytes = 0;
+};
+
+struct Report {
+    long requests = 0;  // without the broken lines
+    long broken = 0;
+    long errors = 0;
+    long bytes = 0;
+    std::vector<PathStats> top;
+};
+
+inline std::vector<std::string> split(std::string text, char separator) {
+    std::vector<std::string> parts(1);
+    for (char c : text) {
+        if (c == separator)
+            parts.push_back("");
+        else
+            parts.back() = parts.back() + c;
+    }
+    return parts;
+}
+
+inline bool is_number(std::string text) {
+    for (char c : text)
+        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+    return !text.empty();
+}
+
+inline Report analyse(std::string_view log) {
+    Report report;
+    std::map<std::string, PathStats> paths;
+    std::istringstream stream{std::string(log)};
+    std::string line;
+    while (std::getline(stream, line)) {
+        std::vector<std::string> parts = split(line, ' ');
+        bool good = parts.size() == 4 && !parts[0].empty() && !parts[1].empty() && is_number(parts[2]) && is_number(parts[3]);
+        long status = 0, bytes = 0;
+        try {
+            if (good) {
+                status = std::stol(parts[2]);
+                bytes = std::stol(parts[3]);
+            }
+        } catch (const std::out_of_range&) {
+            good = false;
+        }
+        if (!good || status < 100 || status > 599) {
+            report.broken++;
+            continue;
+        }
+        PathStats stats = paths[parts[1]];
+        stats.path = parts[1];
+        stats.requests++;
+        stats.bytes += bytes;
+        if (status >= 400) stats.errors++;
+        paths[parts[1]] = stats;
+
+        report.requests++;
+        report.bytes += bytes;
+        if (status >= 400) report.errors++;
+    }
+
+    std::vector<PathStats> all;
+    for (auto entry : paths) all.push_back(entry.second);
+    std::stable_sort(all.begin(), all.end(), [](PathStats a, PathStats b) { return a.requests > b.requests; });
+    for (std::size_t i = 0; i < all.size() && i < 3; ++i) report.top.push_back(all[i]);
+    return report;
+}
+-- exercises/26_performance/10_checkpoint_log_report/checkpoint_log_report_test.cpp --
+#include "checkpoint_log_report.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "counting_new.hpp"
+
+TEST_CASE("an empty log gives an empty report") {
+    const auto r = analyse("");
+    CHECK(r.requests == 0);
+    CHECK(r.broken == 0);
+    CHECK(r.top.empty());
+}
+
+TEST_CASE("the report adds everything up") {
+    const auto r = analyse(
+        "GET /products/chairs 200 5120\n"
+        "POST /login 401 87\n"
+        "GET /products/chairs 304 0\n"
+        "POST /login 200 100\n"
+        "GET /products/chairs 500 13");  // the last line has no '\n'
+    CHECK(r.requests == 5);
+    CHECK(r.broken == 0);
+    CHECK(r.errors == 2);
+    CHECK(r.bytes == 5120 + 87 + 100 + 13);
+    REQUIRE(r.top.size() == 2);
+    CHECK(r.top[0].path == "/products/chairs");
+    CHECK(r.top[0].requests == 3);
+    CHECK(r.top[0].errors == 1);
+    CHECK(r.top[0].bytes == 5133);
+    CHECK(r.top[1].path == "/login");
+    CHECK(r.top[1].requests == 2);
+    CHECK(r.top[1].errors == 1);
+    CHECK(r.top[1].bytes == 187);
+}
+
+TEST_CASE("broken lines are counted and otherwise ignored") {
+    for (const char* line : {"", "hello", "GET /a 200", "GET /a 200 5 extra", "GET /a 200 5 ", " GET /a 200 5", "GET  200 5", "GET /a  5", "GET /a abc 5",
+                             "GET /a 200 5x", "GET /a 200 -5", "GET /a +200 5", "GET /a 99 5", "GET /a 600 5", "GET /a 2e2 5",
+                             "GET /a 200 99999999999999999999999", "GET /a 99999999999999999999999 5", "GET /a 200 5\r"}) {
+        CAPTURE(line);
+        const auto r = analyse("GET /good 200 1\n" + std::string(line) + "\nGET /good 200 2\n");
+        CHECK(r.broken == 1);
+        CHECK(r.requests == 2);
+        CHECK(r.bytes == 3);
+        CHECK(r.top.size() == 1);
+    }
+}
+
+TEST_CASE("the smallest and largest numbers are fine") {
+    const auto r = analyse("GET /a 100 0\nGET /a 399 007\nGET /a 400 1\nGET /a 599 9000000000\n");
+    CHECK(r.requests == 4);
+    CHECK(r.errors == 2);
+    CHECK(r.bytes == 9000000008);
+}
+
+TEST_CASE("top has three paths, equal ones in alphabetical order") {
+    const auto r = analyse(
+        "GET /d 200 1\nGET /b 200 1\nGET /c 200 1\nGET /a 200 1\n"
+        "GET /d 200 1\nGET /z 200 1\nGET /z 200 1\n");
+    REQUIRE(r.top.size() == 3);
+    CHECK(r.top[0].path == "/d");
+    CHECK(r.top[1].path == "/z");
+    CHECK(r.top[2].path == "/a");
+}
+
+TEST_CASE("the report survives the log") {
+    std::string log = "GET /a/path/that/is/longer/than/the/small/buffer 200 1\n";
+    const auto r = analyse(log);
+    log.assign(log.size(), '#');
+    REQUIRE(r.top.size() == 1);
+    CHECK(r.top[0].path == "/a/path/that/is/longer/than/the/small/buffer");
+}
+
+TEST_CASE("the heap is used per path, not per line") {
+    std::string log;
+    for (int i = 0; i < 20000; ++i) {
+        const int path = i % 3 == 0 ? 0 : i % 25;
+        log += "GET /shop/departments/furniture/item-" + std::to_string(100 + path) + (i % 10 == 0 ? " 404 " : " 200 ") + std::to_string(i % 5000) + "\n";
+    }
+    Report r;
+    const auto use = heap_use_of([&] { r = analyse(log); });
+    CHECK(r.requests == 20000);
+    CHECK(r.errors == 2000);
+    REQUIRE(r.top.size() == 3);
+    CHECK(r.top[0].path == "/shop/departments/furniture/item-100");
+    CHECK_MESSAGE(use.allocations <= 100, "20000 lines with 25 paths used the heap " << use.allocations << " times");
+    CHECK_MESSAGE(use.bytes <= log.size() / 4, "the log has " << log.size() << " bytes, and the program asked for " << use.bytes << ". Is the text copied?");
+}
+-- exercises/26_performance/10_checkpoint_log_report/counting_new.cpp --
+// Every program may replace the global operator new and delete. These versions count, then use malloc.
+#include "counting_new.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+namespace {
+std::atomic<std::size_t> allocations{0};
+std::atomic<std::size_t> bytes{0};
+
+void* counted(std::size_t size, std::size_t alignment) {
+    ++allocations;
+    bytes += size;
+    void* p = nullptr;
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    if (posix_memalign(&p, alignment, size ? size : 1) != 0) throw std::bad_alloc();
+    return p;
+}
+}  // namespace
+
+HeapUse heap_use() { return {allocations, bytes}; }
+
+void* operator new(std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new[](std::size_t size) { return counted(size, alignof(std::max_align_t)); }
+void* operator new(std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void* operator new[](std::size_t size, std::align_val_t a) { return counted(size, static_cast<std::size_t>(a)); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+-- exercises/26_performance/10_checkpoint_log_report/counting_new.hpp --
+// Counts every use of the heap in the whole program. You don't need to change this file.
+#pragma once
+
+#include <cstddef>
+
+struct HeapUse {
+    std::size_t allocations = 0;
+    std::size_t bytes = 0;
+};
+
+HeapUse heap_use();  // since the start of the program
+
+// How much heap a piece of code uses.
+template <class F>
+HeapUse heap_use_of(F&& code) {
+    const HeapUse before = heap_use();
+    code();
+    const HeapUse after = heap_use();
+    return {after.allocations - before.allocations, after.bytes - before.bytes};
+}

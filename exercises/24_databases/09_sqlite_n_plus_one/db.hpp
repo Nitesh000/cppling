@@ -71,6 +71,15 @@ public:
         return *this;
     }
 
+    // The same for a list whose length is known only at run time.
+    template <class List>
+    Statement& bind_all(const List& values) {
+        sqlite3_reset(statement_);
+        int index = 0;
+        for (const auto& v : values) set(++index, v);
+        return *this;
+    }
+
     // Moves on to the next row. False: there are no more.
     bool step() {
         int code = sqlite3_step(statement_);

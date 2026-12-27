@@ -1,0 +1,1815 @@
+-- exercises/19_atomics_lock_free/01_atomic_counters/atomic_counters.hpp --
+// atomic_counters: Counting without a queue at the door
+//
+// A mutex around a single number is a lot of ceremony. A std::atomic<T> can be read and changed by many threads at the
+// same time, with no lock at all. The processor has special instructions for it:
+//
+//     std::atomic<int> visitors = 0;
+//     visitors.fetch_add(5);              // one indivisible step. Returns the value from BEFORE
+//     int n = visitors.load();
+//     ++visitors;                         // also one step. Returns the new value
+//
+// But only a single operation is indivisible. Between two operations, other threads can do anything:
+//
+//     ++visitors;
+//     if (visitors == 100) give_a_prize();      // visitors may be 103 by now, and nobody gets the prize
+//
+// So the value that an operation RETURNS is precious. It is the only one that belongs to you alone.
+//
+// YOUR TASK: this class counts the requests of a server, in many threads. Make it correct without a mutex.
+//   next_ticket   every call returns a different number: 1, 2, 3 ...
+//   finish        returns true for exactly one caller: the one that ended the last open request.
+//
+// Check it:  ./cppling check atomic_counters
+// Stuck?     ./cppling hint atomic_counters
+
+#pragma once
+
+class RequestStats {
+public:
+    int next_ticket() {
+        ++tickets_;
+        return tickets_;
+    }
+
+    void begin(long bytes) {
+        ++open_;
+        bytes_ += bytes;
+    }
+
+    bool finish() {
+        --open_;
+        return open_ == 0;
+    }
+
+    int open() const { return open_; }
+    long bytes() const { return bytes_; }
+
+private:
+    int tickets_ = 0;
+    int open_ = 0;
+    long bytes_ = 0;
+};
+-- exercises/19_atomics_lock_free/01_atomic_counters/atomic_counters_test.cpp --
+#include "atomic_counters.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <barrier>
+#include <functional>
+#include <latch>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+void together(int n, const std::function<void(int)>& f) {
+    std::latch start(n);
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < n; ++i)
+        threads.emplace_back([&, i] {
+            start.arrive_and_wait();
+            f(i);
+        });
+}
+}  // namespace
+
+TEST_CASE("a single thread") {
+    RequestStats s;
+    CHECK(s.next_ticket() == 1);
+    CHECK(s.next_ticket() == 2);
+    s.begin(100);
+    s.begin(50);
+    CHECK(s.open() == 2);
+    CHECK(s.bytes() == 150);
+    CHECK_FALSE_MESSAGE(s.finish(), "one request is still open");
+    CHECK_MESSAGE(s.finish(), "this was the last one");
+    CHECK(s.open() == 0);
+}
+
+TEST_CASE("nothing gets lost with four threads") {
+    RequestStats s;
+    together(4, [&](int) {
+        for (int i = 0; i < 5000; ++i) s.begin(3);
+    });
+    CHECK(s.open() == 20'000);
+    CHECK(s.bytes() == 60'000);
+}
+
+TEST_CASE("every ticket is unique") {
+    RequestStats s;
+    std::vector<std::vector<int>> got(4);
+    together(4, [&](int t) {
+        for (int i = 0; i < 10'000; ++i) got[t].push_back(s.next_ticket());
+    });
+    std::vector<int> times(40'001, 0);
+    int outside = 0;
+    for (auto& tickets : got)
+        for (int n : tickets) n >= 1 && n <= 40'000 ? ++times[n] : ++outside;
+    int twice = 0;
+    for (int n : times) twice += n > 1;
+    CHECK(outside == 0);
+    CHECK_MESSAGE(twice == 0, "some ticket numbers were given to two threads");
+}
+
+TEST_CASE("exactly one thread finishes the last request") {
+    Watchdog dog("4 threads finish requests in many rounds");
+    constexpr int rounds = 3000;
+    RequestStats s;
+    std::atomic<int> last = 0;
+    std::barrier sync(4);
+    together(4, [&](int) {
+        for (int r = 0; r < rounds; ++r) {
+            s.begin(1);
+            sync.arrive_and_wait();
+            if (s.finish()) ++last;
+            sync.arrive_and_wait();
+        }
+    });
+    CHECK_MESSAGE(last == rounds, "in every round, finish() should return true once, not more and not less");
+}
+-- exercises/19_atomics_lock_free/01_atomic_counters/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/02_memory_order_quiz/litmus.hpp --
+// A tiny model of the C++ memory rules for two threads. It tries every order in which the operations of each thread may be
+// swapped, and every way to mix the two threads. Running the real programs a million times proves nothing: your
+// processor may be stricter than C++.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <vector>
+
+struct Op {
+    bool store;
+    int var;  // 0 or 1
+    int reg;  // for loads: which result it fills
+    std::memory_order order;
+};
+
+inline Op store_1(int var, std::memory_order o) { return {true, var, 0, o}; }
+inline Op load_to(int reg, int var, std::memory_order o) { return {false, var, reg, o}; }
+
+using Program = std::vector<Op>;
+using Results = std::array<int, 2>;
+
+// `first` comes before `second` in the source. May they swap?
+inline bool may_swap(const Op& first, const Op& second) {
+    using enum std::memory_order;
+    if (first.var == second.var) return false;
+    if (!first.store && (first.order == acquire || first.order == seq_cst)) return false;
+    if (second.store && (second.order == release || second.order == seq_cst)) return false;
+    return !(first.order == seq_cst && second.order == seq_cst);
+}
+
+inline std::vector<Program> allowed_orders(const Program& p) {
+    if (p.size() == 2 && may_swap(p[0], p[1])) return {p, {p[1], p[0]}};
+    return {p};
+}
+
+inline void interleave(const Program& a, std::size_t i, const Program& b, std::size_t j, std::array<int, 2> memory, Results r,
+                       std::vector<Results>& out) {
+    if (i == a.size() && j == b.size()) out.push_back(r);
+    auto run = [&](const Op& op, std::size_t ni, std::size_t nj) {
+        auto m = memory;
+        auto results = r;
+        if (op.store)
+            m[op.var] = 1;
+        else
+            results[op.reg] = m[op.var];
+        interleave(a, ni, b, nj, m, results, out);
+    };
+    if (i < a.size()) run(a[i], i + 1, j);
+    if (j < b.size()) run(b[j], i, j + 1);
+}
+
+// Both threads have two operations each. Can the program end with these results?
+inline bool possible(const Program& a, const Program& b, Results wanted) {
+    std::vector<Results> out;
+    for (auto& x : allowed_orders(a))
+        for (auto& y : allowed_orders(b)) interleave(x, 0, y, 0, {0, 0}, {0, 0}, out);
+    return std::ranges::find(out, wanted) != out.end();
+}
+-- exercises/19_atomics_lock_free/02_memory_order_quiz/memory_order_quiz.hpp --
+// memory_order_quiz: Quiz: what the other thread sees
+//
+// Here is the uncomfortable truth: your program does not run in the order in which you wrote it. The compiler moves
+// instructions, and the processor keeps writes in a buffer for a while. In a single thread you never notice. Another
+// thread can. Each atomic operation has a memory order, which says how much moving is allowed around it:
+//
+//     relaxed    Only this one operation is indivisible. Everything around it may move.
+//     release    For a store. Whatever I wrote BEFORE it can't move behind it. "The parcel is packed, here it is."
+//     acquire    For a load. Whatever I read AFTER it can't move before it. "I got the parcel, now I open it."
+//     seq_cst    The default. Also: all seq_cst operations have one single order that all threads agree on.
+//
+// If an acquire load sees the value of a release store, then the reader sees everything the writer did before it.
+//
+// YOUR TASK: x, y, data and ready are std::atomic<int> and start at 0. Decide whether the outcome is Possible or
+// Impossible according to the rules of C++ (not only on your own computer). Then replace -1 in the last two questions.
+//
+// Check it:  ./cppling check memory_order_quiz
+// Stuck?     ./cppling hint memory_order_quiz
+
+#pragma once
+
+enum class Answer { Unknown, Possible, Impossible };
+
+//     thread 1                        thread 2
+//     data.store(42, A);              int r1 = ready.load(C);
+//     ready.store(1, B);              int r2 = data.load(relaxed);
+//
+// Can thread 2 end with r1 == 1 and r2 == 0? It sees the flag, but not the data.
+
+// 1.  A = relaxed, B = relaxed, C = relaxed
+inline constexpr Answer question_1 = Answer::Unknown;
+
+// 2.  A = relaxed, B = release, C = acquire
+inline constexpr Answer question_2 = Answer::Unknown;
+
+// 3.  A = relaxed, B = release, C = relaxed
+inline constexpr Answer question_3 = Answer::Unknown;
+
+//     thread 1                        thread 2
+//     x.store(1, S);                  y.store(1, S);
+//     int r1 = y.load(L);             int r2 = x.load(L);
+//
+// Can it end with r1 == 0 and r2 == 0? Neither thread sees the store of the other one.
+
+// 4.  S = relaxed, L = relaxed
+inline constexpr Answer question_4 = Answer::Unknown;
+
+// 5.  S = release, L = acquire
+inline constexpr Answer question_5 = Answer::Unknown;
+
+// 6.  S = seq_cst, L = seq_cst
+inline constexpr Answer question_6 = Answer::Unknown;
+
+// 7.  Two threads each run  n.fetch_add(1, std::memory_order_relaxed)  1000 times. n starts at 0. What is n at the end,
+//     after both have been joined?
+inline constexpr int question_7 = -1;
+
+// 8.  std::atomic<int> v = 5;
+//     int expected = 4;
+//     bool ok = v.compare_exchange_strong(expected, 9);
+//     int answer = v * 10 + expected + (ok ? 100 : 0);
+inline constexpr int question_8 = -1;
+-- exercises/19_atomics_lock_free/02_memory_order_quiz/memory_order_quiz_test.cpp --
+#include "memory_order_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <thread>
+
+#include "litmus.hpp"
+
+namespace {
+
+constexpr auto relaxed = std::memory_order_relaxed;
+constexpr auto acquire = std::memory_order_acquire;
+constexpr auto release = std::memory_order_release;
+constexpr auto seq_cst = std::memory_order_seq_cst;
+
+bool right(Answer a, bool possible) { return a == (possible ? Answer::Possible : Answer::Impossible); }
+
+// Sees the flag, but not the data.
+bool parcel(std::memory_order a, std::memory_order b, std::memory_order c) {
+    enum { data, ready };
+    return possible({store_1(data, a), store_1(ready, b)}, {load_to(0, ready, c), load_to(1, data, relaxed)}, {1, 0});
+}
+
+// Neither thread sees the store of the other.
+bool crossed(std::memory_order s, std::memory_order l) {
+    enum { x, y };
+    return possible({store_1(x, s), load_to(0, y, l)}, {store_1(y, s), load_to(1, x, l)}, {0, 0});
+}
+
+}  // namespace
+
+TEST_CASE("questions 1 to 3: a parcel and a flag") {
+    CHECK_MESSAGE(right(question_1, parcel(relaxed, relaxed, relaxed)), "question 1: does anything keep the two stores in order?");
+    CHECK_MESSAGE(right(question_2, parcel(relaxed, release, acquire)), "question 2: what does a release store promise to an acquire load that sees it?");
+    CHECK_MESSAGE(right(question_3, parcel(relaxed, release, relaxed)), "question 3: may the reader load `data` before `ready`?");
+}
+
+TEST_CASE("questions 4 to 6: crossed stores and loads") {
+    CHECK_MESSAGE(right(question_4, crossed(relaxed, relaxed)), "question 4: may a load overtake an earlier store to another variable?");
+    CHECK_MESSAGE(right(question_5, crossed(release, acquire)),
+                  "question 5: release looks at what comes before the store, acquire at what comes after the load. And here?");
+    CHECK_MESSAGE(right(question_6, crossed(seq_cst, seq_cst)), "question 6: imagine all four operations in one common order. Which load comes last?");
+}
+
+TEST_CASE("question 7: relaxed counting") {
+    std::atomic<int> n = 0;
+    {
+        auto count = [&] {
+            for (int i = 0; i < 1000; ++i) n.fetch_add(1, std::memory_order_relaxed);
+        };
+        std::jthread a(count), b(count);
+    }
+    const bool ok = question_7 == n;
+    CHECK_MESSAGE(ok, "question 7: wrong. Is a relaxed fetch_add still indivisible?");
+}
+
+TEST_CASE("question 8: compare_exchange") {
+    std::atomic<int> v = 5;
+    int expected = 4;
+    bool exchanged = v.compare_exchange_strong(expected, 9);
+    int answer = v * 10 + expected + (exchanged ? 100 : 0);
+    const bool ok = question_8 == answer;
+    CHECK_MESSAGE(ok, "question 8: wrong. What is in `expected` after a compare_exchange that failed?");
+}
+-- exercises/19_atomics_lock_free/03_publish_safely/publish_safely.hpp --
+// publish_safely: Bug hunt: the parcel arrives before its content
+//
+// One thread prepares something big, then tells the others that it is ready. No lock, just a flag:
+//
+//     writer                                     reader
+//     write the report  (normal memory)          if (the flag is set)
+//     set the flag      (atomic)                     read the report  (normal memory)
+//
+// This is only correct if seeing the flag guarantees seeing the report. The pair release (store) and acquire (load) gives
+// that guarantee: "synchronises with" is the official name. With relaxed operations there is none, and reading the report is
+// a data race. An operation that reads AND writes, such as fetch_sub, can be both at once: std::memory_order_acq_rel.
+//
+//     box.store(1, std::memory_order_release);        int n = box.load(std::memory_order_acquire);
+//
+// The second class counts its users. The last one that leaves destroys the content. Think about it: other threads have
+// used the content, and one thread deletes it. Everything the others did must be finished, and visible, by then.
+//
+// YOUR TASK: somebody read that relaxed is the fastest and used it everywhere. Repair both classes. Use exactly the memory
+// orders that are needed: relaxed where it is enough, and no seq_cst.
+//
+// Check it:  ./cppling check publish_safely
+// Stuck?     ./cppling hint publish_safely
+
+#pragma once
+
+#include <atomic>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Written once by one thread, read by many.
+class Announcement {
+public:
+    void publish(std::vector<std::string> lines) {
+        lines_ = std::move(lines);
+        ready_.store(true, std::memory_order_relaxed);
+    }
+
+    // The lines, or nullptr as long as nothing was published.
+    const std::vector<std::string>* read() const {
+        if (!ready_.load(std::memory_order_relaxed)) return nullptr;
+        return &lines_;
+    }
+
+private:
+    std::vector<std::string> lines_;
+    std::atomic<bool> ready_ = false;
+};
+
+// Content with several users, as in a std::shared_ptr. Starts with one user.
+template <class T>
+class Shared {
+public:
+    explicit Shared(T* content) : content_(content) {}
+
+    // Only somebody who is a user already may add another one.
+    void add_user() { users_.fetch_add(1, std::memory_order_relaxed); }
+
+    void remove_user() {
+        if (users_.fetch_sub(1, std::memory_order_relaxed) == 1) delete std::exchange(content_, nullptr);
+    }
+
+    T& content() { return *content_; }
+
+private:
+    T* content_;
+    std::atomic<int> users_ = 1;
+};
+-- exercises/19_atomics_lock_free/03_publish_safely/publish_safely_test.cpp --
+#include "publish_safely.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+std::atomic<int> deleted = 0;
+struct Board {
+    int marks[4] = {};
+    ~Board() { ++deleted; }
+};
+}  // namespace
+
+TEST_CASE("one thread publishes, two read") {
+    Watchdog dog("readers wait for the announcement");
+    for (int round = 0; round < 50; ++round) {
+        Announcement a;
+        CHECK(a.read() == nullptr);
+        std::vector<std::size_t> sizes(2);
+        {
+            std::vector<std::jthread> readers;
+            for (int i = 0; i < 2; ++i)
+                readers.emplace_back([&, i] {
+                    const std::vector<std::string>* lines = nullptr;
+                    while (!(lines = a.read())) std::this_thread::yield();
+                    for (auto& l : *lines) sizes[i] += l.size();
+                });
+            a.publish({"The library opens at nine,", "and tea is served at four."});
+        }
+        REQUIRE(sizes[0] == 52);
+        REQUIRE(sizes[1] == 52);
+    }
+}
+
+TEST_CASE("the last user deletes the content") {
+    deleted = 0;
+    Shared<Board> s(new Board);
+    s.add_user();
+    s.remove_user();
+    CHECK(deleted == 0);
+    s.remove_user();
+    CHECK(deleted == 1);
+}
+
+TEST_CASE("users in different threads") {
+    Watchdog dog("4 threads use the content and leave");
+    deleted = 0;
+    for (int round = 0; round < 100; ++round) {
+        Shared<Board> s(new Board);
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < 4; ++i) {
+            s.add_user();
+            threads.emplace_back([&, i] {
+                s.content().marks[i] = round;
+                s.remove_user();
+            });
+        }
+        s.remove_user();
+    }
+    CHECK_MESSAGE(deleted == 100, "the content must be deleted once per round");
+}
+
+TEST_CASE("no stronger memory order than necessary") {
+    std::string path = __FILE__;
+    path = path.substr(0, path.rfind("publish_safely_test.cpp")) + "publish_safely.hpp";
+    std::ifstream in(path);
+    REQUIRE(in.good());
+    std::string code(std::istreambuf_iterator<char>(in), {}), without_comments;
+    for (std::size_t i = 0; i < code.size(); ++i) {
+        if (code.compare(i, 2, "//") == 0)
+            while (i < code.size() && code[i] != '\n') ++i;
+        if (i < code.size()) without_comments += code[i];
+    }
+    CHECK_MESSAGE(!without_comments.contains("seq_cst"), "seq_cst is stronger than needed here");
+    int orders = 0;
+    for (std::size_t p = 0; (p = without_comments.find("memory_order", p)) != std::string::npos; ++p) ++orders;
+    CHECK_MESSAGE(orders >= 4, "all four atomic operations should name their memory order. Without one you get seq_cst");
+    CHECK_MESSAGE(without_comments.contains("fetch_add(1, std::memory_order_relaxed)"), "adding a user needs no more than relaxed");
+}
+-- exercises/19_atomics_lock_free/03_publish_safely/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/04_cas_loop/cas_loop.hpp --
+// cas_loop: Try, and try again
+//
+// fetch_add adds. But what if you want to multiply, or take the larger of two values, or subtract only if enough is left?
+// There is one operation from which you can build all others, compare-and-swap, "CAS":
+//
+//     a.compare_exchange_weak(expected, desired)
+//
+//     If a == expected:  a = desired, returns true.
+//     Otherwise:         expected = a, returns false.         All of it in one indivisible step.
+//
+// It says: "change it, but only if nobody else was faster". And if somebody was, compute again from the new value:
+//
+//     long old = a.load();
+//     while (!a.compare_exchange_weak(old, old * 2)) {}        // doubles a. A failure has updated `old` for us
+//
+// The weak version may fail for no reason, which is fine in a loop and faster on some processors.
+//
+// Below, load() and store() are atomic, so ThreadSanitizer has nothing to complain about. Still, whatever another
+// thread writes between the two is lost.
+//
+// YOUR TASK: turn the three functions into CAS loops.
+//
+// Check it:  ./cppling check cas_loop
+// Stuck?     ./cppling hint cas_loop
+
+#pragma once
+
+#include <atomic>
+
+// Replaces the value by f(value) and returns the OLD value. f may be called several times.
+template <class T, class F>
+T update(std::atomic<T>& a, F f) {
+    T old = a.load();
+    a.store(f(old));
+    return old;
+}
+
+// Makes sure that `highest` is at least `value`. Doesn't write anything if it is already.
+inline void raise_to(std::atomic<int>& highest, int value) {
+    if (highest.load() < value) highest.store(value);
+}
+
+// Takes `wanted` tickets if there are that many. Otherwise takes nothing and returns false. `left` must never be negative,
+// not even for a moment, because others are looking at it.
+inline bool take_tickets(std::atomic<int>& left, int wanted) {
+    int now = left.load();
+    if (now < wanted) return false;
+    left.store(now - wanted);
+    return true;
+}
+-- exercises/19_atomics_lock_free/04_cas_loop/cas_loop_test.cpp --
+#include "cas_loop.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <functional>
+#include <latch>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+void together(int n, const std::function<void(int)>& f) {
+    std::latch start(n);
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < n; ++i)
+        threads.emplace_back([&, i] {
+            start.arrive_and_wait();
+            f(i);
+        });
+}
+}  // namespace
+
+TEST_CASE("update returns the old value and stores the new one") {
+    std::atomic<int> a = 7;
+    CHECK(update(a, [](int n) { return n * 3; }) == 7);
+    CHECK(a.load() == 21);
+}
+
+TEST_CASE("update notices a change that happens while it computes") {
+    Watchdog dog("update() after somebody else changed the value");
+    std::atomic<int> a = 1;
+    int calls = 0;
+    int old = update(a, [&](int n) {
+        if (++calls == 1) a = 100;  // plays the part of another thread
+        return n + 1;
+    });
+    CHECK_MESSAGE(a.load() == 101, "the other thread wrote 100, and we wanted to add one to whatever is there");
+    CHECK_MESSAGE(old == 100, "the old value is the one that was really replaced");
+}
+
+TEST_CASE("update with four threads") {
+    Watchdog dog("4 threads update one number");
+    std::atomic<long> a = 0;
+    together(4, [&](int) {
+        for (int i = 0; i < 20'000; ++i) update(a, [](long n) { return n + 3; });
+    });
+    CHECK_MESSAGE(a.load() == 240'000, "changes were lost");
+}
+
+TEST_CASE("raise_to") {
+    std::atomic<int> highest = 5;
+    raise_to(highest, 3);
+    CHECK(highest.load() == 5);
+    raise_to(highest, 8);
+    CHECK(highest.load() == 8);
+    raise_to(highest, 8);
+    CHECK(highest.load() == 8);
+}
+
+TEST_CASE("raise_to never goes down") {
+    Watchdog dog("4 threads raise one number");
+    std::atomic<int> highest = 0;
+    std::atomic<int> too_low = 0;
+    together(4, [&](int t) {
+        for (int i = 0; i < 20'000; ++i) {
+            raise_to(highest, 4 * i + t);
+            if (highest < 4 * i + t) ++too_low;
+        }
+    });
+    CHECK(highest.load() == 79'999);
+    CHECK_MESSAGE(too_low.load() == 0, "a smaller value has replaced a larger one");
+}
+
+TEST_CASE("take_tickets") {
+    std::atomic<int> left = 5;
+    CHECK(take_tickets(left, 3));
+    CHECK(left.load() == 2);
+    CHECK_FALSE(take_tickets(left, 3));
+    CHECK_MESSAGE(left.load() == 2, "a refused customer takes nothing");
+    CHECK_MESSAGE(take_tickets(left, 2), "exactly as many as are left");
+    CHECK(left.load() == 0);
+}
+
+TEST_CASE("no ticket is sold twice") {
+    Watchdog dog("3 threads buy tickets");
+    std::atomic<int> left = 50'000;
+    std::atomic<int> sold = 0, negative = 0;
+    together(4, [&](int t) {
+        if (t == 3) {
+            while (left > 0)
+                if (left < 0) ++negative;
+            for (int i = 0; i < 1000; ++i)
+                if (left < 0) ++negative;
+            return;
+        }
+        while (take_tickets(left, 1)) ++sold;
+        for (int i = 0; i < 1000; ++i)
+            if (take_tickets(left, 2)) ++sold;
+    });
+    CHECK_MESSAGE(sold.load() == 50'000, "50000 tickets were for sale");
+    CHECK(left.load() == 0);
+    CHECK_MESSAGE(negative.load() == 0, "somebody has seen a negative number of tickets");
+}
+-- exercises/19_atomics_lock_free/04_cas_loop/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/05_spinlock/spinlock.hpp --
+// spinlock: Are we there yet?
+//
+// A std::mutex puts a waiting thread to sleep. That costs some microseconds. If a lock is held for a few nanoseconds only,
+// it can be cheaper to stay awake and ask again and again: a spinlock. You need a single atomic flag:
+//
+//     std::atomic_flag door;                              // starts "clear"
+//     bool was_set = door.test_and_set(order);            // sets it, and tells how it was before
+//     bool is_set  = door.test(order);                    // only looks
+//     door.clear(order);
+//
+// Two threads call test_and_set on a clear flag: exactly one gets `false`. That one has the lock.
+//
+// Now the memory orders. All that happens between lock() and unlock() must stay between them, and the next owner must see
+// all of it. Unlocking hands something over, locking receives it. Which orders fit?
+//
+// While you wait, only look, with test(). Each test_and_set is a write, and forces the processor cores to pass the memory
+// back and forth. And call std::this_thread::yield() now and then: on a full machine, the owner of the lock may be waiting
+// for the very processor that you are keeping busy.
+//
+// YOUR TASK: write the lock, with the weakest correct memory orders. The function names are the ones that std::lock_guard
+// and std::scoped_lock expect.
+//
+// Check it:  ./cppling check spinlock
+// Stuck?     ./cppling hint spinlock
+
+#pragma once
+
+#include <atomic>
+#include <thread>
+
+class SpinLock {
+public:
+    void lock() {
+        // TODO
+    }
+
+    // Doesn't wait. Returns whether we have the lock now.
+    bool try_lock() {
+        return false;  // TODO
+    }
+
+    void unlock() {
+        // TODO
+    }
+
+private:
+    std::atomic_flag locked_;
+};
+-- exercises/19_atomics_lock_free/05_spinlock/spinlock_test.cpp --
+#include "spinlock.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <functional>
+#include <latch>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+void together(int n, const std::function<void(int)>& f) {
+    std::latch start(n);
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < n; ++i)
+        threads.emplace_back([&, i] {
+            start.arrive_and_wait();
+            f(i);
+        });
+}
+}  // namespace
+
+TEST_CASE("try_lock") {
+    Watchdog dog("try_lock() must never wait");
+    SpinLock l;
+    CHECK_MESSAGE(l.try_lock(), "a new lock is free");
+    CHECK_FALSE_MESSAGE(l.try_lock(), "it is locked now");
+    l.unlock();
+    CHECK_MESSAGE(l.try_lock(), "after unlock() it is free again");
+    l.unlock();
+}
+
+TEST_CASE("lock waits until the lock is free") {
+    Watchdog dog("lock() after another thread has called unlock()");
+    SpinLock l;
+    std::string log;  // protected by l
+    l.lock();
+    {
+        std::latch waiting(1);
+        std::jthread t([&] {
+            waiting.count_down();
+            std::lock_guard guard(l);
+            log += 'b';
+        });
+        waiting.wait();
+        for (int i = 0; i < 100; ++i) std::this_thread::yield();
+        log += 'a';
+        l.unlock();
+    }
+    CHECK(log == "ab");
+}
+
+TEST_CASE("the lock protects normal variables") {
+    Watchdog dog("4 threads take the lock in turns");
+    SpinLock l;
+    int counter = 0;
+    std::string text;
+    together(4, [&](int) {
+        for (int i = 0; i < 3000; ++i) {
+            std::lock_guard guard(l);
+            ++counter;
+            if (i % 1000 == 0) text += '.';
+        }
+    });
+    CHECK(counter == 12'000);
+    CHECK(text.size() == 12);
+}
+
+TEST_CASE("two locks with scoped_lock") {
+    Watchdog dog("std::scoped_lock with two spinlocks, in both orders");
+    SpinLock a, b;
+    int counter = 0;
+    together(2, [&](int t) {
+        for (int i = 0; i < 2000; ++i) {
+            if (t == 0) {
+                std::scoped_lock guard(a, b);
+                ++counter;
+            } else {
+                std::scoped_lock guard(b, a);
+                ++counter;
+            }
+        }
+    });
+    CHECK(counter == 4000);
+}
+-- exercises/19_atomics_lock_free/05_spinlock/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/06_spsc_queue/spsc_queue.hpp --
+// spsc_queue: One in, one out
+//
+// The fastest queue between two threads needs no lock and no CAS. The condition: exactly ONE thread pushes and exactly ONE
+// thread pops ("single producer, single consumer"). Audio software, network cards and trading systems are full of them.
+//
+// It is a ring buffer: an array whose end is joined to its beginning.
+//
+//     slots:   [ . | . | c | d | e | . | . | . ]
+//                        ^           ^
+//                        head        tail
+//                        next pop    next push
+//
+// The trick: only the consumer writes head_, only the producer writes tail_. Each of them reads the other's position to
+// find out whether there is something to do. Let both simply count up, without ever going back. The slot is
+// `position % capacity`, and the number of items is `tail - head`.
+//
+// The slots are normal memory. So moving a position is an announcement: "slot 5 is filled", or "slot 2 is free again". You know
+// from publish_safely what announcements need. Your own position you may read relaxed, because nobody else writes it.
+//
+// YOUR TASK: write try_push and try_pop. They never wait. Give every atomic operation the weakest correct memory order.
+//
+// Check it:  ./cppling check spsc_queue
+// Stuck?     ./cppling hint spsc_queue
+
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <optional>
+#include <utility>
+#include <vector>
+
+template <class T>
+class SpscQueue {
+public:
+    explicit SpscQueue(std::size_t capacity) : slots_(capacity) {}
+
+    // Called by the producer only. Returns false if the queue is full, and leaves `value` untouched then.
+    bool try_push(T&& value) {
+        // TODO
+        return false;
+    }
+
+    // Called by the consumer only. Returns nothing if the queue is empty.
+    std::optional<T> try_pop() {
+        // TODO
+        return std::nullopt;
+    }
+
+private:
+    std::vector<T> slots_;
+    // On different cache lines, so that the two threads don't slow each other down. The performance chapter has more on this.
+    alignas(64) std::atomic<std::size_t> head_ = 0;
+    alignas(64) std::atomic<std::size_t> tail_ = 0;
+};
+-- exercises/19_atomics_lock_free/06_spsc_queue/spsc_queue_test.cpp --
+#include "spsc_queue.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+
+#include "watchdog.hpp"
+
+TEST_CASE("first in, first out") {
+    SpscQueue<std::string> q(4);
+    CHECK_FALSE_MESSAGE(q.try_pop().has_value(), "a new queue is empty");
+    CHECK(q.try_push("a"));
+    CHECK(q.try_push("b"));
+    CHECK(q.try_pop().value_or("nothing") == "a");
+    CHECK(q.try_pop().value_or("nothing") == "b");
+    CHECK_FALSE(q.try_pop().has_value());
+}
+
+TEST_CASE("a full queue") {
+    SpscQueue<int> q(3);
+    CHECK(q.try_push(1));
+    CHECK(q.try_push(2));
+    CHECK_MESSAGE(q.try_push(3), "a queue with capacity 3 has room for three, not for two");
+    CHECK_FALSE_MESSAGE(q.try_push(4), "the queue is full");
+    CHECK(q.try_pop().value_or(-1) == 1);
+    CHECK_MESSAGE(q.try_push(5), "one slot is free again");
+    CHECK(q.try_pop().value_or(-1) == 2);
+    CHECK(q.try_pop().value_or(-1) == 3);
+    CHECK(q.try_pop().value_or(-1) == 5);
+    CHECK_FALSE(q.try_pop().has_value());
+}
+
+TEST_CASE("a refused value isn't lost") {
+    SpscQueue<std::unique_ptr<int>> q(1);
+    CHECK(q.try_push(std::make_unique<int>(1)));
+    auto mine = std::make_unique<int>(2);
+    CHECK_FALSE(q.try_push(std::move(mine)));
+    REQUIRE_MESSAGE(mine != nullptr, "try_push took the value although the queue was full");
+    CHECK(*mine == 2);
+}
+
+TEST_CASE("many times around the ring") {
+    SpscQueue<int> q(3);
+    int wrong = 0;
+    for (int i = 0; i < 1000; ++i) {
+        wrong += !q.try_push(2 * i);
+        wrong += !q.try_push(2 * i + 1);
+        wrong += q.try_pop().value_or(-1) != 2 * i;
+        wrong += q.try_pop().value_or(-1) != 2 * i + 1;
+    }
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("two threads") {
+    Watchdog dog("20000 values from one thread to the other");
+    constexpr int count = 20'000;
+    SpscQueue<std::unique_ptr<int>> q(8);
+    REQUIRE(q.try_push(std::make_unique<int>(0)));
+    REQUIRE(q.try_pop().has_value());
+    int wrong = 0;
+    {
+        std::jthread producer([&] {
+            for (int i = 0; i < count; ++i) {
+                auto p = std::make_unique<int>(i);
+                while (!q.try_push(std::move(p))) std::this_thread::yield();
+            }
+        });
+        for (int i = 0; i < count; ++i) {
+            auto p = q.try_pop();
+            while (!p) {
+                std::this_thread::yield();
+                p = q.try_pop();
+            }
+            wrong += !*p || **p != i;
+        }
+    }
+    CHECK_MESSAGE(wrong == 0, "values are missing, doubled or in the wrong order");
+}
+-- exercises/19_atomics_lock_free/06_spsc_queue/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/07_aba_stack/aba_stack.hpp --
+// aba_stack: Bug hunt: it looks the same, but it isn't
+//
+// A memory pool has numbered blocks. A lock-free stack holds the numbers of the free ones: head_ is the top one, and
+// next_[i] is the one below i.
+//
+//     head_ -> 0 -> 1 -> 2 -> none
+//
+// To pop, a thread reads head_ (0) and next_[0] (1), and then says: "if head_ is still 0, make it 1". It looks safe: if
+// somebody else has been here, head_ is different, and the CAS fails. Now imagine that our thread is paused right before the
+// CAS, and meanwhile another thread works:
+//
+//     pop -> 0       head_ -> 1 -> 2
+//     pop -> 1       head_ -> 2
+//     push 0         head_ -> 0 -> 2
+//
+// Our thread wakes up. head_ is 0, as before. But everything behind it has changed. This is the ABA problem: A became B and then
+// A again, and a CAS can't see it. The result is a block that has two owners.
+//
+// The classic cure is a version number that is stored together with the value, and changes with every operation. Both have to
+// be compared in one step, so pack two 32-bit numbers into one 64-bit atomic:
+//
+//     std::uint64_t both = (std::uint64_t{version} << 32) | index;
+//
+// YOUR TASK: repair the stack. The tests use before_swap to act exactly at the dangerous moment. Keep that call where it
+// is: in pop, between reading next_ and the CAS.
+//
+// Check it:  ./cppling check aba_stack
+// Stuck?     ./cppling hint aba_stack
+
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <vector>
+
+class IndexStack {
+public:
+    // For the numbers 0 to capacity - 1. Starts empty.
+    explicit IndexStack(std::uint32_t capacity) : next_(capacity) {}
+
+    // Only for a number that isn't in the stack.
+    void push(std::uint32_t index) {
+        std::uint32_t head = head_.load(std::memory_order_relaxed);
+        do {
+            next_[index].store(head, std::memory_order_relaxed);
+        } while (!head_.compare_exchange_weak(head, index, std::memory_order_release, std::memory_order_relaxed));
+    }
+
+    std::optional<std::uint32_t> pop() {
+        std::uint32_t head = head_.load(std::memory_order_acquire);
+        while (head != none) {
+            std::uint32_t next = next_[head].load(std::memory_order_relaxed);
+            if (before_swap) before_swap();
+            if (head_.compare_exchange_weak(head, next, std::memory_order_acquire, std::memory_order_acquire)) return head;
+        }
+        return std::nullopt;
+    }
+
+    std::function<void()> before_swap;  // for tests
+
+private:
+    static constexpr std::uint32_t none = 0xffff'ffff;
+
+    std::vector<std::atomic<std::uint32_t>> next_;
+    std::atomic<std::uint32_t> head_ = none;
+};
+-- exercises/19_atomics_lock_free/07_aba_stack/aba_stack_test.cpp --
+#include "aba_stack.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstdint>
+#include <latch>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+constexpr std::uint32_t nothing = 999;
+
+// Calls f once, at the dangerous moment of the next pop.
+template <class F>
+void disturb_next_pop(IndexStack& s, F f) {
+    s.before_swap = [&s, f] {
+        auto g = f;                // the assignment below destroys this lambda
+        s.before_swap = nullptr;   // the pops inside f are not disturbed
+        g();
+    };
+}
+}  // namespace
+
+TEST_CASE("last in, first out") {
+    IndexStack s(3);
+    CHECK_FALSE(s.pop().has_value());
+    for (std::uint32_t i : {0u, 1u, 2u}) s.push(i);
+    CHECK(s.pop().value_or(nothing) == 2);
+    s.push(2);
+    CHECK(s.pop().value_or(nothing) == 2);
+    CHECK(s.pop().value_or(nothing) == 1);
+    CHECK(s.pop().value_or(nothing) == 0);
+    CHECK_FALSE(s.pop().has_value());
+}
+
+TEST_CASE("the tests can look into pop") {
+    IndexStack s(1);
+    s.push(0);
+    int calls = 0;
+    s.before_swap = [&] { ++calls; };
+    CHECK(s.pop().value_or(nothing) == 0);
+    CHECK_MESSAGE(calls >= 1, "pop() should still call before_swap");
+}
+
+TEST_CASE("another thread pops the head") {
+    IndexStack s(3);
+    for (std::uint32_t i : {2u, 1u, 0u}) s.push(i);
+    std::uint32_t theirs = nothing;
+    disturb_next_pop(s, [&] { theirs = s.pop().value_or(nothing); });
+    CHECK(s.pop().value_or(nothing) == 1);
+    CHECK(theirs == 0);
+}
+
+TEST_CASE("the head goes away and comes back") {
+    Watchdog dog("pop() after the stack has changed in the meantime");
+    IndexStack s(3);
+    for (std::uint32_t i : {2u, 1u, 0u}) s.push(i);  // 0 is on top
+    std::uint32_t theirs = nothing;
+    disturb_next_pop(s, [&] {
+        (void)s.pop();                       // 0
+        theirs = s.pop().value_or(nothing);  // 1, and they keep it
+        s.push(0);
+    });
+    std::uint32_t ours = s.pop().value_or(nothing);
+    CHECK(theirs == 1);
+    CHECK(ours == 0);
+    auto next = s.pop().value_or(nothing);
+    CHECK_MESSAGE(next != 1, "block 1 belongs to the other thread, and now it is given away a second time");
+    CHECK_MESSAGE(next == 2, "only block 2 should be left");
+    CHECK_FALSE(s.pop().has_value());
+}
+
+TEST_CASE("no block has two owners") {
+    Watchdog dog("4 threads take blocks and give them back");
+    IndexStack s(6);
+    for (std::uint32_t i = 0; i < 6; ++i) s.push(i);
+    std::vector<int> content(6);  // normal memory: only the owner of a block may touch it
+    std::vector<std::atomic<bool>> taken(6);
+    std::atomic<int> two_owners = 0;
+    {
+        std::latch start(4);
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                for (int i = 0; i < 5000; ++i) {
+                    auto a = s.pop();
+                    auto b = s.pop();
+                    for (auto& x : {a, b})
+                        if (x) {
+                            if (taken[*x].exchange(true, std::memory_order_relaxed)) ++two_owners;
+                            ++content[*x];
+                        }
+                    for (auto& x : {a, b})
+                        if (x) {
+                            taken[*x].store(false, std::memory_order_relaxed);
+                            s.push(*x);
+                        }
+                }
+            });
+    }
+    CHECK(two_owners == 0);
+    int left = 0;
+    while (left < 100 && s.pop()) ++left;
+    CHECK_MESSAGE(left == 6, "all 6 blocks should be back in the stack");
+}
+-- exercises/19_atomics_lock_free/07_aba_stack/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/08_seqlock/seqlock.hpp --
+// seqlock: Read first, ask later
+//
+// A price changes a thousand times per second, and many threads read it. With a std::shared_mutex every reader has to write to
+// the lock, and that makes them wait for each other. A seqlock turns it around: readers write nothing at all. They read, then
+// check whether somebody was writing in the meantime, and if so, they try again. The Linux kernel tells you the time that way.
+//
+// The heart is a sequence number. Odd means "a write is going on":
+//
+//     writer (only one)                   reader
+//     sequence = odd                      before = sequence
+//     write the data                      read the data
+//     sequence = next even                after = sequence
+//                                         good if before == after, and even
+//
+// While a reader reads, the writer may be writing. With normal variables that would be a data race, even though we throw the
+// result away. So the fields must be atomics too. That also gives us the orders we need:
+//
+//   writer   The even number is an announcement: all fields are finished. And no field may become visible before the odd number. A
+//            RELEASE store of a field keeps the earlier store of the odd number before it.
+//   reader   The first look at the sequence receives the announcement. And the second look must not happen before the
+//            fields are read. ACQUIRE loads of the fields keep it behind them.
+//
+// (You will also see versions with std::atomic_thread_fence. They are correct too, but ThreadSanitizer doesn't understand
+// fences, so don't use them here.)
+//
+// YOUR TASK: write the three functions. No mutex.
+//
+// Check it:  ./cppling check seqlock
+// Stuck?     ./cppling hint seqlock
+
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <optional>
+#include <thread>
+
+struct Quote {
+    long bid = 0;
+    long ask = 0;
+    long volume = 0;
+};
+
+class QuoteBoard {
+public:
+    // Called by one single thread.
+    void store(const Quote& q) {
+        // TODO
+    }
+
+    // One attempt. Returns nothing if a write got in the way.
+    std::optional<Quote> try_load() const {
+        // TODO
+        return std::nullopt;
+    }
+
+    // Tries until it works.
+    Quote load() const {
+        // TODO
+        return {};
+    }
+
+    // Even: no write is going on. Goes up by 2 with every store().
+    std::uint64_t sequence() const { return sequence_.load(std::memory_order_acquire); }
+
+private:
+    std::atomic<std::uint64_t> sequence_ = 0;
+    // TODO: the data
+};
+-- exercises/19_atomics_lock_free/08_seqlock/seqlock_test.cpp --
+#include "seqlock.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+// All three fields belong together, so a mixture of two quotes can be recognised.
+Quote quote(long n) { return {n, n + 1, 2 * n}; }
+bool consistent(const Quote& q) { return q.ask == q.bid + 1 && q.volume == 2 * q.bid; }
+}  // namespace
+
+TEST_CASE("a quote comes back as it was stored") {
+    Watchdog dog("load() without any writer");
+    QuoteBoard b;
+    CHECK(b.sequence() == 0);
+    for (long n : {5L, 7L}) {
+        b.store(quote(n));
+        const Quote q = b.load();
+        CHECK(q.bid == n);
+        CHECK(q.ask == n + 1);
+        CHECK(q.volume == 2 * n);
+        CHECK_MESSAGE(b.try_load().has_value(), "nobody is writing, so the first attempt should succeed");
+    }
+    CHECK_MESSAGE(b.sequence() == 4, "2 stores, and each moves the sequence by 2");
+}
+
+TEST_CASE("readers never see a mixture of two quotes") {
+    Watchdog dog("one writer and 3 readers");
+    QuoteBoard b;
+    b.store(quote(0));
+    std::atomic<bool> stop = false;
+    std::atomic<int> mixed = 0, backwards = 0, ready = 0;
+    {
+        std::vector<std::jthread> readers;
+        for (int r = 0; r < 3; ++r)
+            readers.emplace_back([&, r] {
+                long last = 0;
+                for (int i = 0; i == 0 || !stop; ++i) {
+                    Quote q;
+                    if (r == 0) {
+                        auto maybe = b.try_load();
+                        if (i == 0) ++ready;
+                        if (!maybe) continue;
+                        q = *maybe;
+                    } else {
+                        q = b.load();
+                        if (i == 0) ++ready;
+                    }
+                    if (!consistent(q)) ++mixed;
+                    if (q.bid < last) ++backwards;
+                    last = q.bid;
+                }
+            });
+        while (ready < 3) std::this_thread::yield();
+        for (long n = 1; n <= 40'000; ++n) {
+            b.store(quote(n));
+            if (n % 64 == 0) std::this_thread::yield();
+        }
+        stop = true;
+    }
+    CHECK_MESSAGE(mixed == 0, "a reader got fields from different quotes");
+    CHECK_MESSAGE(backwards == 0, "a reader saw an old quote after a newer one");
+    CHECK(b.load().bid == 40'000);
+    CHECK(b.sequence() == 2 * 40'001);
+}
+-- exercises/19_atomics_lock_free/08_seqlock/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/19_atomics_lock_free/09_checkpoint_mpmc/checkpoint_mpmc.hpp --
+// checkpoint_mpmc: Checkpoint: a queue for everybody
+//
+// spsc_queue allows one producer and one consumer. Now any number of threads may push and pop. This design by Dmitry Vyukov is
+// used, with small changes, in many job systems and loggers.
+//
+// Again it is a ring, and two positions count up for ever. New is a sequence number in every slot. It tells for whose turn the
+// slot is ready. With capacity 4, slot 1 goes through this:
+//
+//     sequence 1    free, for the push at position 1
+//     sequence 2    filled, for the pop at position 1                    (position + 1)
+//     sequence 5    free, for the push at position 5, one round later    (position + capacity)
+//     sequence 6    filled, for the pop at position 5 ...
+//
+// push:  Read the position p. Look at the sequence of slot p % capacity.
+//          == p   It is my turn, if I get the position: CAS push_position_ from p to p + 1. The winner owns the slot, moves the
+//                 value in, and announces it by setting the sequence to p + 1.
+//          <  p   The slot still holds a value from one round ago: the queue is full.
+//          >  p   Somebody else was faster. Read the position again.
+// pop:   The same from the other side. Find out for yourself which numbers it has to compare and to set.
+//
+// YOUR TASK: write try_push, try_pop and the statistics. No mutex. ThreadSanitizer must be happy, and no memory order may be
+// stronger than acquire/release.
+//   try_push    returns false if the queue is full, and leaves `value` untouched then
+//   try_pop     returns nothing if the queue is empty
+//   accepted    how many values were pushed successfully so far
+//   refused     how many times try_push returned false
+//
+// Check it:  ./cppling check checkpoint_mpmc
+// Stuck?     ./cppling hint checkpoint_mpmc
+
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <optional>
+#include <utility>
+#include <vector>
+
+template <class T>
+class MpmcQueue {
+public:
+    // The capacity must be at least 2: with a single slot, "filled" and "free one round later" would be the same number.
+    explicit MpmcQueue(std::size_t capacity) : slots_(capacity) {
+        // TODO
+    }
+
+    bool try_push(T&& value) {
+        // TODO
+        return false;
+    }
+
+    std::optional<T> try_pop() {
+        // TODO
+        return std::nullopt;
+    }
+
+    std::size_t accepted() const { return 0; }  // TODO
+    std::size_t refused() const { return 0; }   // TODO
+
+private:
+    struct Slot {
+        std::atomic<std::size_t> sequence;
+        T value;
+    };
+
+    std::vector<Slot> slots_;
+    alignas(64) std::atomic<std::size_t> push_position_ = 0;
+    alignas(64) std::atomic<std::size_t> pop_position_ = 0;
+};
+-- exercises/19_atomics_lock_free/09_checkpoint_mpmc/checkpoint_mpmc_test.cpp --
+#include "checkpoint_mpmc.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("first in, first out") {
+    Watchdog dog("a single thread");
+    MpmcQueue<std::string> q(4);
+    CHECK_FALSE_MESSAGE(q.try_pop().has_value(), "a new queue is empty");
+    CHECK(q.try_push("a"));
+    CHECK(q.try_push("b"));
+    CHECK(q.try_pop().value_or("nothing") == "a");
+    CHECK(q.try_push("c"));
+    CHECK(q.try_pop().value_or("nothing") == "b");
+    CHECK(q.try_pop().value_or("nothing") == "c");
+    CHECK_FALSE(q.try_pop().has_value());
+}
+
+TEST_CASE("a full queue refuses, and counts") {
+    Watchdog dog("a full queue");
+    for (std::size_t capacity : {2u, 3u, 8u}) {
+        CAPTURE(capacity);
+        MpmcQueue<int> q(capacity);
+        std::size_t stored = 0;
+        while (stored < 100 && q.try_push(static_cast<int>(stored))) ++stored;
+        CHECK_MESSAGE(stored == capacity, "the queue should hold exactly as many values as its capacity");
+        CHECK(q.accepted() == capacity);
+        CHECK(q.refused() == 1);
+        CHECK(q.try_pop().value_or(-1) == 0);
+        CHECK_MESSAGE(q.try_push(77), "one slot is free again");
+        CHECK_FALSE(q.try_push(78));
+        CHECK(q.accepted() == capacity + 1);
+        CHECK(q.refused() == 2);
+    }
+}
+
+TEST_CASE("a refused value isn't lost") {
+    Watchdog dog("a full queue");
+    MpmcQueue<std::unique_ptr<int>> q(2);
+    CHECK(q.try_push(std::make_unique<int>(1)));
+    CHECK(q.try_push(std::make_unique<int>(2)));
+    auto mine = std::make_unique<int>(3);
+    CHECK_FALSE(q.try_push(std::move(mine)));
+    CHECK_MESSAGE(mine != nullptr, "try_push took the value although the queue was full");
+}
+
+TEST_CASE("many times around the ring") {
+    Watchdog dog("1000 rounds in a single thread");
+    MpmcQueue<int> q(3);
+    int wrong = 0;
+    for (int i = 0; i < 1000; ++i) {
+        wrong += !q.try_push(2 * i);
+        wrong += !q.try_push(2 * i + 1);
+        wrong += q.try_pop().value_or(-1) != 2 * i;
+        wrong += q.try_pop().value_or(-1) != 2 * i + 1;
+        wrong += q.try_pop().has_value();
+    }
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("three producers and three consumers") {
+    Watchdog dog("15000 values through a small queue");
+    constexpr int each = 5000;
+    MpmcQueue<std::unique_ptr<int>> q(8);
+    REQUIRE(q.try_push(std::make_unique<int>(0)));  // the threads would wait for ever if this didn't work
+    REQUIRE(q.try_pop().has_value());
+    std::vector<std::atomic<int>> seen(3 * each);
+    std::atomic<int> popped = 0, out_of_order = 0, empty_values = 0;
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 3; ++t) {
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < each; ++i) {
+                    auto p = std::make_unique<int>(t * each + i);
+                    while (!q.try_push(std::move(p))) std::this_thread::yield();
+                }
+            });
+            threads.emplace_back([&] {
+                std::vector<int> last(3, -1);  // per producer
+                while (popped < 3 * each) {
+                    auto p = q.try_pop();
+                    if (!p) {
+                        std::this_thread::yield();
+                        continue;
+                    }
+                    ++popped;
+                    if (!*p) {
+                        ++empty_values;
+                        continue;
+                    }
+                    int n = **p;
+                    ++seen[n];
+                    if (n <= last[n / each]) ++out_of_order;
+                    last[n / each] = n;
+                }
+            });
+        }
+    }
+    int not_once = 0;
+    for (auto& s : seen) not_once += s != 1;
+    CHECK(empty_values == 0);
+    CHECK_MESSAGE(not_once == 0, "every value should come out exactly once");
+    CHECK_MESSAGE(out_of_order == 0, "one consumer should see the values of one producer in their order");
+    CHECK(q.accepted() == 3 * each + 1);
+}
+-- exercises/19_atomics_lock_free/09_checkpoint_mpmc/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}

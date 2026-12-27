@@ -1,0 +1,1569 @@
+-- exercises/12_compile_time/01_constexpr_table/constexpr_table.hpp --
+// constexpr_table: Work done before the program starts
+//
+// A checksum shows whether data was damaged on its way. CRC-32 is used in zip
+// files, PNG images and network cards. It needs a table with 256 numbers, and
+// this program calculates the table every time it starts.
+//
+// The compiler can do that. A `constexpr` function may run at compile time, and
+// a `constexpr` variable must be calculated there:
+//
+//     constexpr int square(int x) { return x * x; }
+//
+//     constexpr int area = square(12);     // the program contains just 144
+//     static_assert(square(3) == 9);       // a test that costs nothing
+//     int n = read_number();
+//     int m = square(n);                   // works as before, at run time
+//
+// Inside of a constexpr function most of C++ is allowed: loops, variables, even
+// std::vector. But memory that was allocated at compile time must be gone at
+// the end, so a constexpr variable can't be a std::vector. A std::array can.
+//
+// YOUR TASK: let the compiler do the work.
+//   - crc_table must be a constexpr variable.
+//   - crc32 must be usable at compile time too.
+//   - Add a static_assert that checks crc32("123456789") == 0xCBF43926, the
+//     official test value.
+// The results must stay the same.
+//
+// Check it:  ./cppling check constexpr_table
+// Stuck?     ./cppling hint constexpr_table
+
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+inline std::vector<std::uint32_t> make_crc_table() {
+    std::vector<std::uint32_t> table;
+    for (std::uint32_t i = 0; i < 256; ++i) {
+        std::uint32_t c = i;
+        for (int bit = 0; bit < 8; ++bit) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        table.push_back(c);
+    }
+    return table;
+}
+
+inline const std::vector<std::uint32_t> crc_table = make_crc_table();
+
+inline std::uint32_t crc32(std::string_view data) {
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (char c : data) crc = crc_table[(crc ^ static_cast<unsigned char>(c)) & 0xFF] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFu;
+}
+-- exercises/12_compile_time/01_constexpr_table/constexpr_table_test.cpp --
+#include "constexpr_table.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+namespace {
+// True if the compiler is able to run F.
+template <auto F>
+constexpr bool at_compile_time = requires { typename std::bool_constant<(F(), true)>; };
+}  // namespace
+
+TEST_CASE("the checksums are correct") {
+    CHECK(crc32("123456789") == 0xCBF43926u);
+    CHECK(crc32("") == 0u);
+    CHECK(crc32("a") == 0xE8B7BE43u);
+    CHECK(crc32("hello world") == 0x0D4A1185u);
+    CHECK_MESSAGE(crc32("\xff\xff\xff\xff") == 0xFFFFFFFFu, "characters above 127 must work too");
+}
+
+TEST_CASE("crc32 still works for data that is only known at run time") {
+    std::string text = "1234";
+    text += "56789";
+    CHECK(crc32(text) == 0xCBF43926u);
+}
+
+TEST_CASE("the table is correct") {
+    CHECK(crc_table.size() == std::size_t{256});
+    CHECK(crc_table[1] == 0x77073096u);
+    CHECK(crc_table[255] == 0x2D02EF8Du);
+}
+
+TEST_CASE("the table is made by the compiler") {
+    constexpr bool ok = at_compile_time<[] { return crc_table[1]; }>;
+    CHECK_MESSAGE(ok, "crc_table can't be read at compile time: it is not a constexpr variable");
+}
+
+TEST_CASE("crc32 can run at compile time") {
+    constexpr bool ok = at_compile_time<[] { return crc32("abc"); }>;
+    CHECK_MESSAGE(ok, "the compiler is not able to run crc32");
+}
+-- exercises/12_compile_time/02_compile_time_quiz/compile_time_quiz.hpp --
+// compile_time_quiz: Quiz: when does it run?
+//
+// Three words, easily mixed up:
+//
+//     constexpr function   MAY run at compile time, if its arguments are known
+//     consteval function   MUST run at compile time, or the program doesn't build
+//     constinit variable   gets its first value at compile time, may change later
+//
+//     consteval int kib(int n) { return n * 1024; }
+//     constinit int limit = kib(4);
+//
+// When does a constexpr function really run at compile time? For certain only
+// where the language needs a constant: the value of a constexpr variable, an
+// array size, a template argument, a static_assert. C++ also tries it for the
+// first value of global and static variables, and of const integers.
+//
+// At compile time there is no undefined behaviour: the compiler refuses to go
+// on. That makes constexpr tests a very strict checker.
+//
+// YOUR TASK: predict. `where()` below returns "compiler" or "program", depending
+// on who runs it. Change only the answers.
+//
+// Check it:  ./cppling check compile_time_quiz
+// Stuck?     ./cppling hint compile_time_quiz
+
+#pragma once
+
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+constexpr int who() { return std::is_constant_evaluated() ? 1 : 2; }
+constexpr std::string_view where(int w) { return w == 1 ? "compiler" : "program"; }
+
+// ---- Part 1: "compiler" or "program"? ---------------------------------------
+
+inline std::string_view question1a() {
+    constexpr int w = who();
+    return where(w);
+}
+inline constexpr std::string_view answer1a = "?";
+
+inline std::string_view question1b() {
+    int w = who();
+    return where(w);
+}
+inline constexpr std::string_view answer1b = "?";
+
+inline std::string_view question1c() {
+    const int w = who();
+    return where(w);
+}
+inline constexpr std::string_view answer1c = "?";
+
+inline std::string_view question1d() {
+    static int w = who();
+    return where(w);
+}
+inline constexpr std::string_view answer1d = "?";
+
+inline std::string_view question1e(int zero) {
+    const int w = who() + zero;  // zero is 0, but only known at run time
+    return where(w);
+}
+inline constexpr std::string_view answer1e = "?";
+
+// ---- Part 2: is the compiler able to calculate it? "yes" or "no" ------------
+
+constexpr int divide(int a, int b) {
+    if (b == 0) throw std::invalid_argument("division by zero");
+    return a / b;
+}
+inline constexpr std::string_view answer2a = "?";  // divide(6, 2)
+inline constexpr std::string_view answer2b = "?";  // divide(6, 0)
+
+constexpr int next(int x) { return x + 1; }
+inline constexpr std::string_view answer2c = "?";  // next(std::numeric_limits<int>::max())
+
+constexpr int sum_to(int n) {
+    std::vector<int> numbers(static_cast<std::size_t>(n));
+    std::iota(numbers.begin(), numbers.end(), 1);
+    return std::accumulate(numbers.begin(), numbers.end(), 0);
+}
+inline constexpr std::string_view answer2d = "?";  // sum_to(10)
+
+constexpr int forgetful() {
+    int* p = new int(5);
+    return *p;  // no delete
+}
+inline constexpr std::string_view answer2e = "?";  // forgetful()
+
+// ---- Part 3: constinit. "yes" or "no" ---------------------------------------
+
+inline constinit int lives = 3;
+inline constexpr std::string_view answer3a = "?";  // Is the type of `lives` const?
+inline constexpr std::string_view answer3b = "?";  // Can `lives` be used in a constant, as in `constexpr int x = lives;`?
+-- exercises/12_compile_time/02_compile_time_quiz/compile_time_quiz_test.cpp --
+#include "compile_time_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <limits>
+#include <string_view>
+#include <type_traits>
+
+namespace {
+
+void grade(std::string_view question, std::string_view answer, std::string_view real, std::string_view think) {
+    if (answer == "?")
+        FAIL_CHECK("question " << question << ": not answered yet");
+    else if (answer != real)
+        FAIL_CHECK("question " << question << ": \"" << answer << "\" is wrong. " << think);
+}
+
+template <auto F>
+constexpr bool at_compile_time = requires { typename std::bool_constant<(F(), true)>; };
+
+constexpr std::string_view yes_no(bool b) { return b ? "yes" : "no"; }
+
+}  // namespace
+
+TEST_CASE("part 1: who runs it?") {
+    grade("1a", answer1a, question1a(), "What does constexpr demand of a variable?");
+    grade("1b", answer1b, question1b(), "Does anything here need a constant? An optimiser doesn't count.");
+    grade("1c", answer1c, question1c(), "Const integers are special: they may be used as constants later.");
+    grade("1d", answer1d, question1d(), "When does a static variable get its first value, if that is possible?");
+    grade("1e", answer1e, question1e(0), "Can the compiler know the complete value?");
+}
+
+TEST_CASE("part 2: is the compiler able to calculate it?") {
+    constexpr int max = std::numeric_limits<int>::max();
+    grade("2a", answer2a, yes_no(at_compile_time<[] { return divide(6, 2); }>), "Is the throw ever reached?");
+    grade("2b", answer2b, yes_no(at_compile_time<[] { return divide(6, 0); }>), "Is the throw ever reached?");
+    grade("2c", answer2c, yes_no(at_compile_time<[] { return next(max); }>), "What is the name for this in C++, and what does the compiler do then?");
+    grade("2d", answer2d, yes_no(at_compile_time<[] { return sum_to(10); }>), "When does the vector give its memory back?");
+    grade("2e", answer2e, yes_no(at_compile_time<[] { return forgetful(); }>), "What happens to the memory?");
+}
+
+TEST_CASE("part 3: constinit") {
+    grade("3a", answer3a, yes_no(std::is_const_v<decltype(lives)>), "constinit says something about the first value only.");
+    grade("3b", answer3b, yes_no(at_compile_time<[] { return lives; }>), "Could the value be a different one by now?");
+}
+-- exercises/12_compile_time/03_concepts/concepts.hpp --
+// concepts: Say what you need
+//
+// A template accepts every type, and complains deep inside if the type doesn't
+// fit. The result is pages of error messages. A concept is a named list of
+// requirements, checked at the call:
+//
+//     template <typename T>
+//     concept Animal = requires(const T& a, int n) {
+//         a.eat(n);                                    // must compile
+//         { a.legs() } -> std::convertible_to<int>;    // and return an int or so
+//         typename T::Food;                            // this type must exist
+//     };
+//
+//     template <Animal T> void feed(const T& a);       // three ways
+//     void feed(const Animal auto& a);                 // to write
+//     template <typename T> requires Animal<T> ...     // the same
+//
+//     static_assert(Animal<Dog>);                      // a concept is a yes or no
+//
+// Nothing in `requires { ... }` is executed. The library has many concepts
+// ready: std::integral, std::floating_point, std::same_as, std::copyable...
+// They can be combined with && and ||.
+//
+// YOUR TASK:
+//   1. Number: integers and floating-point types, but not bool.
+//   2. Shape: x.area() gives something convertible to double, and x.name()
+//      something convertible to std::string. Both work on a const object.
+//   3. NumberList: has begin() and end(), a size() convertible to std::size_t,
+//      and a member type value_type that is a Number.
+//   4. mean: the average of a NumberList as a double, 0 for an empty one. Allow
+//      nothing else as argument.
+//   5. larger: returns the name of the shape with the larger area (the first
+//      one if they are equal). The shapes can have different types.
+//
+// Check it:  ./cppling check concepts
+// Stuck?     ./cppling hint concepts
+
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <string>
+
+template <typename T>
+concept Number = true;  // TODO
+
+template <typename T>
+concept Shape = true;  // TODO
+
+template <typename T>
+concept NumberList = true;  // TODO
+
+template <typename T>  // TODO: constrain T
+double mean(const T& numbers) {
+    (void)numbers;  // TODO
+    return -1;
+}
+
+template <typename A, typename B>  // TODO: constrain A and B
+std::string larger(const A& a, const B& b) {
+    (void)a, (void)b;  // TODO
+    return "";
+}
+-- exercises/12_compile_time/03_concepts/concepts_test.cpp --
+#include "concepts.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <list>
+#include <string>
+#include <vector>
+
+namespace {
+struct Square {
+    double side;
+    double area() const { return side * side; }
+    std::string name() const { return "square"; }
+};
+struct Tile {  // other return types, but convertible
+    int area() const { return 6; }
+    const char* name() const { return "tile"; }
+};
+struct Nameless {
+    double area() const { return 1; }
+};
+struct TextArea {
+    std::string area() const { return "big"; }
+    std::string name() const { return "text"; }
+};
+struct NotConst {
+    double area() { return 1; }
+    std::string name() { return "x"; }
+};
+struct NoSize {
+    using value_type = int;
+    const int* begin() const { return nullptr; }
+    const int* end() const { return nullptr; }
+};
+
+template <typename T>
+constexpr bool mean_accepts = requires(const T& x) { mean(x); };
+template <typename A, typename B>
+constexpr bool larger_accepts = requires(const A& a, const B& b) { larger(a, b); };
+}  // namespace
+
+TEST_CASE("Number accepts numbers and nothing else") {
+    CHECK(Number<int>);
+    CHECK(Number<unsigned long>);
+    CHECK(Number<float>);
+    CHECK_FALSE(Number<bool>);
+    CHECK_FALSE(Number<std::string>);
+    CHECK_FALSE(Number<int*>);
+}
+
+TEST_CASE("Shape needs an area and a name") {
+    CHECK(Shape<Square>);
+    CHECK_MESSAGE(Shape<Tile>, "int is convertible to double, const char* to std::string");
+    CHECK_FALSE(Shape<int>);
+    CHECK_FALSE(Shape<Nameless>);
+    CHECK_MESSAGE(!Shape<TextArea>, "an area that is a text is no area");
+    CHECK_MESSAGE(!Shape<NotConst>, "area() and name() must work on a const object");
+}
+
+TEST_CASE("NumberList accepts containers of numbers") {
+    CHECK(NumberList<std::vector<int>>);
+    CHECK(NumberList<std::list<double>>);
+    CHECK((NumberList<std::array<float, 3>>));
+    CHECK_FALSE(NumberList<std::vector<std::string>>);
+    CHECK_FALSE(NumberList<std::vector<bool>>);
+    CHECK_FALSE(NumberList<int>);
+    CHECK_FALSE(NumberList<NoSize>);
+}
+
+TEST_CASE("mean calculates the average") {
+    CHECK(mean(std::vector<int>{1, 2}) == 1.5);
+    CHECK(mean(std::list<double>{0.5, 1.5, 4}) == 2.0);
+    CHECK(mean(std::vector<int>{}) == 0.0);
+}
+
+TEST_CASE("mean refuses everything else at the call") {
+    CHECK(mean_accepts<std::vector<int>>);
+    CHECK_FALSE(mean_accepts<std::vector<std::string>>);
+    CHECK_FALSE(mean_accepts<int>);
+}
+
+TEST_CASE("larger compares shapes") {
+    CHECK(larger(Square{2}, Tile{}) == "tile");
+    CHECK(larger(Square{3}, Tile{}) == "square");
+    CHECK(larger(Tile{}, Square{3}) == "square");
+    CHECK_FALSE(larger_accepts<Square, int>);
+    CHECK_FALSE(larger_accepts<Nameless, Square>);
+}
+
+TEST_CASE("larger prefers the first shape when both are equal") {
+    struct Other : Square {
+        std::string name() const { return "other"; }
+    };
+    CHECK(larger(Square{2}, Other{{2}}) == "square");
+    CHECK(larger(Other{{2}}, Square{2}) == "other");
+}
+-- exercises/12_compile_time/04_concept_overloads/concept_overloads.hpp --
+// concept_overloads: The best match wins
+//
+// Several templates can have the same name when their constraints differ. If
+// more than one fits, the compiler takes the one that demands more:
+//
+//     template <typename T>
+//     concept Bird = requires(T b) { b.sing(); };
+//     template <typename T>
+//     concept FlyingBird = Bird<T> && requires(T b) { b.fly(); };
+//
+//     void travel(Bird auto& b);           // penguins
+//     void travel(FlyingBird auto& b);     // sparrows: FlyingBird includes Bird
+//
+// This only works if one concept is built from the other with &&. Two concepts
+// that know nothing of each other make the call ambiguous.
+//
+// The standard library uses this to choose faster ways for better types.
+//
+// YOUR TASK:
+//   1. `has(container, value)` looks at every element. That is right for a
+//      vector, but a set or a map can answer much faster: they have a member
+//      function `contains`. Complete the concept Lookup (a range whose
+//      `contains(value)` returns something convertible to bool), and add a
+//      second version of `has` that uses it. Leave the first version as it is.
+//   2. `kind_of(x)` returns "something". Add versions with library concepts:
+//      "integer" for std::integral, "signed integer" for std::signed_integral,
+//      "fraction" for std::floating_point.
+//
+// Check it:  ./cppling check concept_overloads
+// Stuck?     ./cppling hint concept_overloads
+
+#pragma once
+
+#include <concepts>
+#include <ranges>
+#include <string>
+
+template <typename C, typename V>
+concept Lookup = false;  // TODO
+
+template <std::ranges::input_range C, typename V>
+bool has(const C& container, const V& value) {
+    for (const auto& item : container)
+        if (item == value) return true;
+    return false;
+}
+
+template <typename T>
+std::string kind_of(const T&) {
+    return "something";
+}
+-- exercises/12_compile_time/04_concept_overloads/concept_overloads_test.cpp --
+#include "concept_overloads.hpp"
+
+#include <doctest/doctest.h>
+
+#include <list>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+// Counts how often two of them are compared.
+struct Counted {
+    int value;
+    static inline int comparisons = 0;
+    bool operator<(const Counted& o) const { return ++comparisons, value < o.value; }
+    bool operator==(const Counted& o) const { return ++comparisons, value == o.value; }
+};
+
+struct ContainsButNoRange {
+    bool contains(int) const { return true; }
+};
+struct OddContains : std::vector<int> {
+    using std::vector<int>::vector;
+    void contains(int) const {}  // returns nothing, so it is of no use
+};
+}  // namespace
+
+TEST_CASE("has works for vectors and lists") {
+    CHECK(has(std::vector<int>{1, 2, 3}, 3));
+    CHECK_FALSE(has(std::vector<int>{1, 2, 3}, 4));
+    CHECK(has(std::list<std::string>{"a", "b"}, "b"));
+}
+
+TEST_CASE("has works for sets") {
+    CHECK(has(std::set<int>{1, 2, 3}, 2));
+    CHECK_FALSE(has(std::set<int>{1, 2, 3}, 5));
+}
+
+TEST_CASE("has is fast for sets") {
+    std::set<Counted> numbers;
+    for (int i = 0; i < 1000; ++i) numbers.insert({i});
+    Counted::comparisons = 0;
+    CHECK(has(numbers, Counted{999}));
+    CHECK_MESSAGE(Counted::comparisons < 40,
+                  "a set with 1000 elements needs about 11 comparisons, this took " << Counted::comparisons);
+}
+
+TEST_CASE("has looks for keys in a map") {
+    std::map<std::string, int> ages = {{"Ada", 36}};
+    if constexpr (requires { has(ages, std::string("Ada")); } && Lookup<std::map<std::string, int>, std::string>) {
+        CHECK(has(ages, std::string("Ada")));
+        CHECK_FALSE(has(ages, std::string("Bob")));
+    } else {
+        FAIL_CHECK("a map can only be searched with its contains function");
+    }
+}
+
+TEST_CASE("Lookup recognises the right types") {
+    CHECK((Lookup<std::set<int>, int>));
+    CHECK((Lookup<std::map<int, int>, int>));
+    CHECK_FALSE((Lookup<std::vector<int>, int>));
+    CHECK_FALSE((Lookup<std::set<int>, std::string>));
+    CHECK_FALSE((Lookup<ContainsButNoRange, int>));
+    CHECK_FALSE((Lookup<OddContains, int>));
+    CHECK(has(OddContains{1, 2}, 2));
+}
+
+TEST_CASE("kind_of picks the most precise version") {
+    CHECK(kind_of(1) == "signed integer");
+    CHECK(kind_of(-5L) == "signed integer");
+    CHECK(kind_of(1u) == "integer");
+    CHECK(kind_of(true) == "integer");
+    CHECK(kind_of(1.5f) == "fraction");
+    CHECK(kind_of(std::string("x")) == "something");
+    CHECK(kind_of(nullptr) == "something");
+}
+-- exercises/12_compile_time/05_type_traits/type_traits.hpp --
+// type_traits: Functions for types
+//
+// A type trait is a small template that answers a question about a type, or
+// turns one type into another. The library has over a hundred in <type_traits>.
+// They look like magic, but most need only specialization:
+//
+//     template <typename T> struct IsVoid       { static constexpr bool value = false; };
+//     template <>           struct IsVoid<void> { static constexpr bool value = true; };
+//
+//     template <typename T> struct RemovePointer     { using type = T; };
+//     template <typename T> struct RemovePointer<T*> { using type = T; };
+//
+// The second kind maps a type to a type: RemovePointer<int*>::type is int. The
+// pattern `T*` takes the type apart, and T is what remains.
+//
+// For lists of types you use a pack, and recursion: look at the first one, hand
+// the rest to the same template.
+//
+// YOUR TASK: write your own versions, without the traits of the library. The
+// general templates are there, the specializations are missing.
+//   Same<A, B>::value              are both types exactly the same?
+//   RemoveConst<T>::type           const int -> int
+//   RemoveReference<T>::type       int& -> int, int&& -> int
+//   Bare<T>::type                  without reference and const: const int& -> int
+//   ArrayLength<T>::value          int[5] -> 5, and 0 for everything else
+//   IsAnyOf<T, List...>::value     is T one of the others?
+//   LargestType<List...>::type     the type with the largest sizeof, the first
+//                                  one if several are equally large
+//
+// Check it:  ./cppling check type_traits
+// Stuck?     ./cppling hint type_traits
+
+#pragma once
+
+#include <cstddef>
+
+template <typename A, typename B>
+struct Same {
+    static constexpr bool value = false;
+};
+
+template <typename T>
+struct RemoveConst {
+    using type = T;
+};
+
+template <typename T>
+struct RemoveReference {
+    using type = T;
+};
+
+template <typename T>
+struct Bare {
+    using type = T;  // TODO
+};
+
+template <typename T>
+struct ArrayLength {
+    static constexpr std::size_t value = 0;
+};
+
+template <typename T, typename... List>
+struct IsAnyOf {
+    static constexpr bool value = false;  // TODO
+};
+
+template <typename First, typename... Rest>
+struct LargestType {
+    using type = First;  // TODO
+};
+-- exercises/12_compile_time/05_type_traits/type_traits_test.cpp --
+#include "type_traits.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>  // to check yours against the original
+
+namespace {
+template <typename Got, typename Expected>
+void check_type(const std::string& question) {
+    constexpr bool same = std::is_same_v<Got, Expected>;
+    CHECK_MESSAGE(same, question << " is a different type");
+}
+struct Big {
+    char data[100];
+};
+struct AlsoBig {
+    char data[100];
+};
+}  // namespace
+
+TEST_CASE("Same compares types") {
+    CHECK(Same<int, int>::value);
+    CHECK(Same<const char*, const char*>::value);
+    CHECK_FALSE(Same<int, long>::value);
+    CHECK_FALSE(Same<int, const int>::value);
+    CHECK_FALSE(Same<int, int&>::value);
+}
+
+TEST_CASE("RemoveConst removes the outer const") {
+    check_type<RemoveConst<const int>::type, int>("const int -> int");
+    check_type<RemoveConst<int>::type, int>("int -> int");
+    check_type<RemoveConst<int* const>::type, int*>("int* const -> int*");
+    check_type<RemoveConst<const int*>::type, const int*>("const int* -> const int* (the pointer itself isn't const)");
+}
+
+TEST_CASE("RemoveReference removes both kinds of references") {
+    check_type<RemoveReference<int&>::type, int>("int& -> int");
+    check_type<RemoveReference<int&&>::type, int>("int&& -> int");
+    check_type<RemoveReference<const int&>::type, const int>("const int& -> const int");
+    check_type<RemoveReference<int>::type, int>("int -> int");
+}
+
+TEST_CASE("Bare removes the reference and the const") {
+    check_type<Bare<const int&>::type, int>("const int& -> int");
+    check_type<Bare<const std::string&&>::type, std::string>("const std::string&& -> std::string");
+    check_type<Bare<const int>::type, int>("const int -> int");
+    check_type<Bare<int*>::type, int*>("int* -> int*");
+}
+
+TEST_CASE("ArrayLength finds the length of an array type") {
+    CHECK(ArrayLength<int[5]>::value == std::size_t{5});
+    CHECK(ArrayLength<const char[1]>::value == std::size_t{1});
+    CHECK(ArrayLength<int[3][7]>::value == std::size_t{3});
+    CHECK(ArrayLength<int>::value == std::size_t{0});
+    CHECK(ArrayLength<int*>::value == std::size_t{0});
+}
+
+TEST_CASE("IsAnyOf searches a list of types") {
+    CHECK(IsAnyOf<int, int, char>::value);
+    CHECK(IsAnyOf<char, int, long, char>::value);
+    CHECK_FALSE(IsAnyOf<short, int, long, char>::value);
+    CHECK_FALSE(IsAnyOf<int>::value);
+}
+
+TEST_CASE("LargestType compares sizes") {
+    check_type<LargestType<char>::type, char>("the largest of char");
+    check_type<LargestType<char, double, short>::type, double>("the largest of char, double, short");
+    check_type<LargestType<char, short, Big>::type, Big>("the largest of char, short, Big");
+    check_type<LargestType<Big, char>::type, Big>("the largest of Big, char");
+    check_type<LargestType<char, Big, AlsoBig, int>::type, Big>("the first of two equally large types");
+}
+-- exercises/12_compile_time/06_sfinae_to_concepts/sfinae_to_concepts.hpp --
+// sfinae_to_concepts: Old spells, new words
+//
+// Before C++20 there were no concepts, but there was a trick. If the compiler
+// tries a template and the declaration makes no sense for a type, that is no
+// error: it silently ignores the template. "Substitution failure is not an
+// error" is called SFINAE. std::enable_if_t<condition> produces such a failure
+// on purpose:
+//
+//     template <typename T, typename = std::enable_if_t<std::is_class_v<T>>>
+//     void inspect(const T& x);          // the old way
+//
+//     template <typename T>
+//         requires std::is_class_v<T>
+//     void inspect(const T& x);          // the new way
+//
+// You will meet the old way in nearly every larger code base, so you must be
+// able to read it. It has weak points: it is hard to read, the error messages
+// are poor, and because the condition hides in an additional template parameter,
+// callers can switch it off: `inspect<int, void>(5)`.
+//
+// YOUR TASK: rewrite this file with concepts. No enable_if, no void_t, no
+// additional template parameters. Each function keeps one parameter, T.
+// All calls must accept and refuse the same types as today, and return the same
+// results. The two versions of `show` can become simpler: the order of
+// std::integral and "any arithmetic type" is known to the compiler, if you
+// build one concept from the other.
+//
+// Check it:  ./cppling check sfinae_to_concepts
+// Stuck?     ./cppling hint sfinae_to_concepts
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+// Does T have a member function size()?
+template <typename T, typename = void>
+struct has_size : std::false_type {};
+template <typename T>
+struct has_size<T, std::void_t<decltype(std::declval<const T&>().size())>> : std::true_type {};
+
+// Half of a number. Refuses everything else.
+template <typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+T half(T x) {
+    return static_cast<T>(x / 2);
+}
+
+// "whole 5" for integers, "number 2.500000" for other arithmetic types.
+template <typename T, std::enable_if_t<std::is_integral_v<T>, int> = 0>
+std::string show(T x) {
+    return "whole " + std::to_string(x);
+}
+template <typename T, std::enable_if_t<std::is_arithmetic_v<T> && !std::is_integral_v<T>, int> = 0>
+std::string show(T x) {
+    return "number " + std::to_string(x);
+}
+
+// The number of elements, for everything that has a size().
+template <typename T, std::enable_if_t<has_size<T>::value, int> = 0>
+std::size_t length(const T& container) {
+    return container.size();
+}
+-- exercises/12_compile_time/06_sfinae_to_concepts/sfinae_to_concepts_test.cpp --
+#include "sfinae_to_concepts.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+struct NonConstSize {
+    int size() { return 1; }
+};
+
+template <typename T>
+constexpr bool half_accepts = requires(T x) { half(x); };
+template <typename T>
+constexpr bool show_accepts = requires(T x) { show(x); };
+template <typename T>
+constexpr bool length_accepts = requires(const T& x) { length(x); };
+
+// With an additional parameter, one of these calls compiles.
+template <typename T>
+constexpr bool half_has_extra = requires(T x) { half<T, void>(x); } || requires(T x) { half<T, 0>(x); };
+template <typename T>
+constexpr bool show_has_extra = requires(T x) { show<T, void>(x); } || requires(T x) { show<T, 0>(x); };
+template <typename T>
+constexpr bool length_has_extra = requires(const T& x) { length<T, void>(x); } || requires(const T& x) { length<T, 0>(x); };
+}  // namespace
+
+TEST_CASE("the results are the same as before") {
+    CHECK(half(9) == 4);
+    CHECK(half(9.0) == 4.5);
+    CHECK(show(5) == "whole 5");
+    CHECK(show(5000000000L) == "whole 5000000000");
+    CHECK(show(2.5) == "number 2.500000");
+    CHECK(show(true) == "whole 1");
+    CHECK(length(std::vector<int>{1, 2, 3}) == std::size_t{3});
+    CHECK(length(std::string("four")) == std::size_t{4});
+}
+
+TEST_CASE("the same types are accepted") {
+    CHECK(half_accepts<int>);
+    CHECK(half_accepts<float>);
+    CHECK(show_accepts<char>);
+    CHECK(show_accepts<long double>);
+    CHECK(length_accepts<std::string>);
+}
+
+TEST_CASE("the same types are refused") {
+    CHECK_FALSE(half_accepts<std::string>);
+    CHECK_FALSE(half_accepts<int*>);
+    CHECK_FALSE(show_accepts<std::string>);
+    CHECK_FALSE(show_accepts<const char*>);
+    CHECK_FALSE(length_accepts<int>);
+    CHECK_MESSAGE(!length_accepts<NonConstSize>, "size() must work on a const object");
+}
+
+TEST_CASE("nobody can switch off the checks") {
+    CHECK_MESSAGE(!half_has_extra<std::string>, "half<std::string, void>(text) gets past the check of the type");
+}
+
+TEST_CASE("the conditions don't hide in additional template parameters") {
+    CHECK_MESSAGE(!half_has_extra<int>, "half still has a second template parameter");
+    CHECK_MESSAGE(!show_has_extra<int>, "show for whole numbers still has a second template parameter");
+    CHECK_MESSAGE(!show_has_extra<double>, "show for other numbers still has a second template parameter");
+    CHECK_MESSAGE(!length_has_extra<std::string>, "length still has a second template parameter");
+}
+-- exercises/12_compile_time/07_colour_literal/colour_literal.hpp --
+// colour_literal: Typing mistakes that don't compile
+//
+// Web designers write colours as #ff8800: two hexadecimal digits each for red,
+// green and blue (ff is 255). A wrong colour in a text is usually found by a
+// user. We can let the compiler read the text, and refuse to build the program.
+//
+// Two ingredients. A literal operator gives a suffix a meaning:
+//
+//     consteval int operator""_dozen(unsigned long long n) {
+//         if (n > 1000) throw std::out_of_range("that is a lot of eggs");
+//         return static_cast<int>(n) * 12;
+//     }
+//     int eggs = 3_dozen;         // 36
+//     int more = 5000_dozen;      // does not compile
+//
+// And `consteval`: the function always runs at compile time, where a `throw`
+// that is reached is a compile error. For texts, the operator receives a
+// pointer and a length: `operator""_x(const char* text, std::size_t length)`.
+//
+// YOUR TASK:
+//   1. parse_colour reads "#ff8800", in upper or lower case, and the short form
+//      "#f80", where every digit counts twice (f80 means ff8800). For everything
+//      else it throws std::invalid_argument. It must work at compile time and at
+//      run time, for example for the text from a settings file.
+//   2. The literal: "#ff8800"_rgb is a Colour. It must never run at run time.
+//   3. mix returns the colour in the middle of two colours: for each part
+//      (a + b) / 2, rounded down. Also at compile time.
+//
+// Check it:  ./cppling check colour_literal
+// Stuck?     ./cppling hint colour_literal
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string_view>
+
+struct Colour {
+    std::uint8_t red = 0;
+    std::uint8_t green = 0;
+    std::uint8_t blue = 0;
+    bool operator==(const Colour&) const = default;
+};
+
+inline Colour parse_colour(std::string_view text) {
+    (void)text;  // TODO
+    return {};
+}
+
+inline Colour operator""_rgb(const char* text, std::size_t length) {
+    (void)text, (void)length;  // TODO
+    return {};
+}
+
+inline Colour mix(Colour a, Colour b) {
+    (void)a, (void)b;  // TODO
+    return {};
+}
+-- exercises/12_compile_time/07_colour_literal/colour_literal_test.cpp --
+#include "colour_literal.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+namespace {
+
+template <auto F>
+constexpr bool at_compile_time = requires { typename std::bool_constant<(F(), true)>; };
+
+std::string show(Colour c) {
+    return std::to_string(c.red) + " " + std::to_string(c.green) + " " + std::to_string(c.blue);
+}
+
+}  // namespace
+
+TEST_CASE("long colours are read") {
+    CHECK(show(parse_colour("#ff8800")) == "255 136 0");
+    CHECK(show(parse_colour("#000001")) == "0 0 1");
+    CHECK(show(parse_colour("#1A2b3C")) == "26 43 60");
+    CHECK(show(parse_colour("#90afAF")) == "144 175 175");
+}
+
+TEST_CASE("in short colours every digit counts twice") {
+    CHECK(show(parse_colour("#f80")) == "255 136 0");
+    CHECK(show(parse_colour("#123")) == "17 34 51");
+}
+
+TEST_CASE("bad colours are refused at run time") {
+    for (std::string text : {"", "#", "ff8800", "#ff880", "#ff88000", "#ff88", "#gg0000", "#ff 800", "#-12", "ff88001"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse_colour(text), std::invalid_argument);
+    }
+}
+
+TEST_CASE("the literal is a colour") {
+    CHECK(show("#ff8800"_rgb) == "255 136 0");
+    CHECK(show("#fff"_rgb) == "255 255 255");
+}
+
+TEST_CASE("mix finds the middle") {
+    CHECK(show(mix({0, 100, 255}, {10, 101, 255})) == "5 100 255");
+}
+
+TEST_CASE("the compiler can do all of it") {
+    constexpr bool parse = at_compile_time<[] { return parse_colour("#ff8800"); }>;
+    constexpr bool literal = at_compile_time<[] { return "#ff8800"_rgb; }>;
+    constexpr bool mixing = at_compile_time<[] { return mix({1, 2, 3}, {4, 5, 6}); }>;
+    CHECK_MESSAGE(parse, "parse_colour can't run at compile time");
+    CHECK_MESSAGE(literal, "the literal can't be used at compile time");
+    CHECK_MESSAGE(mixing, "mix can't run at compile time");
+}
+
+TEST_CASE("bad colours are refused at compile time") {
+    constexpr bool five_digits = at_compile_time<[] { return parse_colour("#ff880"); }>;
+    constexpr bool strange_digit = at_compile_time<[] { return parse_colour("#gg0000"); }>;
+    CHECK_FALSE(five_digits);
+    CHECK_FALSE(strange_digit);
+}
+-- exercises/12_compile_time/08_fixed_string/fixed_string.hpp --
+// fixed_string: Text as a template parameter
+//
+// `std::get<2>(row)` works, but who remembers what number 2 was? We would like
+// to write `row.get<"price">()`, checked by the compiler and without any search
+// at run time.
+//
+// A template parameter can be a number, and since C++20 also an object of a
+// simple class ("structural": all members public, and simple as well). A
+// std::string doesn't qualify, a class with an array of characters does:
+//
+//     template <FixedString Name>           // the compiler finds the length N
+//     struct Tag {};
+//     Tag<"price"> t;                       // calls the constructor of
+//                                           // FixedString at compile time
+//
+// Two such objects with the same characters are the same template argument, so
+// Tag<"price"> is the same type everywhere in the program.
+//
+// A Record inherits from all of its fields:
+//
+//     Record<Field<"name", std::string>, Field<"price", double>>
+//               |                             |
+//               +-- Field<"name", ...>        +-- Field<"price", ...>
+//                   value                         value
+//
+// To find the right one, let the compiler solve a puzzle: give the whole record
+// to a function template that takes a `Field<Name, T>&`, with only Name given.
+// Just one base class fits, and the compiler finds T.
+//
+// YOUR TASK:
+//   1. FixedString: the constructor copies the characters. view() returns the
+//      text without the closing zero.
+//   2. Record::has<"name">() says whether there is such a field.
+//   3. Record::get<"name">() returns a reference to the value of the field: a
+//      const one for a const record. An unknown name must not compile, and it
+//      must be refused by a constraint on `get`, not by an error inside of it.
+//   4. Record::names() returns the names of the fields, such as "name, price".
+//
+// Check it:  ./cppling check fixed_string
+// Stuck?     ./cppling hint fixed_string
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+template <std::size_t N>
+struct FixedString {
+    char data[N] = {};  // with the closing zero
+
+    // Not explicit: a literal has to turn into a FixedString by itself.
+    constexpr FixedString(const char (&text)[N]) {
+        (void)text;  // TODO
+    }
+
+    constexpr std::string_view view() const {
+        return {};  // TODO
+    }
+};
+
+template <FixedString Name, typename T>
+struct Field {
+    static constexpr std::string_view name = Name.view();
+    T value;
+};
+
+template <typename... Fields>
+struct Record : Fields... {
+    template <FixedString Name>
+    static constexpr bool has() {
+        return false;  // TODO
+    }
+
+    // TODO: get, for const records and for others
+
+    static std::string names() {
+        return "";  // TODO
+    }
+};
+-- exercises/12_compile_time/08_fixed_string/fixed_string_test.cpp --
+#include "fixed_string.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+
+namespace {
+
+using Product = Record<Field<"name", std::string>, Field<"price", double>, Field<"stock", int>>;
+
+template <FixedString Name, typename R>
+constexpr bool can_get = requires(R& r) { r.template get<Name>(); };
+
+template <FixedString Name>
+struct Tag {};
+
+template <typename R>
+void check_reading(const R& p) {
+    if constexpr (can_get<"name", const R> && can_get<"price", const R> && can_get<"stock", const R>) {
+        CHECK(p.template get<"name">() == "tea");
+        CHECK(p.template get<"price">() == 2.5);
+        CHECK(p.template get<"stock">() == 7);
+        CHECK_MESSAGE((std::is_same_v<decltype(p.template get<"name">()), const std::string&>),
+                      "get on a const record should return a const reference");
+    } else {
+        FAIL_CHECK("get<\"name\">() doesn't exist yet for a const record");
+    }
+}
+
+template <typename R>
+void check_writing(R p) {
+    if constexpr (can_get<"stock", R>) {
+        CHECK_MESSAGE((std::is_same_v<decltype(p.template get<"stock">()), int&>),
+                      "get on a record that isn't const should return a reference, so that the value can be changed");
+        if constexpr (std::is_same_v<decltype(p.template get<"stock">()), int&>) {
+            p.template get<"stock">() = 6;
+            CHECK(p.template get<"stock">() == 6);
+        }
+    } else {
+        FAIL_CHECK("get<\"stock\">() doesn't exist yet");
+    }
+}
+
+const Product tea{{"tea"}, {2.5}, {7}};
+
+}  // namespace
+
+TEST_CASE("a FixedString holds its text") {
+    constexpr FixedString hello("hello");
+    CHECK(hello.view() == "hello");
+    CHECK(FixedString("").view() == "");
+    CHECK(Field<"price", int>::name == "price");
+}
+
+TEST_CASE("the text is part of the type") {
+    CHECK((std::is_same_v<Tag<"a">, Tag<"a">>));
+    CHECK_MESSAGE((!std::is_same_v<Tag<"a">, Tag<"b">>), "Tag<\"a\"> and Tag<\"b\"> must be different types");
+}
+
+TEST_CASE("has knows the fields") {
+    CHECK(Product::has<"name">());
+    CHECK(Product::has<"stock">());
+    CHECK_FALSE(Product::has<"nam">());
+    CHECK_FALSE(Product::has<"colour">());
+    CHECK_FALSE(Record<>::has<"name">());
+}
+
+TEST_CASE("get reads fields by name") {
+    check_reading(tea);
+}
+
+TEST_CASE("get can change a field") {
+    check_writing(tea);
+}
+
+TEST_CASE("get refuses unknown names") {
+    CHECK_FALSE((can_get<"prize", Product>));
+    CHECK_FALSE((can_get<"prize", const Product>));
+}
+
+TEST_CASE("names lists all fields") {
+    CHECK(Product::names() == "name, price, stock");
+    CHECK((Record<Field<"x", int>>::names()) == "x");
+    CHECK(Record<>::names() == "");
+}
+
+TEST_CASE("a record is no larger than a plain struct") {
+    struct Plain {
+        std::string name;
+        double price;
+        int stock;
+    };
+    CHECK(sizeof(Product) == sizeof(Plain));
+}
+-- exercises/12_compile_time/09_crtp/crtp.hpp --
+// crtp: A base class that knows its children
+//
+// A virtual function is chosen at run time. That costs a hidden pointer in each
+// object, and often prevents optimisations. If every type is known at compile
+// time, there is another way: the base class is a template, and the derived
+// class passes itself as the argument.
+//
+//     template <typename Derived>
+//     class Greeter {
+//     public:
+//         void greet() const {
+//             const auto& self = static_cast<const Derived&>(*this);
+//             std::cout << "Hello, I am " << self.name() << '\n';
+//         }
+//     };
+//
+//     class Robot : public Greeter<Robot> {
+//     public:
+//         std::string name() const { return "R2"; }
+//     };
+//
+// It looks like a circle, but works: member functions of a template are only
+// generated when they are called, and by then Robot is complete. This is the
+// "curiously recurring template pattern", CRTP. You get functions added to your
+// class without virtual. The price: Robot and other Greeters have no common base
+// class any more, so they can't share one std::vector.
+//
+// YOUR TASK: this code works with a virtual function, and has a second problem:
+// all sensors share one counter. Rebuild it with CRTP:
+//   - Sensor becomes a template. Nothing is virtual any more.
+//   - Thermometer and Barometer derive from it and only have `raw()`, `unit()`
+//     and their data.
+//   - report() works as before: "21 C (from 1 reading)".
+//   - alive() counts the living objects of each kind separately.
+//     Thermometer::alive() doesn't change when a Barometer is created. Copies
+//     count as well.
+//
+// Check it:  ./cppling check crtp
+// Stuck?     ./cppling hint crtp
+
+#pragma once
+
+#include <string>
+
+class Sensor {
+public:
+    Sensor() { ++alive_; }
+    Sensor(const Sensor& other) : readings_(other.readings_) { ++alive_; }
+    Sensor& operator=(const Sensor&) = default;
+    virtual ~Sensor() { --alive_; }
+
+    virtual int raw() const = 0;
+    virtual std::string unit() const = 0;
+
+    // Reads the sensor and describes the result.
+    std::string report() {
+        ++readings_;
+        return std::to_string(raw()) + " " + unit() + " (from " + std::to_string(readings_) +
+               (readings_ == 1 ? " reading)" : " readings)");
+    }
+
+    static int alive() { return alive_; }
+
+private:
+    int readings_ = 0;
+    static inline int alive_ = 0;
+};
+
+class Thermometer : public Sensor {
+public:
+    explicit Thermometer(int celsius) : celsius_(celsius) {}
+    int raw() const override { return celsius_; }
+    std::string unit() const override { return "C"; }
+
+private:
+    int celsius_;
+};
+
+class Barometer : public Sensor {
+public:
+    explicit Barometer(int pressure) : pressure_(pressure) {}
+    int raw() const override { return pressure_; }
+    std::string unit() const override { return "hPa"; }
+
+private:
+    int pressure_;
+};
+-- exercises/12_compile_time/09_crtp/crtp_test.cpp --
+#include "crtp.hpp"
+
+#include <doctest/doctest.h>
+
+#include <type_traits>
+#include <vector>
+
+TEST_CASE("sensors report their value and unit") {
+    Thermometer t(21);
+    CHECK(t.report() == "21 C (from 1 reading)");
+    CHECK(t.report() == "21 C (from 2 readings)");
+    Barometer b(1013);
+    CHECK(b.report() == "1013 hPa (from 1 reading)");
+}
+
+TEST_CASE("each kind of sensor is counted separately") {
+    CHECK(Thermometer::alive() == 0);
+    Thermometer a(1), b(2);
+    {
+        Barometer c(3);
+        CHECK_MESSAGE(Thermometer::alive() == 2, "a new Barometer must not be counted as a Thermometer");
+        CHECK(Barometer::alive() == 1);
+    }
+    CHECK(Barometer::alive() == 0);
+    CHECK(Thermometer::alive() == 2);
+}
+
+TEST_CASE("copies and temporary objects are counted correctly") {
+    {
+        std::vector<Barometer> many(5, Barometer(1000));
+        CHECK(Barometer::alive() == 5);
+        many.pop_back();
+        CHECK(Barometer::alive() == 4);
+        many.reserve(100);
+        CHECK(Barometer::alive() == 4);
+    }
+    CHECK(Barometer::alive() == 0);
+}
+
+TEST_CASE("a copy remembers the number of readings") {
+    Thermometer t(5);
+    t.report();
+    Thermometer copy = t;
+    CHECK(copy.report() == "5 C (from 2 readings)");
+}
+
+TEST_CASE("nothing is virtual any more") {
+    CHECK_MESSAGE(!std::is_polymorphic_v<Thermometer>, "Thermometer still has a virtual function");
+    CHECK_MESSAGE(!std::is_polymorphic_v<Barometer>, "Barometer still has a virtual function");
+    CHECK_MESSAGE(sizeof(Thermometer) == 2 * sizeof(int),
+                  "a value and a number of readings need " << 2 * sizeof(int) << " bytes, not " << sizeof(Thermometer));
+}
+-- exercises/12_compile_time/10_concept_tests/concept_tests_test.cpp --
+// concept_tests: Test what must not compile
+//
+// Constraints are code, and code can be wrong. A constraint that is too strict
+// is noticed soon: somebody complains. One that is too loose goes unnoticed
+// until a strange type slips through. So the interesting tests are those with
+// types that must be refused.
+//
+// A concept with its arguments is just a bool, so testing it is easy:
+//
+//     CHECK(std::integral<int>);
+//     CHECK_FALSE(std::integral<double>);
+//     CHECK((std::same_as<int, int>));      // a comma needs extra parentheses
+//
+// Good test types break exactly one rule and obey all others. If a type breaks
+// two rules at once, the test stays green when one of the rules gets lost.
+//
+//     struct NoCompare { int id; };         // no ==
+//     template <> struct std::hash<NoCompare> { ... };    // but a hash
+//
+// YOUR TASK: constraints.hpp (in this folder) defines three concepts, and is
+// correct. Write tests for all of them. The checker then removes or changes one
+// rule after the other, and your tests must notice each time.
+//
+// Check it:  ./cppling check concept_tests
+// Stuck?     ./cppling hint concept_tests
+
+#include "constraints.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("simple types can be keys") {
+    CHECK(Key<int>);
+    CHECK(Key<std::string>);
+}
+
+// TODO: more tests, for Key, Filter and Packet
+-- exercises/12_compile_time/10_concept_tests/constraints.hpp --
+// The code under test. It is correct: write your tests, don't change it.
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <type_traits>
+
+// Types that can be the key of our hash map: they can be compared with ==, and
+// std::hash knows them. Pointers are refused: they would be compared by address,
+// which is almost always a mistake.
+template <typename T>
+concept Key = std::equality_comparable<T>
+    && requires(const T& key) { { std::hash<T>{}(key) } -> std::convertible_to<std::size_t>; }
+    && !std::is_pointer_v<T>;
+
+// Functions that can be called with a const T& and answer with exactly bool.
+template <typename F, typename T>
+concept Filter = std::invocable<F, const T&>
+    && std::same_as<std::invoke_result_t<F, const T&>, bool>;
+
+// Types that can be sent as raw bytes. References and const types are refused.
+template <typename T>
+concept Packet = std::is_trivially_copyable_v<T>
+    && std::is_object_v<T>
+    && !std::is_const_v<T>;
+-- exercises/12_compile_time/11_units/units.hpp --
+// units: Checkpoint: units that can't be mixed up
+//
+// In 1999 a spacecraft was lost at Mars: one program calculated in pounds, the
+// other one expected newtons. To the computer both were just numbers. Let's
+// teach the compiler about units, without making the program any slower.
+//
+// Every quantity here is made of metres, seconds and kilograms, each with an
+// exponent. A speed is m^1 s^-1. The exponents become part of the type:
+//
+//     Quantity<1, 0, 0>    a length            Quantity<1, -1, 0>   a speed
+//     Quantity<0, 1, 0>    a time              Quantity<1, -2, 1>   a force
+//
+//     length / time   ->   subtract the exponents   ->   speed
+//     length + time   ->   no such operator         ->   doesn't compile
+//
+// At run time only a double is left. Libraries such as mp-units work like this,
+// and std::chrono does something similar for time.
+//
+// YOUR TASK: everything here must also work at compile time.
+//   1. Operators: + and - (only for the same unit), a unary -, comparisons with
+//      == and < (and so on), quantity * quantity, quantity / quantity,
+//      number * quantity, quantity * number and quantity / number.
+//      Plain numbers must not turn into quantities by themselves.
+//   2. Literals _m, _km, _s, _h, _kg, for whole numbers and for fractions:
+//      5_km is 5000 m, 1.5_h is 5400 s.
+//   3. a.in(unit) says how often `unit` fits into a: (90_km / 1_h).in(1_m / 1_s)
+//      is the double 25. Only for a unit of the same kind.
+//   4. The concept AnyQuantity: true for every Quantity type, also for a const
+//      one or a reference to one.
+//   5. root(q) is the square root: the root of an area is a length. It must
+//      refuse quantities with an odd exponent. (std::sqrt can't run at compile
+//      time yet, so this is the one function that doesn't have to.)
+//   6. unit_name(q) returns text such as "m", "m s^-1" or "m s^-2 kg": always in
+//      the order m, s, kg, without exponents of 0 and without "^1". For a plain
+//      ratio it is "".
+//
+// Check it:  ./cppling check units
+// Stuck?     ./cppling hint units
+
+#pragma once
+
+#include <string>
+
+template <int Metre, int Second, int Kilogram>
+class Quantity {
+public:
+    constexpr Quantity() = default;
+    constexpr explicit Quantity(double value) : value_(value) {}
+
+    // In metres, seconds and kilograms.
+    constexpr double value() const { return value_; }
+
+    // TODO: in, and the operators (as members, or as functions below)
+
+private:
+    double value_ = 0;
+};
+
+using Ratio = Quantity<0, 0, 0>;
+using Length = Quantity<1, 0, 0>;
+using Time = Quantity<0, 1, 0>;
+using Mass = Quantity<0, 0, 1>;
+using Area = Quantity<2, 0, 0>;
+using Speed = Quantity<1, -1, 0>;
+using Acceleration = Quantity<1, -2, 0>;
+using Force = Quantity<1, -2, 1>;
+
+// The literals are declared for you. Correct the ones that are wrong.
+constexpr Length operator""_m(unsigned long long n) { return Length(static_cast<double>(n)); }
+constexpr Length operator""_m(long double n) { return Length(static_cast<double>(n)); }
+constexpr Length operator""_km(unsigned long long) { return Length(); }          // TODO
+constexpr Length operator""_km(long double) { return Length(); }                 // TODO
+constexpr Time operator""_s(unsigned long long) { return Time(); }               // TODO
+constexpr Time operator""_s(long double) { return Time(); }                      // TODO
+constexpr Time operator""_h(unsigned long long) { return Time(); }               // TODO
+constexpr Time operator""_h(long double) { return Time(); }                      // TODO
+constexpr Mass operator""_kg(unsigned long long) { return Mass(); }              // TODO
+constexpr Mass operator""_kg(long double) { return Mass(); }                     // TODO
+
+template <typename T>
+concept AnyQuantity = false;  // TODO
+
+// TODO: root
+
+template <int M, int S, int K>
+std::string unit_name(Quantity<M, S, K>) {
+    return "?";  // TODO
+}
+-- exercises/12_compile_time/11_units/units_test.cpp --
+#include "units.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+
+namespace {
+
+// True if the compiler is able to calculate f(A(1), B(2)).
+template <typename F, typename A, typename B>
+constexpr bool at_compile_time = requires { typename std::bool_constant<(F{}(A(1), B(2)), true)>; };
+
+// Calls f with the arguments if that compiles, and compares type and value.
+// Otherwise it says what is missing.
+template <typename Expected, typename F, typename... Args>
+void check(const std::string& what, double value, F f, Args... args) {
+    if constexpr (requires { f(args...); }) {
+        using Got = decltype(f(args...));
+        CAPTURE(what);
+        if constexpr (std::is_same_v<Got, Expected>) {
+            if constexpr (std::is_same_v<Got, double>)
+                CHECK(f(args...) == doctest::Approx(value));
+            else
+                CHECK(f(args...).value() == doctest::Approx(value));
+        } else {
+            FAIL_CHECK("the result has the wrong type");
+        }
+    } else {
+        FAIL_CHECK("this doesn't compile yet: " << what);
+    }
+}
+
+// `-> decltype(...)` lets the compiler ask whether an operation exists.
+constexpr auto add = [](auto a, auto b) -> decltype(a + b) { return a + b; };
+constexpr auto sub = [](auto a, auto b) -> decltype(a - b) { return a - b; };
+constexpr auto neg = [](auto a) -> decltype(-a) { return -a; };
+constexpr auto mul = [](auto a, auto b) -> decltype(a * b) { return a * b; };
+constexpr auto divide = [](auto a, auto b) -> decltype(a / b) { return a / b; };
+constexpr auto less = [](auto a, auto b) -> decltype(a < b) { return a < b; };
+constexpr auto in = [](auto a, auto unit) -> decltype(a.in(unit)) { return a.in(unit); };
+constexpr auto square_root = [](auto a) -> decltype(root(a)) { return root(a); };
+
+template <typename F, typename... Args>
+constexpr bool compiles = requires(F f, Args... args) { f(args...); };
+
+template <typename Q>
+void check_order(Q small, Q large) {
+    if constexpr (requires { small < large; small >= large; small == large; }) {
+        CHECK(small < large);
+        CHECK(large > small);
+        CHECK(small <= small);
+        CHECK(small == small);
+        CHECK(small != large);
+        CHECK_FALSE(small >= large);
+    } else {
+        FAIL_CHECK("quantities of the same kind can't be compared yet");
+    }
+}
+
+template <typename A, typename B>
+constexpr bool comparable = requires(A a, B b) { a == b; } || requires(A a, B b) { a < b; };
+
+}  // namespace
+
+TEST_CASE("literals create quantities") {
+    CHECK((5_m).value() == 5);
+    CHECK((2.5_m).value() == 2.5);
+    CHECK((5_km).value() == 5000);
+    CHECK((0.5_km).value() == 500);
+    CHECK((3_s).value() == 3);
+    CHECK((0.25_s).value() == 0.25);
+    CHECK((2_h).value() == 7200);
+    CHECK((1.5_h).value() == 5400);
+    CHECK((70_kg).value() == 70);
+    CHECK((0.5_kg).value() == 0.5);
+}
+
+TEST_CASE("quantities of the same kind can be added and subtracted") {
+    check<Length>("length + length", 1500, add, Length(1000), Length(500));
+    check<Time>("time - time", 7, sub, Time(10), Time(3));
+    check<Speed>("-speed", -4, neg, Speed(4));
+}
+
+TEST_CASE("quantities of the same kind can be compared") {
+    check_order(Length(1), Length(2));
+    check_order(Force(1), Force(2));
+}
+
+TEST_CASE("multiplying and dividing creates new units") {
+    check<Area>("length * length", 6, mul, Length(2), Length(3));
+    check<Speed>("length / time", 25, divide, Length(100), Time(4));
+    check<Acceleration>("speed / time", 5, divide, Speed(10), Time(2));
+    check<Force>("mass * acceleration", 98.1, mul, Mass(10), Acceleration(9.81));
+    check<Ratio>("length / length", 4, divide, Length(8), Length(2));
+}
+
+TEST_CASE("numbers scale a quantity") {
+    check<Length>("length * 3", 6, mul, Length(2), 3);
+    check<Length>("0.5 * length", 1, mul, 0.5, Length(2));
+    check<Length>("length / 4", 0.5, divide, Length(2), 4);
+}
+
+TEST_CASE("nonsense doesn't compile") {
+    CHECK_MESSAGE((!compiles<decltype(add), Length, Time>), "length + time");
+    CHECK_MESSAGE((!compiles<decltype(sub), Speed, Length>), "speed - length");
+    CHECK_MESSAGE((!compiles<decltype(add), Length, double>), "length + number");
+    CHECK_MESSAGE((!comparable<Length, Time>), "length == time");
+    CHECK_MESSAGE((!comparable<Length, double>), "length == number");
+    CHECK_MESSAGE((!std::is_convertible_v<double, Length>), "a number must not become a length by itself");
+}
+
+TEST_CASE("in converts to any unit of the same kind") {
+    check<double>("speed.in(m/s)", 25, in, Speed(25), Speed(1));
+    check<double>("speed.in(km/h)", 90, in, Speed(25), Speed(1000.0 / 3600));
+    check<double>("length.in(km)", 1.5, in, Length(1500), Length(1000));
+    CHECK_FALSE((compiles<decltype(in), Speed, Length>));
+}
+
+TEST_CASE("AnyQuantity recognises quantities") {
+    CHECK(AnyQuantity<Length>);
+    CHECK(AnyQuantity<Quantity<7, -3, 2>>);
+    CHECK(AnyQuantity<const Force>);
+    CHECK(AnyQuantity<const Force&>);
+    CHECK_FALSE(AnyQuantity<double>);
+    CHECK_FALSE(AnyQuantity<std::string>);
+    CHECK_FALSE(AnyQuantity<Length*>);
+}
+
+TEST_CASE("the root of an area is a length") {
+    check<Length>("root(area)", 3, square_root, Area(9));
+    check<Speed>("root(speed * speed)", 5, square_root, Quantity<2, -2, 0>(25));
+    CHECK_MESSAGE((!compiles<decltype(square_root), Length>), "the root of a length makes no sense");
+    CHECK_MESSAGE((!compiles<decltype(square_root), Quantity<2, -1, 0>>), "one odd exponent is enough to refuse");
+}
+
+TEST_CASE("units have names") {
+    CHECK(unit_name(Length()) == "m");
+    CHECK(unit_name(Speed()) == "m s^-1");
+    CHECK(unit_name(Force()) == "m s^-2 kg");
+    CHECK(unit_name(Area()) == "m^2");
+    CHECK(unit_name(Mass()) == "kg");
+    CHECK(unit_name(Quantity<0, -1, 3>()) == "s^-1 kg^3");
+    CHECK(unit_name(Ratio()) == "");
+}
+
+TEST_CASE("it costs nothing at run time") {
+    CHECK(sizeof(Force) == sizeof(double));
+    constexpr bool adding = at_compile_time<decltype(add), Length, Length>;
+    constexpr bool dividing = at_compile_time<decltype(divide), Length, Time>;
+    constexpr bool comparing = at_compile_time<decltype(less), Length, Length>;
+    constexpr bool converting = at_compile_time<decltype(in), Length, Length>;
+    CHECK_MESSAGE(adding, "+ can't run at compile time");
+    CHECK_MESSAGE(dividing, "/ can't run at compile time");
+    CHECK_MESSAGE(comparing, "< can't run at compile time");
+    CHECK_MESSAGE(converting, "in can't run at compile time");
+}

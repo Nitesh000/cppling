@@ -1,0 +1,3741 @@
+-- exercises/35_distributed_systems/01_logical_clocks/logical_clocks.hpp --
+// logical_clocks: Time without clocks
+//
+// Which of two events came first? On one computer you look at the clock. With
+// several computers that fails: their clocks differ by milliseconds or more,
+// and sometimes jump. In 1978 Leslie Lamport found a way out: don't measure
+// time, count events.
+//
+// A LAMPORT CLOCK is one number per computer. It goes up by 1 for every event
+// (sending a message is one). The number travels with each message, and the
+// receiver first moves its own clock forward to that number if it is behind,
+// then counts the arrival as an event of its own.
+//
+//     A:  1 --- 2 (sends a message that carries 2)
+//               |
+//               v
+//     B:  1 --- 3 (receives it) --- 4
+//
+// If x caused y, then x has the smaller number. The reverse isn't true: a
+// smaller number doesn't prove anything. For that you need a VECTOR CLOCK:
+// one counter per computer. Clock x is "before" y if no counter of x is
+// larger than in y and at least one is smaller. If both have a counter that
+// is larger, neither knew about the other: the events are CONCURRENT.
+//
+//     {a:2, b:1}  is before          {a:2, b:3}
+//     {a:2, b:1}  is concurrent with {a:1, b:2}
+//
+// Amazon's Dynamo and Riak use this to find conflicting writes.
+//
+// YOUR TASK: write the functions marked TODO.
+//
+//   * LamportClock: tick() for an event here, receive() for an arriving
+//     message. Both return the new time.
+//   * VectorClock: tick(), merge() and compare(). merge() keeps the larger
+//     counter of each computer. A computer that isn't in the map counts as 0,
+//     so {a:1} and {a:1, b:0} are equal.
+//
+// Check it:  ./cppling check logical_clocks
+// Stuck?     ./cppling hint logical_clocks
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+
+class LamportClock {
+public:
+    std::uint64_t time() const { return time_; }
+
+    std::uint64_t tick() {
+        // TODO
+        return 0;
+    }
+
+    std::uint64_t receive(std::uint64_t message_time) {
+        // TODO
+        return 0;
+    }
+
+private:
+    std::uint64_t time_ = 0;
+};
+
+enum class Order { equal, before, after, concurrent };
+
+class VectorClock {
+public:
+    VectorClock() = default;
+    explicit VectorClock(std::map<std::string, std::uint64_t> counters) : counters_(std::move(counters)) {}
+
+    std::uint64_t get(const std::string& node) const {
+        auto it = counters_.find(node);
+        return it == counters_.end() ? 0 : it->second;
+    }
+
+    // An event happened on `node`.
+    void tick(const std::string& node) {
+        // TODO
+    }
+
+    // Take over everything that `other` knows.
+    void merge(const VectorClock& other) {
+        // TODO
+    }
+
+    // compare(x, y) == Order::before means: x is before y.
+    friend Order compare(const VectorClock& x, const VectorClock& y) {
+        // TODO
+        return Order::equal;
+    }
+
+private:
+    std::map<std::string, std::uint64_t> counters_;
+};
+-- exercises/35_distributed_systems/01_logical_clocks/logical_clocks_test.cpp --
+#include "logical_clocks.hpp"
+
+#include <doctest/doctest.h>
+
+#include <ostream>
+
+std::ostream& operator<<(std::ostream& out, Order o) {
+    switch (o) {
+        case Order::equal: return out << "equal";
+        case Order::before: return out << "before";
+        case Order::after: return out << "after";
+        case Order::concurrent: return out << "concurrent";
+    }
+    return out;
+}
+
+TEST_CASE("a Lamport clock counts local events") {
+    LamportClock clock;
+    CHECK(clock.time() == 0);
+    CHECK(clock.tick() == 1);
+    CHECK(clock.tick() == 2);
+    CHECK(clock.time() == 2);
+}
+
+TEST_CASE("receiving a message moves a slow Lamport clock forward") {
+    LamportClock a, b;
+    a.tick();
+    a.tick();
+    const auto sent = a.tick();
+    CHECK_MESSAGE(b.receive(sent) == 4, "the message was sent at time 3, so its arrival must be later than that");
+    CHECK(b.time() == 4);
+}
+
+TEST_CASE("receiving an old message never moves a Lamport clock backwards") {
+    LamportClock clock;
+    for (int i = 0; i < 10; ++i) clock.tick();
+    CHECK_MESSAGE(clock.receive(2) == 11, "the arrival is one more event on this computer");
+    CHECK_MESSAGE(clock.receive(11) == 12, "the message has the same time as the clock");
+}
+
+TEST_CASE("a vector clock counts per computer") {
+    VectorClock clock;
+    clock.tick("a");
+    clock.tick("a");
+    clock.tick("b");
+    CHECK(clock.get("a") == 2);
+    CHECK(clock.get("b") == 1);
+    CHECK(clock.get("nobody") == 0);
+}
+
+TEST_CASE("merging keeps the larger counter of each computer") {
+    VectorClock x({{"a", 3}, {"b", 1}});
+    x.merge(VectorClock({{"a", 2}, {"b", 5}, {"c", 1}}));
+    CHECK(x.get("a") == 3);
+    CHECK(x.get("b") == 5);
+    CHECK(x.get("c") == 1);
+}
+
+TEST_CASE("comparing finds the order of cause and effect") {
+    const VectorClock x({{"a", 2}, {"b", 1}});
+    const VectorClock y({{"a", 2}, {"b", 3}});
+    CHECK(compare(x, y) == Order::before);
+    CHECK(compare(y, x) == Order::after);
+    CHECK(compare(x, x) == Order::equal);
+}
+
+TEST_CASE("comparing finds events that knew nothing of each other") {
+    const VectorClock x({{"a", 2}, {"b", 1}});
+    const VectorClock y({{"a", 1}, {"b", 2}});
+    CHECK(compare(x, y) == Order::concurrent);
+    CHECK(compare(y, x) == Order::concurrent);
+    CHECK_MESSAGE(compare(VectorClock({{"a", 1}}), VectorClock({{"b", 1}})) == Order::concurrent, "each side has a computer that the other never heard of");
+}
+
+TEST_CASE("a missing counter is the same as zero") {
+    const VectorClock x({{"a", 1}});
+    CHECK(compare(x, VectorClock({{"a", 1}, {"b", 0}})) == Order::equal);
+    CHECK(compare(VectorClock({{"a", 1}, {"b", 0}}), x) == Order::equal);
+    CHECK(compare(VectorClock(), x) == Order::before);
+    CHECK_MESSAGE(compare(VectorClock({{"a", 1}, {"z", 1}}), x) == Order::after, "only the left side knows z");
+    CHECK_MESSAGE(compare(x, VectorClock({{"a", 1}, {"z", 1}})) == Order::before, "only the right side knows z");
+}
+
+TEST_CASE("two edits of the same document are a conflict until somebody merges them") {
+    VectorClock original;
+    original.tick("server");
+    VectorClock on_phone = original, on_laptop = original;
+    on_phone.tick("phone");
+    on_laptop.tick("laptop");
+    CHECK(compare(original, on_phone) == Order::before);
+    CHECK(compare(on_phone, on_laptop) == Order::concurrent);
+    VectorClock resolved = on_phone;
+    resolved.merge(on_laptop);
+    resolved.tick("laptop");
+    CHECK(compare(on_phone, resolved) == Order::before);
+    CHECK(compare(on_laptop, resolved) == Order::before);
+}
+-- exercises/35_distributed_systems/02_happened_before/happened_before.hpp --
+// happened_before: Quiz: who knew what?
+//
+// Three computers exchange three messages: m1, m2 and m3. Time runs to the
+// right, and every name below is an event.
+//
+//     A   a1 ---- a2 (sends m1) ------------------------------ a3 (gets m3)
+//
+//     B                    b1 (gets m1) ---- b2 (sends m2)
+//
+//     C   c1 ---- c2 (sends m3) --------------------- c3 (gets m2)
+//
+// "x happened before y" means: a signal could have travelled from x to y,
+// along the lines and with the messages. If there is no such path in either
+// direction, x and y are concurrent, whatever a clock on the wall says.
+//
+// The second half is about majorities. Many systems (etcd, ZooKeeper, Raft)
+// go on working as long as more than half of all computers can talk.
+//
+// YOUR TASK: answer the questions by replacing the wrong constants. Use
+// pencil and paper. The tests compute the real answers.
+//
+// Check it:  ./cppling check happened_before
+// Stuck?     ./cppling hint happened_before
+#pragma once
+
+enum class Relation { unknown, before, after, concurrent };
+
+// Every computer has a Lamport clock that starts at 0, and every event counts.
+// 1: What does C's clock show at c3?
+inline constexpr int answer1 = -1;
+
+// 2: What does A's clock show at a3?
+inline constexpr int answer2 = -1;
+
+// 3: a1 is ... c3?
+inline constexpr Relation answer3 = Relation::unknown;
+
+// 4: a3 is ... c1?
+inline constexpr Relation answer4 = Relation::unknown;
+
+// 5: b2 is ... a3?
+inline constexpr Relation answer5 = Relation::unknown;
+
+// 6: Event x has a smaller Lamport time than y. Does that prove that x
+//    happened before y?
+inline constexpr bool answer6 = true;
+
+// 7: How many computers does a cluster need at least, so that it still has a
+//    majority of all its computers after 2 of them crash?
+inline constexpr int answer7 = -1;
+
+// 8: How many crashes does a cluster of 6 survive?
+inline constexpr int answer8 = -1;
+
+// 9: Data is stored on 5 computers. A write waits until 2 of them have it. How
+//    many must a read ask at least, so that it always meets a new copy?
+inline constexpr int answer9 = -1;
+-- exercises/35_distributed_systems/02_happened_before/happened_before_test.cpp --
+#include "happened_before.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <bit>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+// Replays the picture and records both kinds of clock for every event.
+struct Event {
+    int lamport = 0;
+    std::map<char, int> vector;
+};
+
+std::map<std::string, Event> replay() {
+    const std::vector<std::pair<std::string, std::string>> history{
+        {"a1", ""}, {"a2", ""}, {"c1", ""}, {"c2", ""}, {"b1", "a2"}, {"b2", ""}, {"c3", "b2"}, {"a3", "c2"}};
+    std::map<std::string, Event> events;
+    std::map<char, Event> now;
+    for (const auto& [name, cause] : history) {
+        Event& here = now[name[0]];
+        if (!cause.empty()) {
+            here.lamport = std::max(here.lamport, events[cause].lamport);
+            for (auto [node, count] : events[cause].vector) here.vector[node] = std::max(here.vector[node], count);
+        }
+        ++here.lamport;
+        ++here.vector[name[0]];
+        events[name] = here;
+    }
+    return events;
+}
+
+Relation relation(Event x, Event y) {
+    bool less = false, more = false;
+    for (char node : {'a', 'b', 'c'}) {
+        less |= x.vector[node] < y.vector[node];
+        more |= x.vector[node] > y.vector[node];
+    }
+    return less && more ? Relation::concurrent : less ? Relation::before : Relation::after;
+}
+
+bool majority_left(int computers, int crashed) { return 2 * (computers - crashed) > computers; }
+
+// Tries every group of w writers and every group of r readers.
+bool always_overlap(unsigned n, int w, int r) {
+    for (unsigned writers = 0; writers < (1u << n); ++writers)
+        for (unsigned readers = 0; readers < (1u << n); ++readers)
+            if (std::popcount(writers) == w && std::popcount(readers) == r && (writers & readers) == 0) return false;
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("questions 1 and 2: Lamport clocks") {
+    auto e = replay();
+    CHECK_MESSAGE((answer1 == e["c3"].lamport), "question 1: wrong. Number the events along the longest path that ends in c3.");
+    CHECK_MESSAGE((answer2 == e["a3"].lamport), "question 2: wrong. Which times do A and the message m3 have just before a3?");
+}
+
+TEST_CASE("questions 3 to 6: cause and effect") {
+    auto e = replay();
+    CHECK_MESSAGE((answer3 == relation(e["a1"], e["c3"])), "question 3: wrong. Can you walk from one to the other, only to the right?");
+    CHECK_MESSAGE((answer4 == relation(e["a3"], e["c1"])), "question 4: wrong. Read it as \"a3 is ... c1\", in this direction.");
+    CHECK_MESSAGE((answer5 == relation(e["b2"], e["a3"])), "question 5: wrong. Look for a path in both directions.");
+    bool proof = true;
+    for (auto& [_, x] : e)
+        for (auto& [_2, y] : e)
+            if (x.lamport < y.lamport && relation(x, y) != Relation::before) proof = false;
+    CHECK_MESSAGE((answer6 == proof), "question 6: wrong. Compare your answers to the other questions, or look for a pair of events that contradicts you.");
+}
+
+TEST_CASE("questions 7 to 9: majorities") {
+    int computers = 1;
+    while (!majority_left(computers, 2)) ++computers;
+    CHECK_MESSAGE((answer7 == computers), "question 7: wrong. A majority is MORE than half of all computers, including the crashed ones.");
+    int crashes = 0;
+    while (majority_left(6, crashes + 1)) ++crashes;
+    CHECK_MESSAGE((answer8 == crashes), "question 8: wrong. First work out how many of the 6 make a majority.");
+    int readers = 1;
+    while (!always_overlap(5, 2, readers)) ++readers;
+    CHECK_MESSAGE((answer9 == readers), "question 9: wrong. Imagine that you are unlucky and ask the computers without the new copy first.");
+}
+-- exercises/35_distributed_systems/03_consistent_hashing/consistent_hashing.hpp --
+// consistent_hashing: Adding a server without moving everything
+//
+// A cache is spread over several servers. Which one has the key "user:42"? The
+// obvious answer is hash(key) % number_of_servers. It works, until you add a
+// server: then nearly every key gets another number, so nearly every key is on
+// the wrong server, and the database behind the cache is hit by everything at
+// once. This has taken down real websites.
+//
+// CONSISTENT HASHING fixes it. Think of all hash values as a ring:
+//
+//              0
+//         C  /   \  A         Every server has a place on the ring: the
+//           |     | <- key    hash of its name. A key belongs to the first
+//         B  \   /            server you meet going clockwise (here B,
+//              -              and after the largest value you go on at 0).
+//
+// A new server takes over only the keys between it and the one before it.
+// All others stay where they are. One place per server divides the ring very
+// unevenly, so each server gets many places ("virtual nodes"), for example
+// at the hashes of "A#0", "A#1", "A#2" and so on.
+//
+// Cassandra, DynamoDB, Discord and many load balancers work like this.
+//
+// YOUR TASK: the class below gives correct answers, but it moves far too many
+// keys. Change it to consistent hashing. Keep the public functions, and use
+// the given hash64. The order in which servers were added must not matter,
+// because every client computes the ring on its own.
+//
+// Check it:  ./cppling check consistent_hashing
+// Stuck?     ./cppling hint consistent_hashing
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The same on every computer and in every run, unlike std::hash.
+inline std::uint64_t hash64(std::string_view text) {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (unsigned char c : text) h = (h ^ c) * 0x100000001b3ULL;
+    h = (h ^ (h >> 32)) * 0xd6e8feb86659fd93ULL;  // mix, so similar texts end up far apart
+    h = (h ^ (h >> 32)) * 0xd6e8feb86659fd93ULL;
+    return h ^ (h >> 32);
+}
+
+class ServerMap {
+public:
+    // Adding a server twice changes nothing.
+    void add(const std::string& server) {
+        if (std::ranges::find(servers_, server) == servers_.end()) servers_.push_back(server);
+        std::ranges::sort(servers_);
+    }
+
+    // Removing an unknown server changes nothing.
+    void remove(const std::string& server) {
+        std::erase(servers_, server);
+    }
+
+    // The server for a key, or "" if there are no servers.
+    std::string owner(std::string_view key) const {
+        if (servers_.empty()) return "";
+        return servers_[hash64(key) % servers_.size()];
+    }
+
+private:
+    std::vector<std::string> servers_;
+};
+-- exercises/35_distributed_systems/03_consistent_hashing/consistent_hashing_test.cpp --
+#include "consistent_hashing.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr int key_count = 10'000;
+
+std::string key(int i) { return "user:" + std::to_string(i); }
+
+ServerMap cluster(int size) {
+    ServerMap servers;
+    for (int i = 0; i < size; ++i) servers.add("cache-" + std::to_string(i));
+    return servers;
+}
+
+std::vector<std::string> owners(const ServerMap& servers) {
+    std::vector<std::string> out;
+    for (int i = 0; i < key_count; ++i) out.push_back(servers.owner(key(i)));
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a single server owns everything, and no server owns nothing") {
+    ServerMap servers;
+    CHECK(servers.owner("x") == "");
+    servers.add("only");
+    CHECK(servers.owner("x") == "only");
+    CHECK(servers.owner("") == "only");
+    servers.remove("only");
+    CHECK(servers.owner("x") == "");
+}
+
+TEST_CASE("the load is spread evenly") {
+    const auto servers = cluster(10);
+    std::map<std::string, int> load;
+    for (const auto& owner : owners(servers)) ++load[owner];
+    REQUIRE_MESSAGE(load.size() == 10, "every server should get some keys");
+    for (const auto& [server, count] : load) {
+        CAPTURE(server);
+        CHECK_MESSAGE(count > 600, "the fair share is 1000 keys, this server has only " << count);
+        CHECK_MESSAGE(count < 1400, "the fair share is 1000 keys, this server has " << count);
+    }
+}
+
+TEST_CASE("adding a server moves only the keys that the new server takes over") {
+    auto servers = cluster(10);
+    const auto before = owners(servers);
+    servers.add("cache-new");
+    const auto after = owners(servers);
+    int moved = 0, needless = 0;
+    for (int i = 0; i < key_count; ++i) {
+        if (before[i] == after[i]) continue;
+        ++moved;
+        if (after[i] != "cache-new") ++needless;
+    }
+    CHECK_MESSAGE(needless == 0, needless << " of " << key_count << " keys moved from one old server to another old server. That helps nobody");
+    CHECK_MESSAGE(moved < 1500, moved << " of " << key_count << " keys moved. The new server's share is about 900");
+    CHECK_MESSAGE(moved > 500, "the new server got only " << moved << " keys. Its share is about 900");
+}
+
+TEST_CASE("removing a server moves only its own keys") {
+    auto servers = cluster(10);
+    const auto before = owners(servers);
+    servers.remove("cache-3");
+    const auto after = owners(servers);
+    int needless = 0;
+    std::map<std::string, int> heirs;
+    for (int i = 0; i < key_count; ++i) {
+        CHECK_FALSE(after[i] == "cache-3");
+        if (before[i] == "cache-3")
+            ++heirs[after[i]];
+        else if (before[i] != after[i])
+            ++needless;
+    }
+    CHECK_MESSAGE(needless == 0, needless << " keys moved although their server is still there");
+    CHECK_MESSAGE(heirs.size() >= 7, "the keys of a removed server should be shared by the others, not all fall on " << heirs.size() << " of them");
+}
+
+TEST_CASE("everybody computes the same owners") {
+    ServerMap a, b;
+    for (const auto* name : {"x", "y", "z"}) a.add(name);
+    for (const auto* name : {"z", "x", "gone", "y", "x"}) b.add(name);
+    b.remove("gone");
+    b.remove("never there");
+    CHECK_MESSAGE(owners(a) == owners(b), "the same servers in another order must give the same result");
+    a.add("w");
+    a.remove("w");
+    CHECK_MESSAGE(owners(a) == owners(b), "adding and removing a server must leave no traces");
+}
+-- exercises/35_distributed_systems/04_quorum_store/quorum_store.hpp --
+// quorum_store: Three copies, two answers
+//
+// To survive a broken computer, databases store every value on several
+// REPLICAS. But then: what if one was switched off during a write and now has
+// an old value? Which copy is right?
+//
+// The idea of a QUORUM: with N replicas, a write needs W confirmations and a
+// read needs R answers. If R + W > N, every group of R shares at least one
+// replica with every group of W, so a read always meets the newest value.
+//
+//     N = 3, W = 2, R = 2        write reached:  [new] [new] [old]
+//                                read asked:           [new] [old]  -> new
+//
+// How does the reader know which copy is newest? Every value has a VERSION
+// number. And when a reader notices an old copy, it writes the newest one
+// back. This is READ REPAIR: it heals replicas that missed something.
+//
+// Deleting is a trap: if a replica simply forgets the key, "I don't have it"
+// looks the same as "I missed the write", and the repair brings the key back
+// to life. So a deletion is written like a value, with a version: a tombstone.
+//
+// YOUR TASK: finish QuorumStore. See replica.hpp for what a replica can do.
+//
+//   * The constructor throws std::invalid_argument unless R + W > N, W is more
+//     than half of N (so two writes also overlap), and both are at most N.
+//   * put and erase first find out the newest version from at least R
+//     replicas, then write the next version to ALL replicas that answer. They
+//     return false if fewer than R answered the question (then nothing is
+//     written) or fewer than W confirmed.
+//   * get asks all replicas. With fewer than R answers it reports no_quorum.
+//     It repairs every replica that answered with an old version, and only
+//     those. A deleted key is not_found, but its tombstone is repaired too.
+//
+// Check it:  ./cppling check quorum_store
+// Stuck?     ./cppling hint quorum_store
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "replica.hpp"
+
+enum class ReadError { not_found, no_quorum };
+
+class QuorumStore {
+public:
+    QuorumStore(std::vector<Replica>& replicas, std::size_t write_quorum, std::size_t read_quorum)
+        : replicas_(replicas), w_(write_quorum), r_(read_quorum) {
+        // TODO
+    }
+
+    bool put(const std::string& key, std::string value) {
+        // TODO
+        return false;
+    }
+
+    bool erase(const std::string& key) {
+        // TODO
+        return false;
+    }
+
+    std::expected<std::string, ReadError> get(const std::string& key) {
+        // TODO
+        return std::unexpected(ReadError::no_quorum);
+    }
+
+private:
+    std::vector<Replica>& replicas_;
+    std::size_t w_;
+    std::size_t r_;
+};
+-- exercises/35_distributed_systems/04_quorum_store/quorum_store_test.cpp --
+#include "quorum_store.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string text(const std::expected<std::string, ReadError>& result) {
+    if (result) return "value " + *result;
+    return result.error() == ReadError::not_found ? "not found" : "no quorum";
+}
+
+}  // namespace
+
+TEST_CASE("quorums that don't overlap are refused") {
+    std::vector<Replica> replicas(3);
+    CHECK_NOTHROW(QuorumStore(replicas, 2, 2));
+    CHECK_NOTHROW(QuorumStore(replicas, 3, 1));
+    CHECK_THROWS_AS(QuorumStore(replicas, 2, 1), std::invalid_argument);
+    CHECK_THROWS_AS(QuorumStore(replicas, 1, 3), std::invalid_argument);  // two writes could miss each other
+    CHECK_THROWS_AS(QuorumStore(replicas, 4, 2), std::invalid_argument);
+    CHECK_THROWS_AS(QuorumStore(replicas, 2, 4), std::invalid_argument);
+}
+
+TEST_CASE("values can be stored, replaced and read") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(text(store.get("k")) == "not found");
+    CHECK(store.put("k", "one"));
+    CHECK(text(store.get("k")) == "value one");
+    CHECK(store.put("k", "two"));
+    CHECK(text(store.get("k")) == "value two");
+    CHECK(store.put("empty", ""));
+    CHECK_MESSAGE(text(store.get("empty")) == "value ", "an empty text is a value, not a missing key");
+}
+
+TEST_CASE("one broken replica of three is no problem, two are") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(store.put("k", "one"));
+    replicas[0].up = false;
+    CHECK(text(store.get("k")) == "value one");
+    CHECK(store.put("k", "two"));
+    replicas[1].up = false;
+    CHECK(text(store.get("k")) == "no quorum");
+    CHECK_FALSE_MESSAGE(store.put("k", "three"), "only one of three replicas could confirm this");
+    replicas[1].up = true;
+    CHECK_MESSAGE(text(store.get("k")) == "value two", "the refused write must not have left a value behind");
+}
+
+TEST_CASE("a write that isn't confirmed often enough reports a failure") {
+    std::vector<Replica> replicas(5);
+    QuorumStore store(replicas, 4, 2);
+    CHECK(store.put("k", "one"));
+    replicas[0].up = replicas[1].up = false;
+    CHECK(text(store.get("k")) == "value one");
+    CHECK_FALSE_MESSAGE(store.put("k", "two"), "3 replicas confirmed, but W is 4");
+}
+
+TEST_CASE("a replica that missed a write doesn't confuse readers") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(store.put("k", "old"));
+    replicas[0].up = false;
+    CHECK(store.put("k", "new"));
+    replicas[0].up = true;
+    replicas[2].up = false;
+    CHECK_MESSAGE(text(store.get("k")) == "value new", "replica 0 has version 1 and replica 1 has version 2");
+}
+
+TEST_CASE("reading repairs old copies") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(store.put("k", "old"));
+    replicas[0].up = false;
+    CHECK(store.put("k", "new"));
+    replicas[0].up = true;
+    CHECK(text(store.get("k")) == "value new");
+    const auto copy = replicas[0].read("k");
+    REQUIRE(copy);
+    CHECK_MESSAGE(copy->value.value_or("(deleted)") == "new", "replica 0 was back during the read, so it should have been repaired");
+}
+
+TEST_CASE("healthy replicas are not written to when reading") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(store.put("k", "v"));
+    for (auto& replica : replicas) replica.writes = 0;
+    CHECK(text(store.get("k")) == "value v");
+    CHECK(text(store.get("unknown")) == "not found");
+    int writes = 0;
+    for (auto& replica : replicas) writes += replica.writes;
+    CHECK_MESSAGE(writes == 0, "all copies were equal, so there was nothing to repair");
+}
+
+TEST_CASE("a deleted key doesn't come back from the dead") {
+    std::vector<Replica> replicas(3);
+    QuorumStore store(replicas, 2, 2);
+    CHECK(store.put("k", "v"));
+    replicas[0].up = false;
+    CHECK(store.erase("k"));
+    CHECK(text(store.get("k")) == "not found");
+    replicas[0].up = true;  // it still has the value
+    CHECK(text(store.get("k")) == "not found");
+    replicas[1].up = false;
+    CHECK_MESSAGE(text(store.get("k")) == "not found", "the deletion should have been repaired on replica 0 as well");
+    replicas[2].up = false;
+    const auto copy = replicas[0].read("k");
+    REQUIRE(copy);
+    CHECK_FALSE_MESSAGE(copy->value.has_value(), "replica 0 should have the tombstone");
+    replicas[1].up = replicas[2].up = true;
+    CHECK(store.put("k", "again"));
+    CHECK(text(store.get("k")) == "value again");
+}
+-- exercises/35_distributed_systems/04_quorum_store/replica.hpp --
+// One computer that stores copies. You don't edit this file.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+
+struct Versioned {
+    std::uint64_t version = 0;         // 0: this replica never saw the key
+    std::optional<std::string> value;  // empty: the key was deleted (a "tombstone")
+
+    bool operator==(const Versioned&) const = default;
+};
+
+class Replica {
+public:
+    bool up = true;  // the tests switch replicas off and on. Switched off, a replica keeps its data
+
+    // Both return "nothing" or false if the computer doesn't answer.
+    std::optional<Versioned> read(const std::string& key) {
+        if (!up) return std::nullopt;
+        ++reads;
+        auto it = data_.find(key);
+        return it == data_.end() ? Versioned{} : it->second;
+    }
+
+    // Keeps whichever version is newer, so late and repeated writes are harmless.
+    bool write(const std::string& key, const Versioned& entry) {
+        if (!up) return false;
+        ++writes;
+        auto& mine = data_[key];
+        if (entry.version > mine.version) mine = entry;
+        return true;
+    }
+
+    int reads = 0;
+    int writes = 0;
+
+private:
+    std::map<std::string, Versioned> data_;
+};
+-- exercises/35_distributed_systems/05_fencing_tokens/fencing_tokens.hpp --
+// fencing_tokens: Bug hunt: the lock with two owners
+//
+// Several workers want to change the same file, one at a time. They ask a lock
+// service. A worker can crash while it holds the lock, so the service only
+// gives out a LEASE: a lock that ends by itself after some time.
+//
+// Leases have a famous problem. A worker can be paused (garbage collection, a
+// virtual machine that moves) and not notice that its time is over:
+//
+//     worker 1:  gets lease ---- pause ------------------ writes!   <- too late
+//     worker 2:                      gets lease -- writes
+//
+// Checking the clock before writing doesn't help, because the pause can come
+// right after the check. The cure: every lease has a FENCING TOKEN, a number
+// that is larger than all numbers given out before. Each write brings its
+// token, and the storage refuses a token that is smaller than the largest one
+// it has seen. In etcd and ZooKeeper such numbers are built in.
+//
+// These reports came in from production:
+//
+//   1. "Worker 1 woke up after a long pause and overwrote the newer data."
+//   2. "Two workers got a lease with the same token."
+//   3. "Worker 1 extended a lease that it had lost to worker 2 long ago."
+//   4. "Worker 1 cleaned up after itself, and worker 2 lost its lock."
+//
+// YOUR TASK: find and fix the bugs behind the reports. Don't change the public
+// functions. The time is a parameter, so you don't need a real clock.
+//
+// Check it:  ./cppling check fencing_tokens
+// Stuck?     ./cppling hint fencing_tokens
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+
+using Time = std::int64_t;  // milliseconds
+
+struct Lease {
+    std::string owner;
+    std::uint64_t token = 0;
+    Time ends = 0;  // the lease is over from this moment on
+};
+
+class LockService {
+public:
+    explicit LockService(Time duration) : duration_(duration) {}
+
+    // A new lease, or nothing if somebody (even the same worker) has one.
+    std::optional<Lease> acquire(const std::string& worker, Time now) {
+        if (current_ && now < current_->ends) return std::nullopt;
+        const std::uint64_t token = current_ ? current_->token : ++last_token_;
+        current_ = Lease{worker, token, now + duration_};
+        return current_;
+    }
+
+    // Extends a lease, so that it ends `duration` from now. Only possible while it is valid.
+    bool renew(Lease& lease, Time now) {
+        if (!current_ || lease.ends < current_->ends - duration_) return false;
+        current_->ends = now + duration_;
+        lease.ends = current_->ends;
+        return true;
+    }
+
+    // Gives the lock back early. Does nothing if this lease is no longer the current one.
+    void release(const Lease& lease) {
+        if (current_ && lease.token != 0) current_.reset();
+    }
+
+private:
+    Time duration_;
+    std::uint64_t last_token_ = 0;
+    std::optional<Lease> current_;
+};
+
+class Storage {
+public:
+    // Returns false if the write is refused.
+    bool write(const std::string& file, std::string data, std::uint64_t token) {
+        auto& entry = files_[file];
+        if (token < entry.token) return false;
+        entry.data = std::move(data);
+        return true;
+    }
+
+    std::string read(const std::string& file) const {
+        auto it = files_.find(file);
+        return it == files_.end() ? "" : it->second.data;
+    }
+
+private:
+    struct Entry {
+        std::string data;
+        std::uint64_t token = 0;
+    };
+    std::map<std::string, Entry> files_;
+};
+-- exercises/35_distributed_systems/05_fencing_tokens/fencing_tokens_test.cpp --
+#include "fencing_tokens.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("only one worker has the lock at a time") {
+    LockService locks(100);
+    const auto lease = locks.acquire("w1", 0);
+    REQUIRE(lease);
+    CHECK(lease->owner == "w1");
+    CHECK(lease->ends == 100);
+    CHECK_FALSE(locks.acquire("w2", 50));
+    CHECK_FALSE(locks.acquire("w1", 99));
+    CHECK_MESSAGE(locks.acquire("w2", 100), "the first lease is over at 100");
+}
+
+TEST_CASE("every lease has a larger token than all before") {
+    LockService locks(100);
+    const auto a = locks.acquire("w1", 0);
+    REQUIRE(a);
+    const auto b = locks.acquire("w2", 200);  // the first one ran out
+    REQUIRE(b);
+    CHECK_MESSAGE(b->token > a->token, "the lease of w1 ran out, then w2 got a new one");
+    locks.release(*b);
+    const auto c = locks.acquire("w1", 210);  // the second one was given back
+    REQUIRE(c);
+    CHECK_MESSAGE(c->token > b->token, "w2 gave its lease back, then w1 got a new one");
+    const auto d = locks.acquire("w1", 500);
+    REQUIRE(d);
+    CHECK_MESSAGE(d->token > c->token, "a new lease for the same worker is still a new lease");
+}
+
+TEST_CASE("a valid lease can be extended") {
+    LockService locks(100);
+    auto lease = locks.acquire("w1", 0);
+    REQUIRE(lease);
+    CHECK(locks.renew(*lease, 60));
+    CHECK(lease->ends == 160);
+    CHECK_FALSE_MESSAGE(locks.acquire("w2", 150), "w1 extended its lease until 160");
+    CHECK(locks.renew(*lease, 159));
+    CHECK(lease->ends == 259);
+}
+
+TEST_CASE("a lease that is over can't be extended") {
+    LockService locks(100);
+    auto lease = locks.acquire("w1", 0);
+    REQUIRE(lease);
+    CHECK_FALSE_MESSAGE(locks.renew(*lease, 100), "it was over at 100, even if nobody else wanted the lock");
+    auto other = locks.acquire("w2", 120);
+    REQUIRE(other);
+    CHECK_FALSE_MESSAGE(locks.renew(*lease, 130), "the lock belongs to w2 now");
+    CHECK_FALSE_MESSAGE(locks.acquire("w3", 219), "w2 has the lock until 220");
+}
+
+TEST_CASE("an old lease of the same worker can't extend the new one") {
+    LockService locks(100);
+    auto old = locks.acquire("w1", 0);
+    REQUIRE(old);
+    auto current = locks.acquire("w1", 100);
+    REQUIRE(current);
+    CHECK_FALSE_MESSAGE(locks.renew(*old, 150), "w1 has another lease now, this one is history");
+    CHECK(locks.renew(*current, 150));
+}
+
+TEST_CASE("giving back an old lease doesn't take the lock away from its new owner") {
+    LockService locks(100);
+    const auto old = locks.acquire("w1", 0);
+    REQUIRE(old);
+    const auto current = locks.acquire("w2", 150);
+    REQUIRE(current);
+    locks.release(*old);
+    CHECK_FALSE_MESSAGE(locks.acquire("w3", 160), "w2 still has a valid lease");
+    locks.release(*current);
+    CHECK_MESSAGE(locks.acquire("w3", 170), "w2 gave the lock back");
+}
+
+TEST_CASE("the storage refuses a worker that slept through the end of its lease") {
+    LockService locks(100);
+    Storage storage;
+    const auto a = locks.acquire("w1", 0);
+    REQUIRE(a);
+    CHECK(storage.write("report", "draft of w1", a->token));
+    // w1 is paused here, for a long time
+    const auto b = locks.acquire("w2", 500);
+    REQUIRE(b);
+    CHECK(storage.write("report", "final version of w2", b->token));
+    // w1 wakes up and goes on where it stopped
+    CHECK_FALSE(storage.write("report", "draft of w1, page 2", a->token));
+    CHECK(storage.read("report") == "final version of w2");
+    CHECK_FALSE_MESSAGE(storage.write("appendix", "from w1", a->token), "one lock protects all files, so w1 may not touch this one either");
+    CHECK(storage.read("appendix") == "");
+    CHECK_MESSAGE(storage.write("report", "final version, typo fixed", b->token), "the owner may write as often as it likes");
+}
+-- exercises/35_distributed_systems/06_gossip_members/gossip_members.hpp --
+// gossip_members: Rumours that find broken computers
+//
+// A cluster has 1000 computers. Each wants to know which others are alive. If
+// everybody asks everybody, that's a million messages per round. A central
+// list is one more thing that can break. GOSSIP is the third way: every
+// second, tell what you know to a few random others. As with rumours, news
+// reaches everybody after about log(n) rounds, and no single loss matters.
+//
+//     round 1:  A tells B           2 know
+//     round 2:  A->C, B->D          4 know
+//     round 3:  ...                 8 know
+//
+// What is told? For every member a HEARTBEAT: a counter that only the member
+// itself increases. If you see a counter grow, directly or through others,
+// that member is alive. If it hasn't grown for a while, it's suspicious.
+// Don't send times: every computer has its own clock.
+//
+// After a restart the counter begins at 0 again, and nobody would believe it.
+// So each start has a GENERATION number (often the time of the start). A
+// larger generation always wins, whatever the counters say. `Beat` below
+// compares in this way.
+//
+// Cassandra, Consul and Redis Cluster find dead members like this.
+//
+// YOUR TASK: finish Member. All of them run on the simulated network in
+// sim.hpp, which loses messages and can be cut in two.
+//
+//   * join: remember a computer you may gossip with, although nothing is
+//     known about it yet. It isn't alive before you have heard its beat.
+//   * tick, called every 100 ms: increase your own heartbeat, then send
+//     everything you know to `fanout` different random members (never to
+//     yourself; to all of them if there are fewer). Also choose members that
+//     seem dead. Otherwise a network that was cut in two never grows together.
+//   * receive: for each entry keep the newer beat. Note the time on YOUR
+//     clock when an entry becomes newer, and only then.
+//   * alive: yourself, and everyone whose beat became newer at most
+//     `suspect_after` ms ago.
+//
+// Check it:  ./cppling check gossip_members
+// Stuck?     ./cppling hint gossip_members
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "sim.hpp"
+
+struct Beat {
+    std::int64_t generation = -1;  // -1: never heard anything
+    std::uint64_t counter = 0;
+
+    auto operator<=>(const Beat&) const = default;  // generation first, then counter
+};
+
+using Rumours = std::map<int, Beat>;  // member -> its newest known beat
+
+struct GossipConfig {
+    std::size_t fanout = 2;
+    sim::Time suspect_after = 2000;
+};
+
+class Member {
+public:
+    Member(int id, std::int64_t generation, GossipConfig config, sim::Network<Rumours>& network)
+        : id_(id), config_(config), network_(network) {
+        // TODO: what do you know about yourself?
+    }
+
+    void join(int other) {
+        // TODO
+    }
+
+    void tick() {
+        // TODO: network_.random() gives you random numbers, network_.send() sends
+    }
+
+    void receive(const Rumours& rumours) {
+        // TODO
+    }
+
+    std::set<int> alive() const {
+        // TODO
+        return {};
+    }
+
+private:
+    int id_;
+    GossipConfig config_;
+    sim::Network<Rumours>& network_;
+};
+-- exercises/35_distributed_systems/06_gossip_members/gossip_members_test.cpp --
+#include "gossip_members.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <memory>
+#include <set>
+#include <string>
+
+namespace {
+
+struct Cluster {
+    sim::Network<Rumours> network;
+    GossipConfig config;
+    std::map<int, std::unique_ptr<Member>> members;
+
+    explicit Cluster(std::uint64_t seed, GossipConfig c = {}) : network(seed), config(c) {
+        network.every(100, [this] {
+            for (auto& [_, member] : members) member->tick();
+        });
+    }
+    // Everybody knows only member 0 in the beginning.
+    void start(int id, std::int64_t generation) {
+        members[id] = std::make_unique<Member>(id, generation, config, network);
+        network.attach(id, [this, id](int, const Rumours& rumours) { members.at(id)->receive(rumours); });
+        if (id != 0) members[id]->join(0);
+    }
+    void crash(int id) {
+        network.detach(id);
+        members.erase(id);
+    }
+    // How many members have exactly this opinion?
+    int agree(const std::set<int>& expected) {
+        return static_cast<int>(std::ranges::count_if(members, [&](auto& m) { return m.second->alive() == expected; }));
+    }
+};
+
+std::set<int> range(int from, int to) {
+    std::set<int> out;
+    for (int i = from; i < to; ++i) out.insert(i);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a member that is alone knows itself") {
+    Cluster c(1);
+    c.start(0, 1);
+    CHECK(c.members[0]->alive() == std::set{0});
+    c.network.run_for(5000);
+    CHECK(c.members[0]->alive() == std::set{0});
+    CHECK_MESSAGE(c.network.sent() == 0, "there is nobody to talk to");
+}
+
+TEST_CASE("a member that was never heard of isn't alive") {
+    Cluster c(1);
+    c.start(1, 1);  // it was told about member 0, which never started
+    c.network.run_for(1000);
+    CHECK(c.members[1]->alive() == std::set{1});
+}
+
+TEST_CASE("each tick sends to `fanout` different members") {
+    sim::Network<Rumours> network(5);
+    Member member(0, 1, {.fanout = 3}, network);
+    std::map<int, int> received;
+    for (int i = 1; i <= 5; ++i) {
+        member.join(i);
+        network.attach(i, [&received, i](int, const Rumours& rumours) {
+            ++received[i];
+            CHECK_MESSAGE(rumours.contains(0), "a member should also tell about itself");
+        });
+    }
+    network.attach(0, [](int, const Rumours&) { FAIL_CHECK("a member sent a message to itself"); });
+    member.tick();
+    network.run_for(100);
+    CHECK_MESSAGE(received.size() == 3, "3 different members should have got a message");
+    for (int i = 0; i < 100; ++i) member.tick();
+    network.run_for(100);
+    CHECK_MESSAGE(network.sent() == 303, "101 ticks with 3 messages each");
+    for (int i = 1; i <= 5; ++i) CHECK_MESSAGE(received[i] > 30, "the choice should be random, member " << i << " got only " << received[i] << " of 303 messages");
+}
+
+TEST_CASE("20 members find each other through one of them") {
+    Cluster c(2);
+    for (int i = 0; i < 20; ++i) c.start(i, 1);
+    c.network.run_for(3000);
+    CHECK_MESSAGE(c.agree(range(0, 20)) == 20, "after 3 seconds all 20 should know all 20");
+}
+
+TEST_CASE("a crashed member is noticed by everybody, and only that one") {
+    Cluster c(3);
+    for (int i = 0; i < 20; ++i) c.start(i, 1);
+    c.network.run_for(3000);
+    c.crash(7);
+    c.network.run_for(5000);
+    auto rest = range(0, 20);
+    rest.erase(7);
+    CHECK_MESSAGE(c.agree(rest) == 19, "5 seconds after the crash. If 7 is still alive for somebody: is its entry renewed by rumours that contain nothing new?");
+}
+
+TEST_CASE("lost and repeated messages don't make healthy members look dead") {
+    Cluster c(4);
+    c.network.loss = 0.2;
+    c.network.duplicates = 0.2;
+    for (int i = 0; i < 12; ++i) c.start(i, 1);
+    c.network.run_for(3000);
+    for (int second = 0; second < 20; ++second) {
+        c.network.run_for(1000);
+        CAPTURE(second);
+        CHECK(c.agree(range(0, 12)) == 12);
+    }
+}
+
+TEST_CASE("a member that restarts is believed at once") {
+    Cluster c(5);
+    for (int i = 0; i < 8; ++i) c.start(i, 1);
+    c.network.run_for(30'000);  // its counter is about 300 now
+    c.crash(4);
+    c.network.run_for(5000);
+    CHECK_FALSE(c.members[0]->alive().contains(4));
+    c.start(4, 2);  // its counter begins at 0 again, but the generation is newer
+    c.network.run_for(2000);
+    CHECK_MESSAGE(c.agree(range(0, 8)) == 8, "2 seconds after the restart");
+}
+
+TEST_CASE("a cut network splits the cluster, and it grows together again") {
+    Cluster c(6);
+    for (int i = 0; i < 10; ++i) c.start(i, 1);
+    c.network.run_for(3000);
+    c.network.partition({range(0, 4), range(4, 10)});
+    c.network.run_for(6000);
+    CHECK_MESSAGE(c.agree(range(0, 4)) == 4, "0 to 3 can only reach each other");
+    CHECK_MESSAGE(c.agree(range(4, 10)) == 6, "4 to 9 can only reach each other");
+    c.network.run_for(60'000);
+    c.network.heal();
+    c.network.run_for(3000);
+    CHECK_MESSAGE(c.agree(range(0, 10)) == 10, "the network works again. Does anybody still talk to members that seemed dead?");
+}
+-- exercises/35_distributed_systems/06_gossip_members/sim.hpp --
+// A whole network inside one thread. You don't edit this file, but do read it.
+//
+// Real networks are slow, lose messages, deliver them twice and in the wrong
+// order. This one does all of that too, with one difference: time is a number
+// and chance comes from a seed, so every run is the same. A bug that shows up
+// with seed 17 shows up every time you use seed 17. Real databases such as
+// FoundationDB and TigerBeetle are tested in exactly this way.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace sim {
+
+using Time = std::int64_t;  // milliseconds since the start of the simulation
+
+// The splitmix64 generator. The ones in <random> would do, but the
+// distributions there give different numbers on different platforms.
+class Random {
+public:
+    explicit Random(std::uint64_t seed) : state_(seed) {}
+
+    std::uint64_t next() {
+        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    // A number from low to high, both included.
+    std::int64_t between(std::int64_t low, std::int64_t high) {
+        return low + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(high - low + 1));
+    }
+    bool chance(double probability) { return static_cast<double>(next() >> 11) * 0x1.0p-53 < probability; }
+
+private:
+    std::uint64_t state_;
+};
+
+template <class Message>
+class Network {
+public:
+    using Handler = std::function<void(int from, const Message& message)>;
+
+    Time min_delay = 1;  // each message takes a random time in this range,
+    Time max_delay = 10; // so a later one can overtake an earlier one
+    double loss = 0;       // how often a message disappears
+    double duplicates = 0; // how often a message arrives twice
+
+    explicit Network(std::uint64_t seed) : random_(seed) {}
+
+    Time now() const { return now_; }
+    Random& random() { return random_; }
+    int sent() const { return sent_; }
+
+    // Messages to `node` go to this function from now on.
+    void attach(int node, Handler handler) { handlers_[node] = std::move(handler); }
+    // A crashed computer: whatever arrives for it is lost.
+    void detach(int node) { handlers_.erase(node); }
+
+    void send(int from, int to, Message message) {
+        ++sent_;
+        if (random_.chance(loss)) return;
+        const int copies = random_.chance(duplicates) ? 2 : 1;
+        for (int i = 0; i < copies; ++i)
+            after(random_.between(min_delay, max_delay), [this, from, to, message] {
+                if (!connected(from, to)) return;
+                if (auto it = handlers_.find(to); it != handlers_.end()) {
+                    Handler handler = it->second;  // a copy: it may detach itself
+                    handler(from, message);
+                }
+            });
+    }
+
+    // Calls `action` once, `delay` milliseconds from now.
+    void after(Time delay, std::function<void()> action) {
+        events_.emplace(std::pair(now_ + delay, order_++), std::move(action));
+    }
+
+    // Calls `action` every `interval` milliseconds, for ever.
+    void every(Time interval, std::function<void()> action) {
+        after(interval, [this, interval, action] {
+            action();
+            every(interval, action);
+        });
+    }
+
+    // Lets time pass, and with it everything that is planned for that time.
+    void run_for(Time duration) {
+        const Time end = now_ + duration;
+        while (!events_.empty() && events_.begin()->first.first <= end) {
+            auto event = events_.extract(events_.begin());
+            now_ = event.key().first;
+            event.mapped()();
+        }
+        now_ = end;
+    }
+
+    // Cuts the network: only nodes in the same group can talk. Nodes that are
+    // in no group are on their own.
+    void partition(const std::vector<std::set<int>>& groups) {
+        group_.clear();
+        int number = 1;
+        for (const auto& group : groups) {
+            for (int node : group) group_[node] = number;
+            ++number;
+        }
+        cut_ = true;
+    }
+    void heal() { cut_ = false; }
+
+    bool connected(int a, int b) const {
+        if (!cut_ || a == b) return true;
+        auto x = group_.find(a), y = group_.find(b);
+        return x != group_.end() && y != group_.end() && x->second == y->second;
+    }
+
+private:
+    Random random_;
+    Time now_ = 0;
+    std::uint64_t order_ = 0;  // events at the same time happen in this order
+    int sent_ = 0;
+    bool cut_ = false;
+    std::map<int, int> group_;
+    std::map<int, Handler> handlers_;
+    std::map<std::pair<Time, std::uint64_t>, std::function<void()>> events_;
+};
+
+}  // namespace sim
+-- exercises/35_distributed_systems/07_crdt_laws/crdt.hpp --
+// Four data types that can be changed on many devices at the same time and
+// always merge without conflicts. You don't edit this file, you test it.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+
+// Counts up. One number per device, and only that device changes it.
+class GrowCounter {
+public:
+    void add(const std::string& device, std::uint64_t amount = 1) { counts_[device] += amount; }
+
+    std::uint64_t value() const {
+        std::uint64_t sum = 0;
+        for (const auto& [device, count] : counts_) sum += count;
+        return sum;
+    }
+
+    void merge(const GrowCounter& other) {
+        for (const auto& [device, count] : other.counts_) counts_[device] = std::max(counts_[device], count);
+    }
+
+private:
+    std::map<std::string, std::uint64_t> counts_;
+};
+
+// Counts up and down: two counters that only grow.
+class Counter {
+public:
+    void add(const std::string& device, std::int64_t amount) {
+        if (amount >= 0)
+            up_.add(device, static_cast<std::uint64_t>(amount));
+        else
+            down_.add(device, static_cast<std::uint64_t>(-amount));
+    }
+
+    std::int64_t value() const { return static_cast<std::int64_t>(up_.value()) - static_cast<std::int64_t>(down_.value()); }
+
+    void merge(const Counter& other) {
+        up_.merge(other.up_);
+        down_.merge(other.down_);
+    }
+
+private:
+    GrowCounter up_, down_;
+};
+
+// One value; the last writer wins. If two devices write at the same time, the
+// device with the larger name wins, so that everybody agrees.
+class Register {
+public:
+    void set(std::string value, std::int64_t time, const std::string& device) {
+        const std::pair stamp(time, device);
+        if (stamp > stamp_) {
+            stamp_ = stamp;
+            value_ = std::move(value);
+        }
+    }
+
+    const std::string& value() const { return value_; }
+
+    void merge(const Register& other) { set(other.value_, other.stamp_.first, other.stamp_.second); }
+
+private:
+    std::pair<std::int64_t, std::string> stamp_{-1, ""};
+    std::string value_;
+};
+
+// A set. Every add gets its own mark, and remove deletes only the marks that
+// this device has seen. So if one device removes an item while another one adds
+// it again, the item stays: "add wins".
+class ItemSet {
+public:
+    void add(const std::string& item, const std::string& device) {
+        marks_[item].insert(device + ":" + std::to_string(++clock_[device]));
+    }
+
+    void remove(const std::string& item) {
+        for (const auto& mark : marks_[item]) removed_.insert(mark);
+        marks_.erase(item);
+    }
+
+    bool contains(const std::string& item) const { return marks_.contains(item); }
+
+    std::set<std::string> items() const {
+        std::set<std::string> out;
+        for (const auto& [item, marks] : marks_) out.insert(item);
+        return out;
+    }
+
+    void merge(const ItemSet& other) {
+        removed_.insert(other.removed_.begin(), other.removed_.end());
+        for (const auto& [item, marks] : other.marks_) marks_[item].insert(marks.begin(), marks.end());
+        for (const auto& [device, count] : other.clock_) clock_[device] = std::max(clock_[device], count);
+        std::erase_if(marks_, [this](auto& entry) {
+            std::erase_if(entry.second, [this](const std::string& mark) { return removed_.contains(mark); });
+            return entry.second.empty();
+        });
+    }
+
+private:
+    std::map<std::string, std::set<std::string>> marks_;
+    std::set<std::string> removed_;
+    std::map<std::string, std::uint64_t> clock_;
+};
+-- exercises/35_distributed_systems/07_crdt_laws/crdt_laws_test.cpp --
+// crdt_laws: Data that merges itself
+//
+// Your notes app works on the phone and on the laptop, also without internet.
+// Later both sync. Who wins? With a CRDT (conflict-free replicated data type)
+// that question never comes up: the type has a merge function with which all
+// copies end up equal, whatever happened. Figma, Apple Notes and Redis
+// Enterprise use such types.
+//
+// The magic lies in three laws. A network delivers messages in any order,
+// and sometimes twice, so merging must not care:
+//
+//     order:       a merge b            ==  b merge a
+//     grouping:    (a merge b) merge c  ==  a merge (b merge c)
+//     repetition:  a merge b merge b    ==  a merge b
+//
+// crdt.hpp has four such types: GrowCounter, Counter, Register and ItemSet.
+// The code is correct. But somebody will "simplify" it one day.
+//
+// YOUR TASK: write tests that catch that. The check runs your tests against
+// the correct code, where they must pass, and then against several versions
+// with a planted bug. Each of those must make at least one test fail. One
+// weak test is already there. Don't change crdt.hpp.
+//
+// Check it:  ./cppling check crdt_laws
+// Stuck?     ./cppling hint crdt_laws
+#include "crdt.hpp"
+
+#include <doctest/doctest.h>
+
+#include <set>
+#include <string>
+
+TEST_CASE("a counter counts") {
+    GrowCounter c;
+    c.add("phone");
+    c.add("phone", 2);
+    CHECK(c.value() == 3);
+}
+
+// TODO: more tests. For each type ask: what happens if two copies change at
+// the same time, and what happens if the same copy is merged twice?
+-- exercises/35_distributed_systems/08_saga_journal/saga_journal.hpp --
+// saga_journal: Undoing a trip that was half booked
+//
+// Booking a trip means three calls to three companies: hotel, flight, car. In
+// one database you would use a transaction. Across companies there is none. If
+// there's no car, the hotel and the flight are already booked.
+//
+// A SAGA gives every step an opposite, its COMPENSATION. If a step fails, the
+// steps that are done are undone, the last one first:
+//
+//     book hotel -> book flight -> rent car FAILS
+//     cancel hotel <- cancel flight <-
+//
+// And if the program that does all this crashes in the middle? It keeps a
+// JOURNAL on disk. After a restart it reads the journal and goes on. It can
+// crash between doing something and writing it down, so a step may run twice.
+// That's unavoidable, so all steps must be IDEMPOTENT: doing them twice has
+// the same effect as doing them once. Temporal and AWS Step Functions are
+// built around this idea.
+//
+// YOUR TASK: write run_saga. It is called at the start, and called again with
+// the same journal after every crash, until it returns.
+//
+//   * Write "start NAME" BEFORE an action and "done NAME" after it succeeds.
+//     If an action returns false, write "failed NAME".
+//   * After a failure, compensate the steps that are done, the last one first,
+//     and write "undone NAME" after each. The failed step had no effect.
+//   * A step with "start" but nothing after it: the program crashed, and
+//     nobody knows whether the action happened. Run the action again.
+//   * Never run an action again that is "done", nor a compensation that is
+//     "undone". Never go forward again once something has failed.
+//   * A compensation that returns false is tried again, up to 5 times in one
+//     run. If it still fails, throw std::runtime_error: a human must look.
+//   * Return true if all steps are done, false if all was undone.
+//
+// Any call, also journal.write, may throw a Crash. Don't catch it.
+//
+// Check it:  ./cppling check saga_journal
+// Stuck?     ./cppling hint saga_journal
+#pragma once
+
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+struct Step {
+    std::string name;
+    std::function<bool()> action;
+    std::function<bool()> compensate;
+};
+
+// Survives crashes: a line that was written is there after a restart.
+class Journal {
+public:
+    virtual ~Journal() = default;
+    virtual void write(const std::string& line) = 0;
+
+    bool contains(const std::string& line) const {
+        for (const auto& l : lines)
+            if (l == line) return true;
+        return false;
+    }
+
+    std::vector<std::string> lines;
+};
+
+inline bool run_saga(const std::vector<Step>& steps, Journal& journal) {
+    // TODO
+    return false;
+}
+-- exercises/35_distributed_systems/08_saga_journal/saga_journal_test.cpp --
+#include "saga_journal.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Crash {};
+
+// Pulls the plug before or after a certain operation.
+struct Plug {
+    int countdown = -1;
+    void point() {
+        if (countdown >= 0 && countdown-- == 0) throw Crash{};
+    }
+};
+
+struct Disk : Journal {
+    Plug* plug = nullptr;
+    void write(const std::string& line) override {
+        if (plug) plug->point();
+        lines.push_back(line);
+        if (plug) plug->point();
+    }
+};
+
+struct World {
+    Plug plug;
+    Disk journal;
+    std::set<std::string> booked;
+    std::vector<std::string> calls;
+    std::set<std::string> impossible;       // these actions fail
+    std::map<std::string, int> stubborn;    // these compensations fail so often
+
+    World() { journal.plug = &plug; }
+
+    Step step(const std::string& name) {
+        return {name,
+                [this, name] {
+                    plug.point();
+                    calls.push_back("book " + name);
+                    if (impossible.contains(name)) return false;
+                    booked.insert(name);
+                    plug.point();
+                    return true;
+                },
+                [this, name] {
+                    plug.point();
+                    calls.push_back("cancel " + name);
+                    if (stubborn[name] > 0) {
+                        --stubborn[name];
+                        return false;
+                    }
+                    booked.erase(name);
+                    plug.point();
+                    return true;
+                }};
+    }
+    std::vector<Step> trip() { return {step("hotel"), step("flight"), step("car")}; }
+};
+
+std::string join(const std::vector<std::string>& lines) {
+    std::string out;
+    for (const auto& line : lines) out += (out.empty() ? "" : ", ") + line;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("if everything works, all steps run in order") {
+    World w;
+    CHECK(run_saga(w.trip(), w.journal));
+    CHECK(join(w.calls) == "book hotel, book flight, book car");
+    CHECK(join(w.journal.lines) == "start hotel, done hotel, start flight, done flight, start car, done car");
+}
+
+TEST_CASE("a saga without steps succeeds") {
+    World w;
+    CHECK(run_saga({}, w.journal));
+}
+
+TEST_CASE("after a failure the finished steps are undone, the last one first") {
+    World w;
+    w.impossible = {"car"};
+    CHECK_FALSE(run_saga(w.trip(), w.journal));
+    CHECK(join(w.calls) == "book hotel, book flight, book car, cancel flight, cancel hotel");
+    CHECK(w.booked.empty());
+    CHECK(join(w.journal.lines) ==
+          "start hotel, done hotel, start flight, done flight, start car, failed car, undone flight, undone hotel");
+}
+
+TEST_CASE("if the first step fails, there is nothing to undo") {
+    World w;
+    w.impossible = {"hotel"};
+    CHECK_FALSE(run_saga(w.trip(), w.journal));
+    CHECK(join(w.calls) == "book hotel");
+}
+
+TEST_CASE("a compensation is tried again until it works") {
+    World w;
+    w.impossible = {"car"};
+    w.stubborn["flight"] = 4;
+    CHECK_FALSE(run_saga(w.trip(), w.journal));
+    CHECK(w.booked.empty());
+}
+
+TEST_CASE("a compensation that never works needs a human") {
+    World w;
+    w.impossible = {"car"};
+    w.stubborn["flight"] = 5;
+    CHECK_THROWS_AS(run_saga(w.trip(), w.journal), std::runtime_error);
+    CHECK_FALSE(w.journal.contains("undone flight"));
+    CHECK_MESSAGE(w.calls.size() == 3 + 5, "3 bookings and 5 attempts to cancel the flight, but got: " << join(w.calls));
+    CHECK_FALSE_MESSAGE(run_saga(w.trip(), w.journal), "somebody fixed the airline, and the saga is started again");
+    CHECK(w.booked.empty());
+}
+
+TEST_CASE("a finished saga does nothing when it is run again") {
+    for (bool possible : {true, false}) {
+        CAPTURE(possible);
+        World w;
+        if (!possible) w.impossible = {"flight"};
+        CHECK(run_saga(w.trip(), w.journal) == possible);
+        w.calls.clear();
+        const auto lines = w.journal.lines;
+        CHECK(run_saga(w.trip(), w.journal) == possible);
+        CHECK_MESSAGE(w.calls.empty(), "called again: " << join(w.calls));
+        CHECK(w.journal.lines == lines);
+    }
+}
+
+TEST_CASE("it never goes forward again after a failure, even if the step would work now") {
+    World w;
+    w.journal.lines = {"start hotel", "done hotel", "start flight", "failed flight"};
+    w.booked = {"hotel"};
+    CHECK_FALSE(run_saga(w.trip(), w.journal));
+    CHECK(join(w.calls) == "cancel hotel");
+}
+
+TEST_CASE("a crash at any moment leaves all or nothing") {
+    for (const std::string impossible : {"", "hotel", "flight", "car"}) {
+        for (int moment = 0;; ++moment) {
+            CAPTURE(impossible);
+            CAPTURE(moment);
+            World w;
+            if (!impossible.empty()) w.impossible = {impossible};
+            w.plug.countdown = moment;
+            bool crashed = false;
+            std::optional<bool> result;
+            while (!result) {
+                try {
+                    result = run_saga(w.trip(), w.journal);
+                } catch (const Crash&) {
+                    REQUIRE_MESSAGE(!crashed, "the plug is pulled only once");
+                    crashed = true;
+                    for (const auto& name : w.booked)
+                        CHECK_MESSAGE(w.journal.contains("start " + name), name << " is booked, but the journal knows nothing about it");
+                }
+            }
+            CHECK(*result == impossible.empty());
+            CHECK_MESSAGE(w.booked.size() == (impossible.empty() ? 3 : 0), "booked at the end: " << w.booked.size());
+            std::map<std::string, int> count;
+            for (const auto& call : w.calls) ++count[call];
+            int repeated = 0;
+            for (const auto& [call, times] : count) repeated += times - 1;
+            CHECK_MESSAGE(repeated <= 1, "one crash can make one call necessary again, not more. Calls: " << join(w.calls));
+            if (!crashed) break;  // the moment is after the end
+        }
+    }
+}
+-- exercises/35_distributed_systems/09_two_phase_commit/sim.hpp --
+// A whole network inside one thread. You don't edit this file, but do read it.
+//
+// Real networks are slow, lose messages, deliver them twice and in the wrong
+// order. This one does all of that too, with one difference: time is a number
+// and chance comes from a seed, so every run is the same. A bug that shows up
+// with seed 17 shows up every time you use seed 17. Real databases such as
+// FoundationDB and TigerBeetle are tested in exactly this way.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace sim {
+
+using Time = std::int64_t;  // milliseconds since the start of the simulation
+
+// The splitmix64 generator. The ones in <random> would do, but the
+// distributions there give different numbers on different platforms.
+class Random {
+public:
+    explicit Random(std::uint64_t seed) : state_(seed) {}
+
+    std::uint64_t next() {
+        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    // A number from low to high, both included.
+    std::int64_t between(std::int64_t low, std::int64_t high) {
+        return low + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(high - low + 1));
+    }
+    bool chance(double probability) { return static_cast<double>(next() >> 11) * 0x1.0p-53 < probability; }
+
+private:
+    std::uint64_t state_;
+};
+
+template <class Message>
+class Network {
+public:
+    using Handler = std::function<void(int from, const Message& message)>;
+
+    Time min_delay = 1;  // each message takes a random time in this range,
+    Time max_delay = 10; // so a later one can overtake an earlier one
+    double loss = 0;       // how often a message disappears
+    double duplicates = 0; // how often a message arrives twice
+
+    explicit Network(std::uint64_t seed) : random_(seed) {}
+
+    Time now() const { return now_; }
+    Random& random() { return random_; }
+    int sent() const { return sent_; }
+
+    // Messages to `node` go to this function from now on.
+    void attach(int node, Handler handler) { handlers_[node] = std::move(handler); }
+    // A crashed computer: whatever arrives for it is lost.
+    void detach(int node) { handlers_.erase(node); }
+
+    void send(int from, int to, Message message) {
+        ++sent_;
+        if (random_.chance(loss)) return;
+        const int copies = random_.chance(duplicates) ? 2 : 1;
+        for (int i = 0; i < copies; ++i)
+            after(random_.between(min_delay, max_delay), [this, from, to, message] {
+                if (!connected(from, to)) return;
+                if (auto it = handlers_.find(to); it != handlers_.end()) {
+                    Handler handler = it->second;  // a copy: it may detach itself
+                    handler(from, message);
+                }
+            });
+    }
+
+    // Calls `action` once, `delay` milliseconds from now.
+    void after(Time delay, std::function<void()> action) {
+        events_.emplace(std::pair(now_ + delay, order_++), std::move(action));
+    }
+
+    // Calls `action` every `interval` milliseconds, for ever.
+    void every(Time interval, std::function<void()> action) {
+        after(interval, [this, interval, action] {
+            action();
+            every(interval, action);
+        });
+    }
+
+    // Lets time pass, and with it everything that is planned for that time.
+    void run_for(Time duration) {
+        const Time end = now_ + duration;
+        while (!events_.empty() && events_.begin()->first.first <= end) {
+            auto event = events_.extract(events_.begin());
+            now_ = event.key().first;
+            event.mapped()();
+        }
+        now_ = end;
+    }
+
+    // Cuts the network: only nodes in the same group can talk. Nodes that are
+    // in no group are on their own.
+    void partition(const std::vector<std::set<int>>& groups) {
+        group_.clear();
+        int number = 1;
+        for (const auto& group : groups) {
+            for (int node : group) group_[node] = number;
+            ++number;
+        }
+        cut_ = true;
+    }
+    void heal() { cut_ = false; }
+
+    bool connected(int a, int b) const {
+        if (!cut_ || a == b) return true;
+        auto x = group_.find(a), y = group_.find(b);
+        return x != group_.end() && y != group_.end() && x->second == y->second;
+    }
+
+private:
+    Random random_;
+    Time now_ = 0;
+    std::uint64_t order_ = 0;  // events at the same time happen in this order
+    int sent_ = 0;
+    bool cut_ = false;
+    std::map<int, int> group_;
+    std::map<int, Handler> handlers_;
+    std::map<std::pair<Time, std::uint64_t>, std::function<void()>> events_;
+};
+
+}  // namespace sim
+-- exercises/35_distributed_systems/09_two_phase_commit/two_phase_commit.hpp --
+// two_phase_commit: All or nothing, on several computers
+//
+// Bank A takes 100 from Ada, bank B gives 100 to Grace. Either both happen or
+// neither. But messages get lost and computers crash at any moment. TWO-PHASE
+// COMMIT solves this with a COORDINATOR that asks first and decides then:
+//
+//     coordinator               bank A           bank B
+//       | -- prepare: -100 -----> |                |    phase 1: can you?
+//       | -- prepare: +100 --------------------->  |
+//       | <---------------- yes - | <------- yes - |
+//       |  (writes "commit" to its disk)           |
+//       | -- commit ------------> | -------------> |    phase 2: do it!
+//       | <---------------- ack - | <------- ack - |
+//
+// A bank that says "yes" makes a promise: it can do this later, whatever
+// happens. So it reserves the money and writes that to disk BEFORE it answers.
+// From then on it must wait for the decision. It may not give up on its own,
+// because the other bank might already have committed. This waiting is the
+// weakness of the protocol: with a dead coordinator the money stays reserved.
+// Databases use it (PREPARE TRANSACTION in PostgreSQL, Spanner between
+// groups), but make the coordinator itself replicated.
+//
+// YOUR TASK: write Bank and Coordinator. What is in the two `...Disk` structs
+// survives a crash. All other members are lost. Messages can be lost, late,
+// or arrive twice.
+//
+//   Bank::receive
+//     Prepare   Vote yes if the free money is enough, else no. Free is the
+//               balance minus everything reserved for transactions that wait
+//               for a decision. Money that will arrive isn't free yet. If the
+//               yes is already on disk, just repeat it. If the decision was
+//               already made, ignore the message: it's an old copy.
+//     Decision  Carry it out, once. Always answer with Ack, also to a copy.
+//   Coordinator
+//     begin     Note the transaction on disk and ask all banks.
+//     receive   One "no" means abort. If all said yes: commit. Write the
+//               decision to disk BEFORE you tell anybody.
+//     tick      Runs every 50 ms. Ask again who hasn't voted, tell the decision
+//               again to who hasn't sent an Ack. Abort if the votes aren't
+//               complete `vote_timeout` ms after begin.
+//     After a restart, a new Coordinator gets the old disk. It aborts
+//     what was undecided, and goes on telling what was decided.
+//
+// Check it:  ./cppling check two_phase_commit
+// Stuck?     ./cppling hint two_phase_commit
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
+#include <variant>
+
+#include "sim.hpp"
+
+struct Prepare {
+    int tx;
+    std::int64_t amount;  // what the balance changes by, may be negative
+};
+struct Vote {
+    int tx;
+    bool yes;
+};
+struct Decision {
+    int tx;
+    bool commit;
+};
+struct Ack {
+    int tx;
+};
+using Message = std::variant<Prepare, Vote, Decision, Ack>;
+using Send = std::function<void(int to, const Message&)>;
+
+struct BankDisk {
+    std::int64_t balance = 0;
+    std::map<int, std::int64_t> prepared;  // tx -> amount: we said yes and wait
+    std::map<int, bool> decided;           // tx -> was it committed?
+};
+
+struct Transaction {
+    std::map<int, std::int64_t> amounts;  // bank -> amount
+    std::optional<bool> commit;           // empty: not decided yet
+};
+struct CoordinatorDisk {
+    std::map<int, Transaction> transactions;
+};
+
+class Bank {
+public:
+    Bank(BankDisk& disk, Send send) : disk_(disk), send_(std::move(send)) {}
+
+    void receive(int from, const Message& message) {
+        // TODO: std::get_if<Prepare>(&message) is a pointer, or nullptr if it's something else
+    }
+
+private:
+    BankDisk& disk_;
+    Send send_;
+};
+
+class Coordinator {
+public:
+    static constexpr sim::Time vote_timeout = 500;
+
+    Coordinator(CoordinatorDisk& disk, Send send) : disk_(disk), send_(std::move(send)) {
+        // TODO: what do you do with transactions from before the restart?
+    }
+
+    void begin(int id, std::map<int, std::int64_t> amounts, sim::Time now) {
+        // TODO
+    }
+
+    void receive(int from, const Message& message) {
+        // TODO
+    }
+
+    void tick(sim::Time now) {
+        // TODO
+    }
+
+    // true: committed, false: aborted, nothing: not decided yet
+    std::optional<bool> outcome(int id) const { return disk_.transactions.at(id).commit; }
+
+private:
+    CoordinatorDisk& disk_;
+    Send send_;
+};
+-- exercises/35_distributed_systems/09_two_phase_commit/two_phase_commit_test.cpp --
+#include "two_phase_commit.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr int coordinator_id = 0;
+
+std::string text(const Message& m) {
+    if (auto* p = std::get_if<Prepare>(&m)) return "prepare " + std::to_string(p->tx);
+    if (auto* v = std::get_if<Vote>(&m)) return (v->yes ? "yes " : "no ") + std::to_string(v->tx);
+    if (auto* d = std::get_if<Decision>(&m)) return (d->commit ? "commit " : "abort ") + std::to_string(d->tx);
+    return "ack " + std::to_string(std::get<Ack>(m).tx);
+}
+
+// One bank on a table, without a network.
+struct Desk {
+    BankDisk disk;
+    std::string answers;
+    Bank bank{disk, [this](int, const Message& m) { answers += text(m) + ";"; }};
+
+    explicit Desk(std::int64_t balance) { disk.balance = balance; }
+    std::string tell(const Message& m) {
+        answers.clear();
+        bank.receive(coordinator_id, m);
+        return answers;
+    }
+};
+
+struct World {
+    sim::Network<Message> network;
+    CoordinatorDisk coordinator_disk;
+    std::unique_ptr<Coordinator> coordinator;
+    std::map<int, BankDisk> disks;
+    std::map<int, std::unique_ptr<Bank>> banks;
+
+    World(std::uint64_t seed, int bank_count, std::int64_t balance) : network(seed) {
+        for (int id = 1; id <= bank_count; ++id) {
+            disks[id].balance = balance;
+            start_bank(id);
+        }
+        start_coordinator();
+        network.every(50, [this] {
+            if (coordinator) coordinator->tick(network.now());
+        });
+    }
+    void start_bank(int id) {
+        banks[id] = std::make_unique<Bank>(disks[id], [this, id](int to, const Message& m) { network.send(id, to, m); });
+        network.attach(id, [this, id](int from, const Message& m) { banks.at(id)->receive(from, m); });
+    }
+    void stop_bank(int id) {
+        network.detach(id);
+        banks.erase(id);
+    }
+    void start_coordinator() {
+        coordinator = std::make_unique<Coordinator>(coordinator_disk, [this](int to, const Message& m) { network.send(coordinator_id, to, m); });
+        network.attach(coordinator_id, [this](int from, const Message& m) { coordinator->receive(from, m); });
+    }
+    void stop_coordinator() {
+        network.detach(coordinator_id);
+        coordinator.reset();
+    }
+    void begin(int tx, std::map<int, std::int64_t> amounts) { coordinator->begin(tx, std::move(amounts), network.now()); }
+    std::string outcome(int tx) const {
+        if (!coordinator || !coordinator_disk.transactions.contains(tx)) return "unknown";
+        auto result = coordinator->outcome(tx);
+        return !result ? "undecided" : *result ? "committed" : "aborted";
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a bank votes yes only if it has the money") {
+    Desk d(100);
+    CHECK(d.tell(Prepare{1, -101}) == "no 1;");
+    CHECK_FALSE_MESSAGE(d.disk.prepared.contains(1), "a no isn't a promise, so nothing should be reserved");
+    CHECK(d.tell(Prepare{2, -100}) == "yes 2;");
+    CHECK_MESSAGE(d.disk.prepared.contains(2), "a yes must be on the disk");
+    CHECK_MESSAGE(d.disk.balance == 100, "nothing is decided yet");
+    CHECK(d.tell(Prepare{3, 5}) == "yes 3;");
+}
+
+TEST_CASE("a bank doesn't promise the same money twice") {
+    Desk d(100);
+    CHECK(d.tell(Prepare{1, -70}) == "yes 1;");
+    CHECK_MESSAGE(d.tell(Prepare{2, -70}) == "no 2;", "70 of the 100 are reserved for transaction 1");
+    CHECK(d.tell(Prepare{3, 500}) == "yes 3;");
+    CHECK_MESSAGE(d.tell(Prepare{4, -70}) == "no 4;", "the 500 haven't arrived, that transaction can still be aborted");
+    CHECK(d.tell(Decision{1, false}) == "ack 1;");
+    CHECK_MESSAGE(d.tell(Prepare{5, -70}) == "yes 5;", "transaction 1 was aborted, its money is free again");
+}
+
+TEST_CASE("a bank carries out a decision once") {
+    Desk d(100);
+    d.tell(Prepare{1, -30});
+    CHECK(d.tell(Decision{1, true}) == "ack 1;");
+    CHECK(d.disk.balance == 70);
+    CHECK_MESSAGE(d.tell(Decision{1, true}) == "ack 1;", "the first ack may have got lost, so a copy needs an answer too");
+    CHECK_MESSAGE(d.disk.balance == 70, "the same decision arrived twice");
+    CHECK(d.disk.prepared.empty());
+}
+
+TEST_CASE("a bank recognises old copies of a question") {
+    Desk d(100);
+    CHECK(d.tell(Prepare{1, -30}) == "yes 1;");
+    CHECK_MESSAGE(d.tell(Prepare{1, -30}) == "yes 1;", "the first answer may have got lost");
+    CHECK_MESSAGE(d.tell(Prepare{2, -70}) == "yes 2;", "transaction 1 should be reserved only once");
+    d.tell(Decision{1, true});
+    d.tell(Prepare{1, -30});
+    CHECK_FALSE_MESSAGE(d.disk.prepared.contains(1), "transaction 1 is over, nobody will ever decide it again");
+    d.tell(Decision{3, false});  // it overtook its Prepare
+    d.tell(Prepare{3, -1});
+    CHECK_FALSE_MESSAGE(d.disk.prepared.contains(3), "transaction 3 was already aborted when the question arrived");
+}
+
+TEST_CASE("a promise survives a crash of the bank") {
+    BankDisk disk{.balance = 100, .prepared = {}, .decided = {}};
+    Send ignore = [](int, const Message&) {};
+    Bank(disk, ignore).receive(coordinator_id, Prepare{1, -100});
+    Bank(disk, ignore).receive(coordinator_id, Decision{1, true});
+    CHECK(disk.balance == 0);
+}
+
+TEST_CASE("promises and decisions are on disk before anybody hears of them") {
+    BankDisk bank_disk{.balance = 10, .prepared = {}, .decided = {}};
+    Bank bank(bank_disk, [&](int, const Message& m) {
+        if (auto* vote = std::get_if<Vote>(&m); vote && vote->yes)
+            CHECK_MESSAGE(bank_disk.prepared.contains(vote->tx), "the bank said yes, but a crash right now would make it forget that");
+        if (auto* ack = std::get_if<Ack>(&m)) CHECK_MESSAGE(bank_disk.decided.contains(ack->tx), "after this ack nobody tells the bank again");
+    });
+    bank.receive(coordinator_id, Prepare{1, -1});
+    bank.receive(coordinator_id, Decision{1, true});
+
+    CoordinatorDisk disk;
+    int decisions = 0;
+    Coordinator coordinator(disk, [&](int, const Message& m) {
+        CHECK_MESSAGE(disk.transactions.contains(1), "a question was sent, but the transaction isn't on disk");
+        if (std::holds_alternative<Decision>(m)) {
+            ++decisions;
+            CHECK_MESSAGE(disk.transactions[1].commit.has_value(), "a decision was sent before it was on disk");
+        }
+    });
+    coordinator.begin(1, {{1, -1}, {2, 1}}, 0);
+    coordinator.receive(1, Vote{1, true});
+    coordinator.receive(1, Vote{1, true});
+    CHECK_MESSAGE(decisions == 0, "bank 1 voted twice, but bank 2 hasn't voted yet");
+    coordinator.receive(2, Vote{1, true});
+    CHECK_MESSAGE(decisions == 2, "all votes are there, both banks should hear the decision at once");
+    coordinator.receive(2, Vote{1, false});
+    CHECK_MESSAGE(coordinator.outcome(1) == true, "a decision is final");
+}
+
+TEST_CASE("a transfer between two banks") {
+    World w(1, 2, 100);
+    w.begin(1, {{1, -60}, {2, 60}});
+    w.network.run_for(1000);
+    CHECK(w.outcome(1) == "committed");
+    CHECK(w.disks[1].balance == 40);
+    CHECK(w.disks[2].balance == 160);
+    w.begin(2, {{1, -60}, {2, 60}});
+    w.network.run_for(1000);
+    CHECK_MESSAGE(w.outcome(2) == "aborted", "bank 1 has only 40 left");
+    CHECK(w.disks[1].balance == 40);
+    CHECK(w.disks[2].balance == 160);
+    CHECK(w.disks[2].prepared.empty());
+    const int before = w.network.sent();
+    w.network.run_for(5000);
+    CHECK_MESSAGE(w.network.sent() == before, "everybody has answered, there's nothing left to say");
+}
+
+TEST_CASE("a bank that doesn't answer leads to an abort, and hears of it later") {
+    World w(2, 2, 100);
+    w.stop_bank(2);
+    w.begin(1, {{1, -60}, {2, 60}});
+    w.network.run_for(300);
+    CHECK(w.outcome(1) == "undecided");
+    CHECK(w.disks[1].prepared.contains(1));
+    w.network.run_for(700);
+    CHECK(w.outcome(1) == "aborted");
+    CHECK_MESSAGE(w.disks[1].prepared.empty(), "bank 1 should get its money back");
+    w.start_bank(2);
+    w.network.run_for(200);
+    CHECK_MESSAGE(w.disks[2].decided.contains(1), "bank 2 is back and should be told");
+}
+
+TEST_CASE("without its coordinator, a bank keeps its promise and waits") {
+    World w(3, 2, 100);
+    w.network.min_delay = w.network.max_delay = 10;
+    w.begin(1, {{1, -60}, {2, 60}});
+    w.network.run_for(15);  // both said yes, the answers are on their way
+    w.stop_coordinator();
+    w.network.run_for(60'000);
+    CHECK_MESSAGE(w.disks[1].prepared.contains(1), "bank 1 said yes. It can't know what the others were told, so it has to wait");
+    w.start_coordinator();
+    w.network.run_for(1000);
+    CHECK_MESSAGE(w.outcome(1) == "aborted", "nothing was decided before the crash");
+    CHECK(w.disks[1].prepared.empty());
+    CHECK(w.disks[1].balance == 100);
+}
+
+TEST_CASE("a decision survives the crash of the coordinator") {
+    World w(4, 2, 100);
+    w.network.min_delay = w.network.max_delay = 10;
+    w.begin(1, {{1, -60}, {2, 60}});
+    w.network.run_for(20);  // decided, but the decision is still on its way
+    CHECK(w.outcome(1) == "committed");
+    w.network.partition({});  // and gets lost
+    w.network.run_for(20);
+    w.stop_coordinator();
+    w.network.heal();
+    w.start_coordinator();
+    w.network.run_for(500);
+    CHECK(w.outcome(1) == "committed");
+    CHECK(w.disks[1].balance == 40);
+    CHECK(w.disks[2].balance == 160);
+}
+
+TEST_CASE("chaos: lost messages, copies and crashes never create or destroy money") {
+    int committed = 0;
+    for (std::uint64_t seed = 1; seed <= 30; ++seed) {
+        CAPTURE(seed);
+        World w(seed, 4, 100);
+        w.network.loss = 0.15;
+        w.network.duplicates = 0.15;
+        w.network.max_delay = 80;
+        auto& random = w.network.random();
+        int tx = 0;
+        for (int round = 0; round < 40; ++round) {
+            const int from = static_cast<int>(random.between(1, 4));
+            const int to = static_cast<int>(random.between(1, 4));
+            const auto amount = random.between(1, 80);
+            if (from != to && w.coordinator) w.begin(++tx, {{from, -amount}, {to, amount}});
+            if (random.chance(0.1)) w.coordinator ? w.stop_coordinator() : w.start_coordinator();
+            const int bank = static_cast<int>(random.between(1, 4));
+            if (random.chance(0.1)) w.banks.contains(bank) ? w.stop_bank(bank) : w.start_bank(bank);
+            w.network.run_for(random.between(1, 200));
+        }
+        if (!w.coordinator) w.start_coordinator();
+        for (int id = 1; id <= 4; ++id)
+            if (!w.banks.contains(id)) w.start_bank(id);
+        w.network.run_for(10'000);
+
+        std::int64_t total = 0;
+        for (auto& [id, disk] : w.disks) {
+            CAPTURE(id);
+            total += disk.balance;
+            CHECK(disk.balance >= 0);
+            CHECK_MESSAGE(disk.prepared.empty(), "everything works again, so nothing should still wait for a decision");
+        }
+        CHECK_MESSAGE(total == 400, "there were 400 in all banks together at the start");
+        for (auto& [id, t] : w.coordinator_disk.transactions) {
+            committed += t.commit.value_or(false);
+            for (auto& [bank, amount] : t.amounts)
+                CHECK_MESSAGE(w.disks[bank].decided[id] == t.commit.value_or(false), "transaction " << id << ": bank " << bank << " disagrees with the coordinator");
+        }
+    }
+    CHECK_MESSAGE(committed > 50, "hardly any transaction worked: " << committed << " in 30 runs");
+}
+-- exercises/35_distributed_systems/10_raft_election/raft_election.hpp --
+// raft_election: Who is the boss?
+//
+// Many systems need exactly one leader: one database that accepts writes, one
+// scheduler that starts jobs. If the leader dies, the others must agree on a
+// new one, and there must never be two. RAFT is the most popular way to do
+// that. etcd (and so every Kubernetes cluster), Consul and CockroachDB run it.
+//
+// Time is divided into TERMS, numbered 1, 2, 3... Each has at most one leader.
+//
+//                 no heartbeat           votes from a majority
+//     FOLLOWER -----------------> CANDIDATE ------------------> LEADER
+//        ^                        |  ^   | time is up: again        |
+//        |                        |  +---+ with a new term          |
+//        +------------------------+---------------------------------+
+//                    sees a higher term, or a leader of this term
+//
+//   * A leader sends heartbeats. A follower that hears nothing for its ELECTION
+//     TIMEOUT starts a new term, votes for itself and asks all others.
+//   * Everybody has one vote per term: first come, first served. Two majorities
+//     always share a member, so two candidates can't both win the same term.
+//   * The timeouts are random. Otherwise all would become candidates at the same
+//     moment, again and again, and split the votes.
+//   * A higher term in ANY message, also in a reply: take over the term, forget
+//     your vote, become a follower. Then look at the message itself.
+//   * A message with a lower term is from the past. Answer it with your own term
+//     (so that the sender learns of it), but never grant anything. Ignore old replies.
+//   * Vote only for a candidate whose log is at least as new as yours. Then
+//     the winner has everything that was ever confirmed. That matters in the next
+//     exercise; here the log is just a LogPosition, and <= compares it correctly.
+//   * Term and vote must be on disk before you send a message about them.
+//
+// YOUR TASK: finish Node. tick(now) runs every 10 ms. Choose a new timeout from
+// [timeout_min, timeout_max] whenever you hear from the leader of this term,
+// grant a vote or start an election. A new leader sends heartbeats at once, then
+// every `heartbeat_interval` ms. A cluster of one elects itself.
+//
+// Check it:  ./cppling check raft_election
+// Stuck?     ./cppling hint raft_election
+#pragma once
+
+#include <compare>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
+#include <utility>
+#include <variant>
+
+#include "sim.hpp"
+
+using Term = std::uint64_t;
+
+struct LogPosition {
+    Term term = 0;
+    std::uint64_t index = 0;
+    auto operator<=>(const LogPosition&) const = default;  // a later term wins, then the longer log
+};
+
+struct VoteRequest {
+    Term term;
+    LogPosition last_log;
+};
+struct VoteReply {
+    Term term;
+    bool granted;
+};
+struct Heartbeat {
+    Term term;
+};
+struct HeartbeatReply {
+    Term term;
+};
+using Message = std::variant<VoteRequest, VoteReply, Heartbeat, HeartbeatReply>;
+using Send = std::function<void(int to, const Message&)>;
+
+// Survives a crash. Changing it counts as written to disk.
+struct Disk {
+    Term term = 0;
+    std::optional<int> voted_for;
+    LogPosition last_log;
+};
+
+enum class Role { follower, candidate, leader };
+
+class Node {
+public:
+    static constexpr sim::Time heartbeat_interval = 50;
+    static constexpr sim::Time timeout_min = 150;
+    static constexpr sim::Time timeout_max = 300;
+
+    // The members of the cluster have the ids 0 to cluster_size - 1.
+    Node(int id, int cluster_size, Disk& disk, Send send, sim::Random random, sim::Time now)
+        : id_(id), cluster_size_(cluster_size), disk_(disk), send_(std::move(send)), random_(random) {
+        // TODO
+    }
+
+    Role role() const { return role_; }
+    Term term() const { return disk_.term; }
+    // The leader of the current term, if this node has heard of one.
+    std::optional<int> leader() const { return leader_; }
+
+    void tick(sim::Time now) {
+        // TODO
+    }
+
+    void receive(int from, const Message& message, sim::Time now) {
+        // TODO: std::visit([](const auto& m) { return m.term; }, message) works for all four kinds
+    }
+
+private:
+    int id_;
+    int cluster_size_;
+    Disk& disk_;
+    Send send_;
+    sim::Random random_;
+    Role role_ = Role::follower;
+    std::optional<int> leader_;
+};
+-- exercises/35_distributed_systems/10_raft_election/raft_election_test.cpp --
+#include "raft_election.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+std::string text(const Message& m) {
+    struct Printer {
+        std::string operator()(const VoteRequest& r) const { return "vote? term " + std::to_string(r.term); }
+        std::string operator()(const VoteReply& r) const { return std::string(r.granted ? "yes" : "no") + " term " + std::to_string(r.term); }
+        std::string operator()(const Heartbeat& h) const { return "heartbeat term " + std::to_string(h.term); }
+        std::string operator()(const HeartbeatReply& h) const { return "heard term " + std::to_string(h.term); }
+    };
+    return std::visit(Printer{}, m);
+}
+
+// One node on a table. Everything it sends is collected in `sent`.
+struct Desk {
+    Disk disk;
+    std::vector<std::pair<int, Message>> sent;
+    std::unique_ptr<Node> node;
+    sim::Time now = 0;
+
+    explicit Desk(int cluster_size = 3, Disk d = {}) : disk(d) { restart(cluster_size); }
+    void restart(int cluster_size = 3) {
+        node = std::make_unique<Node>(0, cluster_size, disk, [this](int to, const Message& m) { sent.emplace_back(to, m); }, sim::Random(7), now);
+    }
+    // Returns the messages as "1: yes term 3; 2: ..."
+    std::string take() {
+        std::string out;
+        for (auto& [to, m] : sent) out += (out.empty() ? "" : "; ") + std::to_string(to) + ": " + text(m);
+        sent.clear();
+        return out;
+    }
+    std::string tell(int from, const Message& m) {
+        sent.clear();
+        node->receive(from, m, now);
+        return take();
+    }
+    std::string pass(sim::Time ms) {
+        sent.clear();
+        for (sim::Time end = now + ms; now < end;) node->tick(now += 10);
+        return take();
+    }
+    void become_candidate() {
+        for (int i = 0; i < 40 && node->role() == Role::follower; ++i) pass(10);
+        REQUIRE_MESSAGE(node->role() == Role::candidate, "a follower that hears nothing for 400 ms should become a candidate");
+    }
+};
+
+struct Cluster {
+    sim::Network<Message> network;
+    int size;
+    std::map<int, Disk> disks;
+    std::map<int, std::unique_ptr<Node>> nodes;
+    std::map<Term, int> leaders;  // every leader ever seen
+    int starts = 0;
+
+    Cluster(std::uint64_t seed, int n) : network(seed), size(n) {
+        for (int id = 0; id < n; ++id) start(id);
+        network.every(10, [this] {
+            for (auto& [id, node] : nodes) node->tick(network.now());
+            check_safety();
+        });
+    }
+    void start(int id) {
+        const sim::Random random(network.random().next() + static_cast<std::uint64_t>(++starts));
+        nodes[id] = std::make_unique<Node>(id, size, disks[id], [this, id](int to, const Message& m) { network.send(id, to, m); }, random, network.now());
+        network.attach(id, [this, id](int from, const Message& m) { nodes.at(id)->receive(from, m, network.now()); });
+    }
+    void stop(int id) {
+        network.detach(id);
+        nodes.erase(id);
+    }
+    void check_safety() {
+        for (auto& [id, node] : nodes) {
+            if (node->role() != Role::leader) continue;
+            auto [it, is_new] = leaders.emplace(node->term(), id);
+            REQUIRE_MESSAGE((is_new || it->second == id), "term " << node->term() << " has two leaders: " << it->second << " and " << id);
+        }
+    }
+    std::vector<int> current_leaders() const {
+        std::vector<int> out;
+        for (auto& [id, node] : nodes)
+            if (node->role() == Role::leader) out.push_back(id);
+        return out;
+    }
+    // The one leader that all these nodes agree on, or -1.
+    int agreed_leader(const std::vector<int>& ids) const {
+        std::optional<int> leader;
+        for (int id : ids) {
+            auto opinion = nodes.at(id)->leader();
+            if (!opinion || (leader && *leader != *opinion)) return -1;
+            leader = opinion;
+        }
+        return leader && std::ranges::find(ids, *leader) != ids.end() && nodes.at(*leader)->role() == Role::leader ? *leader : -1;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a follower that hears nothing asks for votes") {
+    Desk d;
+    CHECK(d.node->role() == Role::follower);
+    CHECK_MESSAGE(d.pass(140) == "", "the shortest timeout is 150 ms");
+    d.become_candidate();
+    CHECK(d.node->term() == 1);
+    CHECK_MESSAGE(d.disk.voted_for == 0, "a candidate votes for itself, and that is on disk");
+}
+
+TEST_CASE("the vote request goes to all others with the new term") {
+    Desk d;
+    CHECK(d.pass(310) == "1: vote? term 1; 2: vote? term 1");
+}
+
+TEST_CASE("a majority makes a leader, which sends heartbeats") {
+    Desk d(5);
+    d.become_candidate();
+    CHECK(d.tell(1, VoteReply{1, true}) == "");
+    CHECK_MESSAGE(d.tell(1, VoteReply{1, true}) == "", "the same vote arrived twice, that's still 2 of 5");
+    CHECK(d.tell(3, VoteReply{1, false}) == "");
+    CHECK(d.node->role() == Role::candidate);
+    CHECK_MESSAGE(d.tell(2, VoteReply{1, true}) == "1: heartbeat term 1; 2: heartbeat term 1; 3: heartbeat term 1; 4: heartbeat term 1",
+                  "3 of 5 votes: it's the leader, and should tell everybody at once");
+    CHECK(d.node->role() == Role::leader);
+    CHECK(d.node->leader() == 0);
+    CHECK(d.tell(4, VoteReply{1, true}) == "");
+    d.pass(500);
+    CHECK_MESSAGE(d.node->role() == Role::leader, "a leader has no election timeout");
+    CHECK(d.node->term() == 1);
+    CHECK(d.pass(40) == "");
+    CHECK_FALSE_MESSAGE(d.pass(20) == "", "heartbeats should go out every 50 ms");
+}
+
+TEST_CASE("a cluster of one elects itself") {
+    Desk d(1);
+    d.pass(400);
+    CHECK(d.node->role() == Role::leader);
+}
+
+TEST_CASE("an election without a winner is repeated in a new term") {
+    Desk d;
+    d.become_candidate();
+    d.pass(310);
+    CHECK(d.node->role() == Role::candidate);
+    CHECK(d.node->term() >= 2);
+    CHECK(d.node->term() <= 3);
+    const Term old = d.node->term() - 1;
+    d.tell(1, VoteReply{old, true});
+    CHECK_MESSAGE(d.node->role() == Role::candidate, "this vote was for the term before");
+}
+
+TEST_CASE("one vote per term") {
+    Desk d;
+    CHECK(d.tell(1, VoteRequest{1, {}}) == "1: yes term 1");
+    CHECK_MESSAGE(d.tell(2, VoteRequest{1, {}}) == "2: no term 1", "node 1 already has the vote for term 1");
+    CHECK_MESSAGE(d.tell(1, VoteRequest{1, {}}) == "1: yes term 1", "the first answer may have got lost");
+    CHECK_MESSAGE(d.tell(2, VoteRequest{2, {}}) == "2: yes term 2", "a new term, a new vote");
+    CHECK_MESSAGE(d.tell(1, VoteRequest{1, {}}) == "1: no term 2", "term 1 is over");
+}
+
+TEST_CASE("a vote survives a crash") {
+    Desk d;
+    CHECK(d.tell(1, VoteRequest{5, {}}) == "1: yes term 5");
+    d.restart();
+    CHECK(d.node->term() == 5);
+    CHECK_MESSAGE(d.tell(2, VoteRequest{5, {}}) == "2: no term 5", "it voted for node 1 before the crash");
+}
+
+TEST_CASE("the vote is on disk before the answer is sent") {
+    Disk disk;
+    Node node(0, 3, disk, [&](int to, const Message& m) {
+        if (auto* reply = std::get_if<VoteReply>(&m); reply && reply->granted) {
+            CHECK_MESSAGE(disk.voted_for == to, "it said yes, but a crash right now would make it forget that");
+            CHECK(disk.term == reply->term);
+        }
+    }, sim::Random(1), 0);
+    node.receive(1, VoteRequest{3, {}}, 5);
+}
+
+TEST_CASE("nobody votes for a candidate with an older log") {
+    Disk disk;
+    disk.term = 4;
+    disk.last_log = {3, 10};
+    Desk d(3, disk);
+    CHECK_MESSAGE(d.tell(1, VoteRequest{5, {3, 9}}) == "1: no term 5", "its log is shorter");
+    CHECK_MESSAGE(d.tell(1, VoteRequest{5, {2, 50}}) == "1: no term 5", "its last entry is from an older term, the length doesn't matter then");
+    CHECK_MESSAGE(d.tell(2, VoteRequest{5, {3, 10}}) == "2: yes term 5", "equal is good enough, and saying no before didn't use up the vote");
+}
+
+TEST_CASE("heartbeats keep followers quiet") {
+    Desk d;
+    d.now = 100;
+    CHECK(d.tell(2, Heartbeat{3}) == "2: heard term 3");
+    CHECK(d.node->term() == 3);
+    CHECK(d.node->leader() == 2);
+    for (int i = 0; i < 20; ++i) {
+        CHECK(d.pass(100) == "");
+        d.tell(2, Heartbeat{3});
+    }
+    CHECK(d.node->role() == Role::follower);
+    CHECK_MESSAGE(d.tell(1, Heartbeat{2}) == "1: heard term 3", "a leader from the past must learn that it's over");
+    CHECK_MESSAGE(d.node->leader() == 2, "the old leader has no say any more");
+}
+
+TEST_CASE("a heartbeat with an old term doesn't stop an election") {
+    Desk d;
+    d.tell(2, Heartbeat{3});
+    for (int i = 0; i < 40; ++i) {
+        d.pass(10);
+        d.tell(1, Heartbeat{2});
+    }
+    CHECK_MESSAGE(d.node->term() > 3, "the leader of term 3 has been silent for 400 ms, only an outdated one was heard");
+}
+
+TEST_CASE("candidates and leaders give up when they see that they lost") {
+    Desk d;
+    d.become_candidate();
+    CHECK(d.tell(1, Heartbeat{1}) == "1: heard term 1");
+    CHECK_MESSAGE(d.node->role() == Role::follower, "somebody else won term 1");
+    CHECK(d.node->leader() == 1);
+
+    Desk e;
+    e.become_candidate();
+    e.tell(1, VoteReply{1, true});
+    REQUIRE(e.node->role() == Role::leader);
+    e.tell(2, HeartbeatReply{9});
+    CHECK_MESSAGE(e.node->role() == Role::follower, "node 2 is already in term 9");
+    CHECK(e.node->term() == 9);
+    CHECK_FALSE(e.node->leader().has_value());
+    CHECK_FALSE(e.disk.voted_for.has_value());
+}
+
+TEST_CASE("a healthy cluster elects one leader and keeps it") {
+    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+        CAPTURE(seed);
+        Cluster c(seed, 5);
+        c.network.run_for(2000);
+        const int leader = c.agreed_leader({0, 1, 2, 3, 4});
+        CHECK_MESSAGE(leader != -1, "after 2 seconds all five should follow the same leader");
+        const auto terms = c.leaders.size();
+        c.network.run_for(10'000);
+        CHECK_MESSAGE(c.leaders.size() == terms, "nothing was wrong with the leader, so why a new one?");
+        CHECK(c.agreed_leader({0, 1, 2, 3, 4}) == leader);
+    }
+}
+
+TEST_CASE("if the leader crashes, the others elect a new one") {
+    Cluster c(11, 5);
+    c.network.run_for(2000);
+    const int first = c.agreed_leader({0, 1, 2, 3, 4});
+    REQUIRE(first != -1);
+    c.stop(first);
+    c.network.run_for(2000);
+    std::vector<int> rest;
+    for (int i = 0; i < 5; ++i)
+        if (i != first) rest.push_back(i);
+    CHECK(c.agreed_leader(rest) != -1);
+    c.start(first);
+    c.network.run_for(1000);
+    CHECK_MESSAGE(c.agreed_leader({0, 1, 2, 3, 4}) != first, "the old leader comes back as a follower");
+}
+
+TEST_CASE("without a majority there is no new leader") {
+    Cluster c(12, 5);
+    c.network.run_for(2000);
+    const int first = c.agreed_leader({0, 1, 2, 3, 4});
+    REQUIRE(first != -1);
+    c.stop(first);
+    c.stop((first + 1) % 5);
+    c.stop((first + 2) % 5);
+    c.network.run_for(5000);
+    CHECK_MESSAGE(c.current_leaders().empty(), "only 2 of 5 are left");
+    c.start(first);
+    c.network.run_for(3000);
+    CHECK_MESSAGE(c.current_leaders().size() == 1, "now 3 of 5 are there again");
+}
+
+TEST_CASE("chaos: a term never has two leaders, whatever breaks") {
+    for (std::uint64_t seed = 100; seed < 125; ++seed) {
+        CAPTURE(seed);
+        Cluster c(seed, 5);
+        c.network.loss = 0.1;
+        c.network.duplicates = 0.1;
+        c.network.max_delay = 60;
+        auto& random = c.network.random();
+        for (int round = 0; round < 40; ++round) {
+            const int id = static_cast<int>(random.between(0, 4));
+            if (random.chance(0.3)) c.nodes.contains(id) ? c.stop(id) : c.start(id);
+            if (random.chance(0.2)) {
+                std::vector<std::set<int>> groups(2);
+                for (int i = 0; i < 5; ++i) groups[random.chance(0.5)].insert(i);
+                c.network.partition(groups);
+            }
+            if (random.chance(0.2)) c.network.heal();
+            c.network.run_for(random.between(1, 400));
+        }
+        c.network.loss = 0;
+        c.network.max_delay = 10;
+        c.network.heal();
+        for (int id = 0; id < 5; ++id)
+            if (!c.nodes.contains(id)) c.start(id);
+        c.network.run_for(3000);
+        CHECK_MESSAGE(c.agreed_leader({0, 1, 2, 3, 4}) != -1, "everything works again for 3 seconds, so there should be one leader");
+    }
+}
+-- exercises/35_distributed_systems/10_raft_election/sim.hpp --
+// A whole network inside one thread. You don't edit this file, but do read it.
+//
+// Real networks are slow, lose messages, deliver them twice and in the wrong
+// order. This one does all of that too, with one difference: time is a number
+// and chance comes from a seed, so every run is the same. A bug that shows up
+// with seed 17 shows up every time you use seed 17. Real databases such as
+// FoundationDB and TigerBeetle are tested in exactly this way.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace sim {
+
+using Time = std::int64_t;  // milliseconds since the start of the simulation
+
+// The splitmix64 generator. The ones in <random> would do, but the
+// distributions there give different numbers on different platforms.
+class Random {
+public:
+    explicit Random(std::uint64_t seed) : state_(seed) {}
+
+    std::uint64_t next() {
+        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    // A number from low to high, both included.
+    std::int64_t between(std::int64_t low, std::int64_t high) {
+        return low + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(high - low + 1));
+    }
+    bool chance(double probability) { return static_cast<double>(next() >> 11) * 0x1.0p-53 < probability; }
+
+private:
+    std::uint64_t state_;
+};
+
+template <class Message>
+class Network {
+public:
+    using Handler = std::function<void(int from, const Message& message)>;
+
+    Time min_delay = 1;  // each message takes a random time in this range,
+    Time max_delay = 10; // so a later one can overtake an earlier one
+    double loss = 0;       // how often a message disappears
+    double duplicates = 0; // how often a message arrives twice
+
+    explicit Network(std::uint64_t seed) : random_(seed) {}
+
+    Time now() const { return now_; }
+    Random& random() { return random_; }
+    int sent() const { return sent_; }
+
+    // Messages to `node` go to this function from now on.
+    void attach(int node, Handler handler) { handlers_[node] = std::move(handler); }
+    // A crashed computer: whatever arrives for it is lost.
+    void detach(int node) { handlers_.erase(node); }
+
+    void send(int from, int to, Message message) {
+        ++sent_;
+        if (random_.chance(loss)) return;
+        const int copies = random_.chance(duplicates) ? 2 : 1;
+        for (int i = 0; i < copies; ++i)
+            after(random_.between(min_delay, max_delay), [this, from, to, message] {
+                if (!connected(from, to)) return;
+                if (auto it = handlers_.find(to); it != handlers_.end()) {
+                    Handler handler = it->second;  // a copy: it may detach itself
+                    handler(from, message);
+                }
+            });
+    }
+
+    // Calls `action` once, `delay` milliseconds from now.
+    void after(Time delay, std::function<void()> action) {
+        events_.emplace(std::pair(now_ + delay, order_++), std::move(action));
+    }
+
+    // Calls `action` every `interval` milliseconds, for ever.
+    void every(Time interval, std::function<void()> action) {
+        after(interval, [this, interval, action] {
+            action();
+            every(interval, action);
+        });
+    }
+
+    // Lets time pass, and with it everything that is planned for that time.
+    void run_for(Time duration) {
+        const Time end = now_ + duration;
+        while (!events_.empty() && events_.begin()->first.first <= end) {
+            auto event = events_.extract(events_.begin());
+            now_ = event.key().first;
+            event.mapped()();
+        }
+        now_ = end;
+    }
+
+    // Cuts the network: only nodes in the same group can talk. Nodes that are
+    // in no group are on their own.
+    void partition(const std::vector<std::set<int>>& groups) {
+        group_.clear();
+        int number = 1;
+        for (const auto& group : groups) {
+            for (int node : group) group_[node] = number;
+            ++number;
+        }
+        cut_ = true;
+    }
+    void heal() { cut_ = false; }
+
+    bool connected(int a, int b) const {
+        if (!cut_ || a == b) return true;
+        auto x = group_.find(a), y = group_.find(b);
+        return x != group_.end() && y != group_.end() && x->second == y->second;
+    }
+
+private:
+    Random random_;
+    Time now_ = 0;
+    std::uint64_t order_ = 0;  // events at the same time happen in this order
+    int sent_ = 0;
+    bool cut_ = false;
+    std::map<int, int> group_;
+    std::map<int, Handler> handlers_;
+    std::map<std::pair<Time, std::uint64_t>, std::function<void()>> events_;
+};
+
+}  // namespace sim
+-- exercises/35_distributed_systems/11_raft_log/raft_log.hpp --
+// raft_log: One history for everybody
+//
+// A leader is elected. Now it has work to do: clients send it commands ("set x
+// to 5"), and all computers must run the same commands in the same order.
+// Then they all end in the same state. So the task is to copy a LOG:
+//
+//     index:       1       2       3       4
+//     leader     [1:x=1] [1:y=2] [3:x=5] [3:y=0]     [term:command]
+//     follower   [1:x=1] [1:y=2] [2:z=9]             <- wrong end, from an
+//                                                       old leader of term 2
+//
+// The leader sends each follower the entries it misses, together with index and
+// term of the entry just BEFORE them (prev). The follower accepts only if it
+// has exactly that entry. If not, the leader steps back one entry and tries
+// again, until both logs agree. From there on, the follower takes the
+// leader's entries and throws away its own that contradict them.
+//
+// An entry that a majority has is COMMITTED: it can never be lost, and may be
+// carried out. One famous trap: a leader may count copies only for entries of
+// its OWN term. An older entry can sit on a majority and still be replaced
+// later (figure 8 of the Raft paper). It becomes committed together with the
+// first entry of the leader's own term that follows it.
+//
+// YOUR TASK: write Follower::receive and the functions of Leader. Indexes
+// start at 1; 0 means "before the first entry", which has term 0.
+//
+//   Follower::receive, in this order:
+//     * A request with an older term: refuse, and change nothing.
+//     * Take over a newer term.
+//     * No entry at prev_index with prev_term: refuse.
+//     * Go through the new entries. Same index and same term: keep it. Another
+//       term: delete it and all after it, then append. A late copy of an old
+//       request must NOT shorten the log.
+//     * The commit index grows to the leader's, but at most to the last entry
+//       that this request has confirmed. It never shrinks.
+//     * Reply ok with match = index of that last confirmed entry.
+//   Leader
+//     * propose appends a command and returns its index.
+//     * request_for(f) has all entries from next_index of f on. At the
+//       start, next_index is one after the leader's last entry.
+//     * receive: with a higher term, stepped_down() is true from then on and
+//       nothing else counts. Refused: next_index one back, but never below 1
+//       nor to an entry that this follower already confirmed. Ok: remember the
+//       match (it never shrinks) and look whether more is committed.
+//
+// Check it:  ./cppling check raft_log
+// Stuck?     ./cppling hint raft_log
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using Term = std::uint64_t;
+
+struct Entry {
+    Term term;
+    std::string command;
+    bool operator==(const Entry&) const = default;
+};
+
+struct AppendRequest {
+    Term term;                   // of the leader
+    std::size_t prev_index;      // the entry before the new ones...
+    Term prev_term;              // ...and its term
+    std::vector<Entry> entries;  // may be empty: then it's just a heartbeat
+    std::size_t commit;          // the leader's commit index
+};
+
+struct AppendReply {
+    Term term;          // of the follower
+    bool ok;
+    std::size_t match;  // if ok: up to here the logs are equal
+};
+
+class Follower {
+public:
+    explicit Follower(Term term = 0, std::vector<Entry> log = {}) : term_(term), log_(std::move(log)) {}
+
+    AppendReply receive(const AppendRequest& request) {
+        // TODO
+        return {term_, false, 0};
+    }
+
+    Term term() const { return term_; }
+    const std::vector<Entry>& log() const { return log_; }
+    std::size_t commit_index() const { return commit_; }
+
+private:
+    Term term_;
+    std::vector<Entry> log_;
+    std::size_t commit_ = 0;
+};
+
+class Leader {
+public:
+    // `followers` is the number of the others: 4 in a cluster of 5.
+    Leader(Term term, std::vector<Entry> log, std::size_t followers, std::size_t commit = 0)
+        : term_(term), log_(std::move(log)), commit_(commit), next_(followers, log_.size() + 1), match_(followers, 0) {}
+
+    std::size_t propose(std::string command) {
+        // TODO
+        return 0;
+    }
+
+    AppendRequest request_for(std::size_t follower) const {
+        // TODO
+        return {term_, 0, 0, {}, commit_};
+    }
+
+    void receive(std::size_t follower, const AppendReply& reply) {
+        // TODO
+    }
+
+    bool stepped_down() const { return stepped_down_; }
+    const std::vector<Entry>& log() const { return log_; }
+    std::size_t commit_index() const { return commit_; }
+
+private:
+    Term term_;
+    std::vector<Entry> log_;
+    std::size_t commit_;
+    std::vector<std::size_t> next_;   // per follower: the first entry to send
+    std::vector<std::size_t> match_;  // per follower: the last entry it surely has
+    bool stepped_down_ = false;
+};
+-- exercises/35_distributed_systems/11_raft_log/raft_log_test.cpp --
+#include "raft_log.hpp"
+
+#include <doctest/doctest.h>
+
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Log = std::vector<Entry>;
+
+// "1a 1b 3c" is a log with terms 1, 1, 3 and the commands a, b, c.
+Log log(const std::string& text) {
+    Log out;
+    for (std::size_t i = 0; i + 1 < text.size(); i += 3) out.push_back({static_cast<Term>(text[i] - '0'), std::string(1, text[i + 1])});
+    return out;
+}
+
+std::string text(const Log& log) {
+    std::string out;
+    for (const auto& e : log) out += (out.empty() ? "" : " ") + std::to_string(e.term) + e.command;
+    return out;
+}
+
+// Sends requests to one follower until it has the whole log.
+int synchronise(Leader& leader, std::size_t number, Follower& follower) {
+    for (int round = 1; round <= 50; ++round) {
+        const auto reply = follower.receive(leader.request_for(number));
+        leader.receive(number, reply);
+        if (reply.ok) return round;
+    }
+    return -1;
+}
+
+}  // namespace
+
+TEST_CASE("a follower appends entries that fit") {
+    Follower f;
+    const auto reply = f.receive({1, 0, 0, log("1a 1b"), 0});
+    CHECK(reply.ok);
+    CHECK(reply.term == 1);
+    CHECK(reply.match == 2);
+    CHECK(text(f.log()) == "1a 1b");
+    CHECK(f.receive({1, 2, 1, log("1c"), 0}).match == 3);
+    CHECK(text(f.log()) == "1a 1b 1c");
+}
+
+TEST_CASE("a follower refuses a leader from the past") {
+    Follower f(3, log("1a"));
+    const auto reply = f.receive({2, 1, 1, log("2b"), 1});
+    CHECK_FALSE(reply.ok);
+    CHECK_MESSAGE(reply.term == 3, "the old leader learns from the reply that its time is over");
+    CHECK(text(f.log()) == "1a");
+    CHECK(f.commit_index() == 0);
+}
+
+TEST_CASE("a follower refuses entries that don't connect to its log") {
+    Follower f(1, log("1a"));
+    CHECK_FALSE_MESSAGE(f.receive({2, 2, 1, log("2c"), 0}).ok, "entry 2 is missing, this would leave a gap");
+    CHECK(f.term() == 2);
+    CHECK_FALSE_MESSAGE(f.receive({2, 1, 2, log("2c"), 1}).ok, "entry 1 has term 1 here, not 2");
+    CHECK(text(f.log()) == "1a");
+    CHECK_MESSAGE(f.commit_index() == 0, "a refused request confirms nothing");
+}
+
+TEST_CASE("a follower replaces entries that contradict the leader") {
+    Follower f(2, log("1a 1b 2x 2y 2z"));
+    const auto reply = f.receive({3, 2, 1, log("3c"), 0});
+    CHECK(reply.ok);
+    CHECK(reply.match == 3);
+    CHECK(text(f.log()) == "1a 1b 3c");
+}
+
+TEST_CASE("a late copy of an old request doesn't shorten the log") {
+    Follower f;
+    f.receive({1, 0, 0, log("1a"), 0});
+    f.receive({1, 1, 1, log("1b 1c"), 0});
+    const auto reply = f.receive({1, 0, 0, log("1a"), 0});
+    CHECK(reply.ok);
+    CHECK_MESSAGE(reply.match == 1, "this request only confirms entry 1");
+    CHECK_MESSAGE(text(f.log()) == "1a 1b 1c", "the leader already counts on b and c being here");
+    f.receive({1, 1, 1, {}, 0});
+    CHECK_MESSAGE(text(f.log()) == "1a 1b 1c", "a heartbeat has no entries, so it contradicts nothing");
+}
+
+TEST_CASE("a follower commits only what the leader has confirmed") {
+    Follower f(1, log("1a 1b 1x"));
+    f.receive({2, 2, 1, {}, 3});
+    CHECK_MESSAGE(f.commit_index() == 2, "the leader has committed 3 entries, but this request only shows that 1 and 2 are equal. 1x may be wrong");
+    f.receive({2, 2, 1, log("2c 2d"), 3});
+    CHECK(f.commit_index() == 3);
+    f.receive({2, 4, 2, {}, 1});
+    CHECK_MESSAGE(f.commit_index() == 3, "a commit index never goes back");
+}
+
+TEST_CASE("a leader sends what a follower misses") {
+    Leader leader(3, log("1a 1b"), 2);
+    auto r = leader.request_for(0);
+    CHECK(r.term == 3);
+    CHECK(r.prev_index == 2);
+    CHECK(r.prev_term == 1);
+    CHECK_MESSAGE(r.entries.empty(), "a new leader first assumes that everybody has its log");
+    CHECK(leader.propose("c") == 3);
+    r = leader.request_for(0);
+    CHECK(r.prev_index == 2);
+    CHECK(text(r.entries) == "3c");
+    Leader fresh(1, {}, 2);
+    CHECK(fresh.propose("a") == 1);
+    r = fresh.request_for(1);
+    CHECK(r.prev_index == 0);
+    CHECK(r.prev_term == 0);
+    CHECK(text(r.entries) == "1a");
+}
+
+TEST_CASE("a leader steps back until the logs meet") {
+    Leader leader(4, log("1a 1b 1c 3d"), 2);
+    leader.propose("e");
+    Follower f(2, log("1a 2x 2y"));
+    CHECK_MESSAGE(synchronise(leader, 0, f) == 4, "prev is entry 4, then 3, then 2, then 1, which fits");
+    CHECK(text(f.log()) == "1a 1b 1c 3d 4e");
+    leader.receive(0, {4, false, 0});
+    CHECK_MESSAGE(leader.request_for(0).prev_index == 5, "a late refusal. This follower has already confirmed 5 entries");
+    leader.receive(1, {4, false, 0});
+    for (int i = 0; i < 20; ++i) leader.receive(1, {4, false, 0});
+    CHECK_MESSAGE(leader.request_for(1).prev_index == 0, "there's nothing before the first entry");
+}
+
+TEST_CASE("an entry is committed when a majority has it") {
+    Leader leader(1, {}, 4);
+    leader.propose("a");
+    leader.propose("b");
+    leader.receive(0, {1, true, 2});
+    CHECK_MESSAGE(leader.commit_index() == 0, "2 of 5 have it, the leader included");
+    leader.receive(0, {1, true, 2});
+    CHECK_MESSAGE(leader.commit_index() == 0, "the same follower again");
+    leader.receive(1, {1, true, 1});
+    CHECK_MESSAGE(leader.commit_index() == 1, "3 of 5 have a, only 2 have b");
+    leader.receive(2, {1, true, 2});
+    CHECK(leader.commit_index() == 2);
+    leader.receive(2, {1, true, 1});
+    CHECK_MESSAGE(leader.request_for(2).prev_index == 2, "an old reply came late, but follower 2 still has both");
+}
+
+TEST_CASE("a cluster of one commits at once") {
+    Leader leader(1, {}, 0);
+    leader.propose("a");
+    CHECK(leader.commit_index() == 1);
+}
+
+TEST_CASE("a leader doesn't count copies of entries from older terms") {
+    Leader leader(4, log("1a 2b"), 4);
+    for (std::size_t f = 0; f < 3; ++f) leader.receive(f, {4, true, 2});
+    CHECK_MESSAGE(leader.commit_index() == 0, "b is on 4 of 5, but it's from term 2. A leader of term 3 could still replace it");
+    leader.propose("c");
+    leader.receive(0, {4, true, 3});
+    leader.receive(1, {4, true, 3});
+    CHECK_MESSAGE(leader.commit_index() == 3, "c is from term 4, and with it all entries before it are safe");
+}
+
+TEST_CASE("a leader that hears of a newer term steps down") {
+    Leader leader(2, log("1a"), 2);
+    leader.propose("b");
+    CHECK_FALSE(leader.stepped_down());
+    leader.receive(0, {5, false, 0});
+    CHECK(leader.stepped_down());
+    leader.receive(1, {2, true, 2});
+    CHECK_MESSAGE(leader.commit_index() == 0, "it isn't the leader any more, so it can't commit anything");
+}
+
+TEST_CASE("chaos: many leaders come and go, and nothing committed is ever lost") {
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        CAPTURE(seed);
+        std::mt19937 random(seed);
+        std::vector<Follower> nodes(5);
+        Log committed;  // the truth: what any leader has ever committed
+        for (Term term = 1; term <= 25; ++term) {
+            // An election: a majority votes, and the best log among them wins.
+            std::vector<std::size_t> voters{0, 1, 2, 3, 4};
+            for (std::size_t i = 4; i > 0; --i) std::swap(voters[i], voters[random() % (i + 1)]);
+            voters.resize(3);
+            auto position = [&](std::size_t n) { return std::pair(nodes[n].log().empty() ? 0 : nodes[n].log().back().term, nodes[n].log().size()); };
+            std::size_t boss = voters[0];
+            for (auto v : voters)
+                if (position(v) > position(boss)) boss = v;
+            for (auto v : voters) nodes[v] = Follower(term, nodes[v].log());  // a restart: the commit index is lost
+            Leader leader(term, nodes[boss].log(), 4);
+            std::vector<std::pair<std::size_t, AppendRequest>> old;
+            for (int step = 0; step < 25; ++step) {
+                if (random() % 4 == 0) leader.propose(std::string(1, static_cast<char>('a' + random() % 26)));
+                nodes[boss] = Follower(term, leader.log());
+                const std::size_t follower = random() % 4;
+                const std::size_t node = follower < boss ? follower : follower + 1;
+                AppendRequest request = leader.request_for(follower);
+                old.emplace_back(follower, request);
+                if (random() % 4 == 0) continue;  // lost
+                if (random() % 4 == 0) {          // an older one comes instead
+                    const auto& copy = old[random() % old.size()];
+                    if (copy.first == follower) request = copy.second;
+                }
+                const auto reply = nodes[node].receive(request);
+                if (random() % 4 != 0) leader.receive(follower, reply);
+                if (leader.stepped_down()) break;
+                const auto n = leader.commit_index();
+                REQUIRE(n <= leader.log().size());
+                for (std::size_t i = 0; i < std::min(n, committed.size()); ++i)
+                    REQUIRE_MESSAGE(leader.log()[i] == committed[i], "term " << term << ": entry " << i + 1 << " was committed and is now something else");
+                if (n > committed.size()) committed = Log(leader.log().begin(), leader.log().begin() + static_cast<std::ptrdiff_t>(n));
+                for (const auto& f : nodes) {
+                    REQUIRE_MESSAGE(f.commit_index() <= committed.size(), "a follower committed something that no leader committed");
+                    for (std::size_t i = 0; i < f.commit_index(); ++i)
+                        REQUIRE_MESSAGE(f.log()[i] == committed[i], "a follower committed a wrong entry");
+                }
+            }
+        }
+        CHECK_MESSAGE(committed.size() > 5, "hardly anything was committed");
+    }
+}
+-- exercises/35_distributed_systems/12_always_open_store/always_open_store.hpp --
+// always_open_store: Checkpoint: the shop that never closes
+//
+// Raft refuses to work without a majority. An online shop would rather accept
+// your order and sort out conflicts later. That is the idea of Amazon's
+// Dynamo, and of Cassandra and Riak. In this project you build a small one. It
+// uses most of what this chapter showed: versions with vector clocks, quorums,
+// gossip-like repair and types that merge.
+//
+//     client --put--> node 4 (coordinator) --ReplicaPut--> nodes 1, 3, 5
+//                             ^                              |
+//                             +---- ReplicaPutAck -----------+
+//                      W acks: the client hears "true"
+//
+// Every node accepts every request and passes it to the N nodes responsible
+// for the key (replicas_for in cluster.hpp finds them). Two clients can
+// change a key at the same time in different places. Then the store keeps
+// BOTH values as SIBLINGS and shows them to the next reader, who merges them
+// and writes the result back, together with the clocks it has seen.
+//
+// YOUR TASK, in this order. The tests are in the same order.
+//
+//   1. older: is clock x before clock y? (Missing counters are 0.)
+//      add_version: put a version into a list of siblings. Leave it out if the
+//      list has the same clock or a newer one; remove all that are older than it.
+//   2. Node::receive for replicas: ReplicaPut stores all its versions and
+//      sends an ack. ReplicaGet answers with the versions of the key, maybe none.
+//   3. put: the clock of the new version is the context (what the client saw)
+//      with the counter of THIS node set to one more than the largest it has
+//      ever used or sees in the context. Send it to all replicas. Call done(true)
+//      after W acks from different nodes, or done(false) after `timeout` ms.
+//      get: ask all replicas, merge the first R answers with add_version, and
+//      call done(siblings), or done(nullopt) after the timeout. An unknown key
+//      gives an empty list. `done` is called exactly once per request.
+//   4. sync, called every 200 ms: send one other random node, in one Sync
+//      message, all versions of all keys for which that node is responsible
+//      too. The receiver adds them. No message if there's nothing to send.
+//
+// If this node is a replica itself, send the message to yourself as well. The
+// network delivers it, and you need no special case.
+//
+// Check it:  ./cppling check always_open_store
+// Stuck?     ./cppling hint always_open_store
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "cluster.hpp"
+#include "sim.hpp"
+
+// True if y knows everything that x knows, and more.
+inline bool older(const Clock& x, const Clock& y) {
+    // TODO
+    return false;
+}
+
+inline void add_version(std::vector<Version>& siblings, const Version& version) {
+    // TODO
+}
+
+class Node {
+public:
+    static constexpr sim::Time timeout = 200;
+
+    using PutDone = std::function<void(bool ok)>;
+    using GetDone = std::function<void(std::optional<std::vector<Version>> siblings)>;
+
+    Node(int id, Config config, sim::Network<Message>& network) : id_(id), config_(config), network_(network) {}
+
+    void put(const std::string& key, const std::string& value, const Clock& context, PutDone done) {
+        // TODO
+    }
+
+    void get(const std::string& key, GetDone done) {
+        // TODO
+    }
+
+    void sync() {
+        // TODO
+    }
+
+    void receive(int from, const Message& message) {
+        // TODO
+    }
+
+    // For the tests: what this node has stored for a key.
+    std::vector<Version> stored(const std::string& key) const {
+        auto it = data_.find(key);
+        return it == data_.end() ? std::vector<Version>{} : it->second;
+    }
+
+private:
+    int id_;
+    Config config_;
+    sim::Network<Message>& network_;
+    std::map<std::string, std::vector<Version>> data_;
+};
+-- exercises/35_distributed_systems/12_always_open_store/always_open_store_test.cpp --
+#include "always_open_store.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string text(const std::vector<Version>& siblings) {
+    std::vector<std::string> values;
+    for (const auto& s : siblings) values.push_back(s.value);
+    std::ranges::sort(values);
+    std::string out;
+    for (const auto& v : values) out += (out.empty() ? "" : " | ") + v;
+    return out.empty() ? "(none)" : out;
+}
+
+struct World {
+    sim::Network<Message> network;
+    Config config;
+    std::vector<std::unique_ptr<Node>> nodes;
+
+    explicit World(std::uint64_t seed, Config c = {}, bool syncing = false) : network(seed), config(c) {
+        for (int id = 0; id < config.nodes; ++id) {
+            nodes.push_back(std::make_unique<Node>(id, config, network));
+            start(id);
+        }
+        if (syncing)
+            network.every(200, [this] {
+                for (int id = 0; id < config.nodes; ++id)
+                    if (!down.contains(id)) nodes[static_cast<std::size_t>(id)]->sync();
+            });
+    }
+    std::set<int> down;
+    void start(int id) {
+        down.erase(id);
+        network.attach(id, [this, id](int from, const Message& m) { nodes[static_cast<std::size_t>(id)]->receive(from, m); });
+    }
+    void stop(int id) {
+        down.insert(id);
+        network.detach(id);
+    }
+    Node& node(int id) { return *nodes[static_cast<std::size_t>(id)]; }
+
+    std::string put(int at, const std::string& key, const std::string& value, const Clock& context = {}) {
+        int calls = 0;
+        std::string result = "no answer";
+        node(at).put(key, value, context, [&](bool ok) {
+            ++calls;
+            result = ok ? "ok" : "failed";
+        });
+        network.run_for(300);
+        return calls > 1 ? "answered " + std::to_string(calls) + " times" : result;
+    }
+    std::string get(int at, const std::string& key, Clock* context = nullptr) {
+        int calls = 0;
+        std::string result = "no answer";
+        node(at).get(key, [&](std::optional<std::vector<Version>> siblings) {
+            ++calls;
+            result = siblings ? text(*siblings) : "failed";
+            if (siblings && context)
+                for (const auto& s : *siblings)
+                    for (auto [n, count] : s.clock) (*context)[n] = std::max((*context)[n], count);
+        });
+        network.run_for(300);
+        return calls > 1 ? "answered " + std::to_string(calls) + " times" : result;
+    }
+    // A node that has no copy of the key.
+    int outsider(const std::string& key) const {
+        const auto replicas = replicas_for(key, config);
+        for (int id = 0; id < config.nodes; ++id)
+            if (!std::ranges::contains(replicas, id)) return id;
+        return -1;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("part 1: one clock can be older than another") {
+    CHECK(older({{1, 1}}, {{1, 2}}));
+    CHECK(older({}, {{1, 1}}));
+    CHECK(older({{1, 1}}, {{1, 1}, {2, 1}}));
+    CHECK_FALSE(older({{1, 2}}, {{1, 1}}));
+    CHECK_FALSE_MESSAGE(older({{1, 1}}, {{1, 1}}), "equal isn't older");
+    CHECK_FALSE_MESSAGE(older({{1, 1}, {2, 0}}, {{1, 1}}), "a counter of 0 is the same as none");
+    CHECK_FALSE_MESSAGE(older({{1, 1}}, {{2, 1}}), "neither knows of the other");
+    CHECK_FALSE(older({{1, 1}, {2, 3}}, {{1, 2}, {2, 1}}));
+}
+
+TEST_CASE("part 1: siblings are versions that don't know of each other") {
+    std::vector<Version> s;
+    add_version(s, {{{1, 1}}, "a"});
+    CHECK(text(s) == "a");
+    add_version(s, {{{1, 2}}, "b"});
+    CHECK_MESSAGE(text(s) == "b", "b was written by somebody who had seen a");
+    add_version(s, {{{1, 1}}, "a"});
+    CHECK_MESSAGE(text(s) == "b", "an old copy of a arrived late");
+    add_version(s, {{{1, 2}}, "b"});
+    CHECK_MESSAGE(text(s) == "b", "the same version again");
+    add_version(s, {{{1, 1}, {2, 1}}, "c"});
+    add_version(s, {{{3, 1}}, "d"});
+    CHECK(text(s) == "b | c | d");
+    add_version(s, {{{1, 2}, {2, 1}}, "e"});
+    CHECK_MESSAGE(text(s) == "d | e", "e has seen b and c, but not d");
+}
+
+TEST_CASE("part 2: a replica stores versions and gives them back") {
+    sim::Network<Message> network(1);
+    Node node(0, {}, network);
+    std::vector<Message> received;
+    network.attach(9, [&](int, const Message& m) { received.push_back(m); });
+    node.receive(9, ReplicaPut{7, "k", {{{{1, 1}}, "a"}, {{{2, 1}}, "b"}}});
+    network.run_for(50);
+    REQUIRE_MESSAGE(received.size() == 1, "a ReplicaPut should be answered");
+    REQUIRE(std::holds_alternative<ReplicaPutAck>(received[0]));
+    CHECK(std::get<ReplicaPutAck>(received[0]).request == 7);
+    CHECK(text(node.stored("k")) == "a | b");
+    node.receive(9, ReplicaGet{8, "k"});
+    network.run_for(50);
+    node.receive(9, ReplicaGet{9, "unknown"});
+    network.run_for(50);
+    REQUIRE_MESSAGE(received.size() == 3, "each ReplicaGet should be answered, also for an unknown key");
+    REQUIRE(std::holds_alternative<ReplicaGetReply>(received[1]));
+    CHECK(std::get<ReplicaGetReply>(received[1]).request == 8);
+    CHECK(text(std::get<ReplicaGetReply>(received[1]).versions) == "a | b");
+    CHECK(text(std::get<ReplicaGetReply>(received[2]).versions) == "(none)");
+}
+
+TEST_CASE("part 3: every node takes requests for every key") {
+    World w(1);
+    CHECK(w.get(0, "cart") == "(none)");
+    for (int id = 0; id < 5; ++id) {
+        CAPTURE(id);
+        const std::string key = "key" + std::to_string(id);
+        CHECK(w.put(id, key, "v") == "ok");
+        CHECK(w.get((id + 1) % 5, key) == "v");
+        for (int n = 0; n < 5; ++n) {
+            const bool responsible = std::ranges::contains(replicas_for(key, w.config), n);
+            CHECK_MESSAGE((w.node(n).stored(key).size() == 1) == responsible, "node " << n << " is " << (responsible ? "" : "not ") << "responsible for " << key);
+        }
+    }
+}
+
+TEST_CASE("part 3: a client that has seen the old value replaces it") {
+    World w(2);
+    CHECK(w.put(0, "cart", "milk") == "ok");
+    for (int id = 0; id < 5; ++id) {
+        Clock context;
+        w.get(id, "cart", &context);
+        CHECK(w.put(id, "cart", "from " + std::to_string(id), context) == "ok");
+        CHECK(w.get(0, "cart") == "from " + std::to_string(id));
+    }
+}
+
+TEST_CASE("part 3: counters are never used twice, also not after a write without context") {
+    World w(3);
+    CHECK(w.put(1, "a", "one") == "ok");
+    CHECK(w.put(1, "a", "two", {{1, 5}}) == "ok");
+    CHECK(w.put(1, "b", "three") == "ok");
+    std::set<Clock> clocks;
+    for (const auto& key : {"a", "b"})
+        for (const auto& v : w.node(replicas_for(key, w.config)[0]).stored(key)) clocks.insert(v.clock);
+    CHECK_MESSAGE(clocks.contains(Clock{{1, 6}}), "the context had 5 for node 1, so the next number is 6");
+    CHECK_MESSAGE(clocks.contains(Clock{{1, 7}}), "node 1 has already used 6");
+}
+
+TEST_CASE("part 3: quorums decide between yes and no, exactly once") {
+    World w(4);
+    const auto replicas = replicas_for("k", w.config);
+    const int client = w.outsider("k");
+    CHECK(w.put(client, "k", "v") == "ok");
+    w.stop(replicas[0]);
+    Clock context;
+    CHECK_MESSAGE(w.get(client, "k", &context) == "v", "2 of 3 replicas are there");
+    CHECK(w.put(client, "k", "w", context) == "ok");
+    w.stop(replicas[1]);
+    CHECK_MESSAGE(w.get(client, "k") == "failed", "only 1 of 3 is left, but R is 2");
+    CHECK_MESSAGE(w.put(client, "k", "x", context) == "failed", "only 1 of 3 is left, but W is 2");
+}
+
+TEST_CASE("part 3: repeated answers from one replica don't make a quorum") {
+    World w(5);
+    w.network.duplicates = 1;
+    const auto replicas = replicas_for("k", w.config);
+    w.stop(replicas[0]);
+    w.stop(replicas[1]);
+    const int client = w.outsider("k");
+    CHECK(w.put(client, "k", "v") == "failed");
+    CHECK(w.get(client, "k") == "failed");
+}
+
+TEST_CASE("part 3: a new request can be started from inside `done`") {
+    World w(6);
+    std::string result;
+    w.node(0).put("k", "v", {}, [&](bool) {
+        w.node(0).get("k", [&](std::optional<std::vector<Version>> s) { result = s ? text(*s) : "failed"; });
+    });
+    w.network.run_for(500);
+    CHECK(result == "v");
+}
+
+TEST_CASE("part 4: nodes that missed something catch up") {
+    World w(7, {}, true);
+    const auto replicas = replicas_for("k", w.config);
+    const int client = w.outsider("k");
+    w.stop(replicas[0]);
+    CHECK(w.put(client, "k", "v") == "ok");
+    w.start(replicas[0]);
+    CHECK(w.node(replicas[0]).stored("k").empty());
+    w.network.run_for(10'000);
+    CHECK_MESSAGE(text(w.node(replicas[0]).stored("k")) == "v", "it was down during the write, but 10 seconds of sync should have fixed that");
+    for (int id = 0; id < 5; ++id)
+        if (!std::ranges::contains(replicas, id)) CHECK_MESSAGE(w.node(id).stored("k").empty(), "node " << id << " isn't responsible for this key");
+}
+
+TEST_CASE("the whole story: a shopping cart in a split network") {
+    // One copy everywhere, one confirmation is enough: always open.
+    World w(8, {.nodes = 4, .copies = 4, .write_quorum = 1, .read_quorum = 1}, true);
+    CHECK(w.put(0, "cart", "milk") == "ok");
+    w.network.run_for(5000);
+    Clock seen_by_ada, seen_by_bob;
+    CHECK(w.get(1, "cart", &seen_by_ada) == "milk");
+    CHECK(w.get(3, "cart", &seen_by_bob) == "milk");
+
+    w.network.partition({{0, 1}, {2, 3}});
+    CHECK_MESSAGE(w.put(1, "cart", "milk, bread", seen_by_ada) == "ok", "the shop is open on this side of the split");
+    CHECK_MESSAGE(w.put(3, "cart", "milk, tea", seen_by_bob) == "ok", "and on the other side");
+    w.network.run_for(5000);
+    CHECK(w.get(0, "cart") == "milk, bread");
+    CHECK(w.get(2, "cart") == "milk, tea");
+
+    w.network.heal();
+    w.network.run_for(10'000);
+    Clock both;
+    CHECK_MESSAGE(w.get(0, "cart", &both) == "milk, bread | milk, tea", "neither edit knew of the other, so both must survive");
+    CHECK(w.put(0, "cart", "milk, bread, tea", both) == "ok");
+    w.network.run_for(10'000);
+    for (int id = 0; id < 4; ++id) CHECK_MESSAGE(w.get(id, "cart") == "milk, bread, tea", "asked node " << id);
+}
+
+TEST_CASE("chaos: in the end all copies are equal, and no confirmed value is lost") {
+    for (std::uint64_t seed = 20; seed < 35; ++seed) {
+        CAPTURE(seed);
+        World w(seed, {}, true);
+        w.network.loss = 0.1;
+        w.network.duplicates = 0.1;
+        w.network.max_delay = 80;
+        auto& random = w.network.random();
+        const std::vector<std::string> keys{"a", "b", "c"};
+        std::map<std::string, std::vector<Version>> confirmed;
+        for (int i = 0; i < 40; ++i) {
+            const int id = static_cast<int>(random.between(0, 4));
+            if (random.chance(0.2)) w.down.contains(id) ? w.start(id) : w.stop(id);
+            const int at = static_cast<int>(random.between(0, 4));
+            const auto& key = keys[static_cast<std::size_t>(random.between(0, 2))];
+            Clock context;
+            w.get(at, key, &context);
+            const std::string value = "v" + std::to_string(i);
+            if (w.put(at, key, value, context) != "ok") continue;
+            Version written;
+            for (int n = 0; n < 5; ++n)
+                for (const auto& v : w.node(n).stored(key))
+                    if (v.value == value) written = v;
+            REQUIRE_MESSAGE(written.value == value, "put said ok, but no node has the value");
+            confirmed[key].push_back(written);
+        }
+        w.network.loss = 0;
+        for (int id = 0; id < 5; ++id) w.start(id);
+        w.network.run_for(20'000);
+        for (const auto& key : keys) {
+            CAPTURE(key);
+            const auto replicas = replicas_for(key, w.config);
+            const auto expected = text(w.node(replicas[0]).stored(key));
+            for (int r : replicas) CHECK_MESSAGE(text(w.node(r).stored(key)) == expected, "the replicas still differ after 20 quiet seconds");
+            for (const auto& v : confirmed[key]) {
+                const auto now = w.node(replicas[0]).stored(key);
+                CHECK_MESSAGE(std::ranges::any_of(now, [&](const Version& n) { return n.clock == v.clock || older(v.clock, n.clock); }),
+                              v.value << " was confirmed, but it's gone and nothing newer replaced it");
+            }
+        }
+    }
+}
+-- exercises/35_distributed_systems/12_always_open_store/cluster.hpp --
+// Types and helpers for the store. You don't edit this file.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+using Clock = std::map<int, std::uint64_t>;  // node id -> counter
+
+struct Version {
+    Clock clock;
+    std::string value;
+    bool operator==(const Version&) const = default;
+};
+
+struct Config {
+    int nodes = 5;         // their ids are 0 to nodes - 1
+    int copies = 3;        // N
+    int write_quorum = 2;  // W
+    int read_quorum = 2;   // R
+};
+
+struct ReplicaPut {
+    int request;
+    std::string key;
+    std::vector<Version> versions;
+};
+struct ReplicaPutAck {
+    int request;
+};
+struct ReplicaGet {
+    int request;
+    std::string key;
+};
+struct ReplicaGetReply {
+    int request;  // the number from the ReplicaGet
+    std::vector<Version> versions;
+};
+struct Sync {
+    std::map<std::string, std::vector<Version>> data;
+};
+using Message = std::variant<ReplicaPut, ReplicaPutAck, ReplicaGet, ReplicaGetReply, Sync>;
+
+// Which nodes have copies of a key? This is "rendezvous hashing", a relative
+// of the hash ring: every node gets a score for this key, and the highest
+// scores win. If a node goes away, only its own keys move.
+inline std::vector<int> replicas_for(std::string_view key, const Config& config) {
+    std::vector<std::pair<std::uint64_t, int>> scores;
+    for (int node = 0; node < config.nodes; ++node) {
+        std::uint64_t h = 0xcbf29ce484222325ULL + static_cast<std::uint64_t>(node) * 0x9e3779b97f4a7c15ULL;
+        for (unsigned char c : key) h = (h ^ c) * 0x100000001b3ULL;
+        h = (h ^ (h >> 32)) * 0xd6e8feb86659fd93ULL;
+        scores.emplace_back(h ^ (h >> 32), node);
+    }
+    std::ranges::sort(scores, [](const auto& a, const auto& b) { return a > b; });
+    std::vector<int> out;
+    for (int i = 0; i < std::min(config.copies, config.nodes); ++i) out.push_back(scores[static_cast<std::size_t>(i)].second);
+    return out;
+}
+-- exercises/35_distributed_systems/12_always_open_store/sim.hpp --
+// A whole network inside one thread. You don't edit this file, but do read it.
+//
+// Real networks are slow, lose messages, deliver them twice and in the wrong
+// order. This one does all of that too, with one difference: time is a number
+// and chance comes from a seed, so every run is the same. A bug that shows up
+// with seed 17 shows up every time you use seed 17. Real databases such as
+// FoundationDB and TigerBeetle are tested in exactly this way.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <set>
+#include <utility>
+#include <vector>
+
+namespace sim {
+
+using Time = std::int64_t;  // milliseconds since the start of the simulation
+
+// The splitmix64 generator. The ones in <random> would do, but the
+// distributions there give different numbers on different platforms.
+class Random {
+public:
+    explicit Random(std::uint64_t seed) : state_(seed) {}
+
+    std::uint64_t next() {
+        std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    // A number from low to high, both included.
+    std::int64_t between(std::int64_t low, std::int64_t high) {
+        return low + static_cast<std::int64_t>(next() % static_cast<std::uint64_t>(high - low + 1));
+    }
+    bool chance(double probability) { return static_cast<double>(next() >> 11) * 0x1.0p-53 < probability; }
+
+private:
+    std::uint64_t state_;
+};
+
+template <class Message>
+class Network {
+public:
+    using Handler = std::function<void(int from, const Message& message)>;
+
+    Time min_delay = 1;  // each message takes a random time in this range,
+    Time max_delay = 10; // so a later one can overtake an earlier one
+    double loss = 0;       // how often a message disappears
+    double duplicates = 0; // how often a message arrives twice
+
+    explicit Network(std::uint64_t seed) : random_(seed) {}
+
+    Time now() const { return now_; }
+    Random& random() { return random_; }
+    int sent() const { return sent_; }
+
+    // Messages to `node` go to this function from now on.
+    void attach(int node, Handler handler) { handlers_[node] = std::move(handler); }
+    // A crashed computer: whatever arrives for it is lost.
+    void detach(int node) { handlers_.erase(node); }
+
+    void send(int from, int to, Message message) {
+        ++sent_;
+        if (random_.chance(loss)) return;
+        const int copies = random_.chance(duplicates) ? 2 : 1;
+        for (int i = 0; i < copies; ++i)
+            after(random_.between(min_delay, max_delay), [this, from, to, message] {
+                if (!connected(from, to)) return;
+                if (auto it = handlers_.find(to); it != handlers_.end()) {
+                    Handler handler = it->second;  // a copy: it may detach itself
+                    handler(from, message);
+                }
+            });
+    }
+
+    // Calls `action` once, `delay` milliseconds from now.
+    void after(Time delay, std::function<void()> action) {
+        events_.emplace(std::pair(now_ + delay, order_++), std::move(action));
+    }
+
+    // Calls `action` every `interval` milliseconds, for ever.
+    void every(Time interval, std::function<void()> action) {
+        after(interval, [this, interval, action] {
+            action();
+            every(interval, action);
+        });
+    }
+
+    // Lets time pass, and with it everything that is planned for that time.
+    void run_for(Time duration) {
+        const Time end = now_ + duration;
+        while (!events_.empty() && events_.begin()->first.first <= end) {
+            auto event = events_.extract(events_.begin());
+            now_ = event.key().first;
+            event.mapped()();
+        }
+        now_ = end;
+    }
+
+    // Cuts the network: only nodes in the same group can talk. Nodes that are
+    // in no group are on their own.
+    void partition(const std::vector<std::set<int>>& groups) {
+        group_.clear();
+        int number = 1;
+        for (const auto& group : groups) {
+            for (int node : group) group_[node] = number;
+            ++number;
+        }
+        cut_ = true;
+    }
+    void heal() { cut_ = false; }
+
+    bool connected(int a, int b) const {
+        if (!cut_ || a == b) return true;
+        auto x = group_.find(a), y = group_.find(b);
+        return x != group_.end() && y != group_.end() && x->second == y->second;
+    }
+
+private:
+    Random random_;
+    Time now_ = 0;
+    std::uint64_t order_ = 0;  // events at the same time happen in this order
+    int sent_ = 0;
+    bool cut_ = false;
+    std::map<int, int> group_;
+    std::map<int, Handler> handlers_;
+    std::map<std::pair<Time, std::uint64_t>, std::function<void()>> events_;
+};
+
+}  // namespace sim

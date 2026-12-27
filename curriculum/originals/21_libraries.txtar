@@ -1,0 +1,1589 @@
+-- exercises/21_libraries/01_json_orders/json_orders.hpp --
+// json_orders: Bug hunt: the order without a note
+//
+// JSON is how programs on the internet talk. C++ has no JSON in its standard
+// library, and most projects use "JSON for Modern C++" by Niels Lohmann:
+//
+//     #include <nlohmann/json.hpp>
+//     auto j = nlohmann::json::parse(R"({"name": "Bo", "tags": ["a", "b"]})");
+//     j.at("name").get<std::string>()     // throws if there is no "name"
+//     j["name"]                           // for writing; adds a missing key
+//     j.value("age", 18)                  // 18 if there is no "age"
+//     for (const auto& tag : j.at("tags")) ...
+//
+//     nlohmann::json out = {{"ok", true}, {"count", 3}};
+//     out.dump()                          // {"count":3,"ok":true}
+//
+// On a `const json`, [] with a missing key is undefined behaviour.
+//
+// YOUR TASK: this code was only ever tried with perfect orders. Repair it.
+// - "note" is optional. A missing note and `null` both mean: empty.
+// - Everything else is required. Whatever is wrong with the text, the caller
+//   gets a std::invalid_argument. It shouldn't have to know our JSON library.
+// - confirmation() must return correct JSON for every name.
+//
+// Check it:  ./cppling check json_orders
+// Stuck?     ./cppling hint json_orders
+#pragma once
+
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <string>
+
+struct Order {
+    int id = 0;
+    std::string customer;
+    std::string note;
+    int pieces = 0;  // of all items together
+};
+
+// {"id": 7, "customer": {"name": "Ada"}, "note": "ring twice",
+//  "items": [{"sku": "tea", "amount": 2}, {"sku": "cup", "amount": 1}]}
+inline Order read_order(const std::string& text) {
+    const nlohmann::json j = nlohmann::json::parse(text);
+    Order order;
+    order.id = j["id"];
+    order.customer = j["customer"]["name"];
+    order.note = j["note"];
+    for (const auto& item : j["items"]) order.pieces += item["amount"].get<int>();
+    return order;
+}
+
+// {"order": 7, "message": "Thank you, Ada!", "pieces": 3}
+inline std::string confirmation(const Order& order) {
+    return "{\"order\": " + std::to_string(order.id) + ", \"message\": \"Thank you, " + order.customer +
+           "!\", \"pieces\": " + std::to_string(order.pieces) + "}";
+}
+-- exercises/21_libraries/01_json_orders/json_orders_test.cpp --
+#include "json_orders.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <string>
+
+TEST_CASE("a perfect order") {
+    Order order = read_order(R"({"id": 7, "customer": {"name": "Ada"}, "note": "ring twice",
+                                 "items": [{"sku": "tea", "amount": 2}, {"sku": "cup", "amount": 1}]})");
+    CHECK(order.id == 7);
+    CHECK(order.customer == "Ada");
+    CHECK(order.note == "ring twice");
+    CHECK(order.pieces == 3);
+}
+
+TEST_CASE("the note may be null or missing") {
+    CHECK(read_order(R"({"id": 1, "customer": {"name": "Bo"}, "note": null, "items": []})").note == "");
+    CHECK(read_order(R"({"id": 1, "customer": {"name": "Bo"}, "items": []})").note == "");
+}
+
+TEST_CASE("everything that is wrong becomes std::invalid_argument") {
+    for (const char* text : {
+             "",
+             "{\"id\": 7,",
+             "[]",
+             "42",
+             R"({"customer": {"name": "Bo"}, "items": []})",
+             R"({"id": "seven", "customer": {"name": "Bo"}, "items": []})",
+             R"({"id": 1, "customer": {}, "items": []})",
+             R"({"id": 1, "customer": "Bo", "items": []})",
+             R"({"id": 1, "customer": {"name": "Bo"}})",
+             R"({"id": 1, "customer": {"name": "Bo"}, "items": [{"sku": "tea"}]})",
+             R"({"id": 1, "customer": {"name": "Bo"}, "note": 5, "items": []})",
+         }) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(read_order(text), std::invalid_argument);
+    }
+}
+
+TEST_CASE("the confirmation is correct JSON, whatever the name is") {
+    for (std::string name : {"Ada", "Dwayne \"The Rock\" Johnson", "back\\slash", "two\nlines", "Zoë"}) {
+        CAPTURE(name);
+        std::string text = confirmation({.id = 7, .customer = name, .note = "", .pieces = 3});
+        REQUIRE_MESSAGE(nlohmann::json::accept(text), "this is not JSON: " << text);
+        auto j = nlohmann::json::parse(text);
+        CHECK(j.at("order") == 7);
+        CHECK(j.at("message") == "Thank you, " + name + "!");
+        CHECK(j.at("pieces") == 3);
+    }
+}
+-- exercises/21_libraries/02_json_mapping/json_mapping.hpp --
+// json_mapping: Your structs, as JSON
+//
+// Picking out every field by hand gets boring. The library can convert your own
+// types if it finds two functions next to them, in the same namespace:
+//
+//     struct Pet { std::string name; int age = 0; };
+//
+//     void to_json(nlohmann::json& j, const Pet& p) { j = {{"name", p.name}, {"age", p.age}}; }
+//     void from_json(const nlohmann::json& j, Pet& p) { j.at("name").get_to(p.name); ... }
+//
+//     nlohmann::json j = pet;  auto pet = j.get<Pet>();  std::vector<Pet> works too
+//
+// A macro writes both for you. ..._WITH_DEFAULT keeps the struct's default for
+// every key that is missing:
+//
+//     NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Pet, name, age)
+//
+// YOUR TASK: write save and load for Settings, with any mix of the two ways.
+// - The keys are called like the members. Missing keys keep their default, and
+//   unknown keys are ignored (so old and new versions understand each other).
+// - theme is one of the texts "system", "light", "dark". Another text is an
+//   error: std::invalid_argument.
+// - font is left out of the JSON when it is empty.
+// - volume must be 0 to 10, or std::invalid_argument.
+// Wrong types may throw the library's own exceptions.
+//
+// Check it:  ./cppling check json_mapping
+// Stuck?     ./cppling hint json_mapping
+#pragma once
+
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+enum class Theme { system, light, dark };
+
+struct Window {
+    int width = 800;
+    int height = 600;
+    bool operator==(const Window&) const = default;
+};
+
+struct Settings {
+    Theme theme = Theme::system;
+    int volume = 5;
+    std::optional<std::string> font;
+    std::vector<Window> windows;
+    bool operator==(const Settings&) const = default;
+};
+
+inline std::string save(const Settings& settings) {
+    // TODO
+    (void)settings;
+    return "{}";
+}
+
+inline Settings load(const std::string& text) {
+    // TODO
+    (void)text;
+    return {};
+}
+-- exercises/21_libraries/02_json_mapping/json_mapping_test.cpp --
+#include "json_mapping.hpp"
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <string>
+
+using nlohmann::json;
+
+TEST_CASE("saving writes every setting under its name") {
+    Settings s{.theme = Theme::dark, .volume = 8, .font = "Inter", .windows = {{100, 200}, {300, 400}}};
+    CHECK(json::parse(save(s)) == json::parse(R"({"theme": "dark", "volume": 8, "font": "Inter",
+        "windows": [{"width": 100, "height": 200}, {"width": 300, "height": 400}]})"));
+}
+
+TEST_CASE("an empty font is left out") {
+    auto j = json::parse(save(Settings{}));
+    CHECK_FALSE(j.contains("font"));
+    CHECK(j.value("theme", "missing") == "system");
+    CHECK(j.contains("windows"));
+}
+
+TEST_CASE("loading brings everything back") {
+    for (Theme theme : {Theme::system, Theme::light, Theme::dark}) {
+        Settings s{.theme = theme, .volume = 0, .font = "Serif", .windows = {{1, 2}}};
+        CHECK(load(save(s)) == s);
+    }
+    CHECK(load(save(Settings{})) == Settings{});
+}
+
+TEST_CASE("missing keys keep their defaults, unknown keys are ignored") {
+    CHECK(load("{}") == Settings{});
+    Settings s = load(R"({"volume": 7, "invented_in_2040": [1, 2], "windows": [{"width": 5}]})");
+    CHECK(s.volume == 7);
+    CHECK(s.theme == Theme::system);
+    REQUIRE(s.windows.size() == 1);
+    CHECK(s.windows[0] == Window{5, 600});
+}
+
+TEST_CASE("values that make no sense are refused") {
+    CHECK_THROWS_AS(load(R"({"theme": "drak"})"), std::invalid_argument);
+    CHECK_THROWS_AS(load(R"({"volume": 11})"), std::invalid_argument);
+    CHECK_THROWS_AS(load(R"({"volume": -1})"), std::invalid_argument);
+    CHECK(load(R"({"volume": 10})").volume == 10);
+    CHECK_THROWS(load(R"({"volume": "loud"})"));
+    CHECK_THROWS(load("not json"));
+}
+-- exercises/21_libraries/03_fmt_receipt/fmt_receipt.hpp --
+// fmt_receipt: Print a receipt
+//
+// std::format came from a library: {fmt}. The original is still ahead. It works
+// with older compilers, prints lists, colours text, and is very fast. That is
+// why you find it in so many projects.
+//
+//     fmt::format("{:>8.2f}", 3.14159)           "    3.14"
+//     fmt::format("{:*<{}}", "ab", width)        the width is a parameter, too
+//     fmt::format("{}", fmt::join(list, " + "))  "1 + 2 + 3"   (fmt/ranges.h)
+//
+// To print your own type, specialise fmt::formatter. `parse` reads what stands
+// after the colon, `format` writes. If you derive from the formatter of a text,
+// you inherit parse, and with it all the options for width and alignment:
+//
+//     template <>
+//     struct fmt::formatter<Point> : fmt::formatter<std::string_view> {
+//         auto format(const Point& p, format_context& ctx) const {
+//             return formatter<std::string_view>::format(some_text, ctx);
+//         }
+//     };
+//
+// YOUR TASK:
+// 1. Money: 1250 cents of EUR print as "12.50 EUR", -5 cents as "-0.05 EUR".
+//    Width, alignment and fill must work: "{:>12}".
+// 2. receipt: one line per item, see the comment there.
+//
+// Check it:  ./cppling check fmt_receipt
+// Stuck?     ./cppling hint fmt_receipt
+#pragma once
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Money {
+    std::int64_t cents = 0;
+    std::string currency = "EUR";
+};
+
+struct Item {
+    std::string name;
+    Money price;
+    std::vector<std::string> tags;
+};
+
+template <>
+struct fmt::formatter<Money> : fmt::formatter<std::string_view> {
+    auto format(const Money& money, format_context& ctx) const {
+        // TODO
+        (void)money;
+        return formatter<std::string_view>::format("?", ctx);
+    }
+};
+
+// Every line has exactly `width` characters (if the texts fit): the name on the
+// left, the price on the right, dots in between. Tags follow the name in
+// brackets. Every line ends with '\n'. With width 30:
+//
+//     Tea (green, organic)..4.50 EUR
+//     Cup..................12.00 EUR
+inline std::string receipt(const std::vector<Item>& items, int width) {
+    // TODO
+    (void)items;
+    (void)width;
+    return "";
+}
+-- exercises/21_libraries/03_fmt_receipt/fmt_receipt_test.cpp --
+#include "fmt_receipt.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <string>
+
+TEST_CASE("money prints with two decimals and its currency") {
+    CHECK(fmt::format("{}", Money{1250}) == "12.50 EUR");
+    CHECK(fmt::format("{}", Money{5}) == "0.05 EUR");
+    CHECK(fmt::format("{}", Money{0, "USD"}) == "0.00 USD");
+    CHECK(fmt::format("{}", Money{100'000'000'001}) == "1000000000.01 EUR");
+}
+
+TEST_CASE("negative money has its sign in front, even below one") {
+    CHECK(fmt::format("{}", Money{-1250}) == "-12.50 EUR");
+    CHECK(fmt::format("{}", Money{-5}) == "-0.05 EUR");
+}
+
+TEST_CASE("the usual options work for money") {
+    CHECK(fmt::format("[{:>12}]", Money{1250}) == "[   12.50 EUR]");
+    CHECK(fmt::format("[{:<12}]", Money{1250}) == "[12.50 EUR   ]");
+    CHECK(fmt::format("[{:*^13}]", Money{1250}) == "[**12.50 EUR**]");
+    CHECK(fmt::format("[{:>{}}]", Money{1250}, 10) == "[ 12.50 EUR]");
+}
+
+TEST_CASE("a receipt has straight edges") {
+    std::vector<Item> items{{"Tea", {450}, {"green", "organic"}}, {"Cup", {1200}, {}}, {"Voucher", {-500}, {"gift"}}};
+    CHECK(receipt(items, 30) ==
+          "Tea (green, organic)..4.50 EUR\n"
+          "Cup..................12.00 EUR\n"
+          "Voucher (gift).......-5.00 EUR\n");
+    CHECK(receipt({{"Cup", {1200}, {}}}, 15) == "Cup...12.00 EUR\n");
+    CHECK(receipt({}, 30) == "");
+}
+
+TEST_CASE("texts that are too long are not cut off") {
+    CHECK(receipt({{"A very long name", {100}, {}}}, 10) == "A very long name1.00 EUR\n");
+}
+-- exercises/21_libraries/04_spdlog_lazy/row.hpp --
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct Row {
+    int id = 0;
+    std::vector<std::string> cells;
+
+    // Imagine that this takes a long time.
+    std::string dump() const {
+        ++dumps;
+        std::string text = "{id " + std::to_string(id);
+        for (const auto& cell : cells) text += ", '" + cell + "'";
+        return text + "}";
+    }
+
+    static inline int dumps = 0;  // how often dump() ran
+};
+-- exercises/21_libraries/04_spdlog_lazy/spdlog_lazy.hpp --
+// spdlog_lazy: Logging that costs nothing when it is off
+//
+// spdlog is the most popular logging library for C++. A logger has a name, a
+// level (messages below it are dropped), and sinks, which are the places the
+// text goes to: the terminal, files, or here a stream.
+//
+//     auto sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+//     auto log = std::make_shared<spdlog::logger>("shop", sink);
+//     log->set_level(spdlog::level::info);
+//     log->set_pattern("%H:%M:%S [%l] %v");      // %n name, %l level, %v text
+//     log->info("sold {} cups to {}", 3, "Ada"); // formats like {fmt}
+//
+// spdlog formats only if the message is really wanted. But everything you do
+// BEFORE the call is done always, also for dropped messages:
+//
+//     log->debug("state: " + very_long_dump());  // expensive, even when off
+//
+// YOUR TASK:
+// 1. make_logger: a logger called `name`, which writes to `out` with
+//    spdlog::sinks::ostream_sink_mt. The pattern is "[level] name: text". It
+//    starts at level info, and flushes at once for errors and worse.
+// 2. Importer: the messages stay as they are, but Row::dump() must not run
+//    for messages that nobody sees.
+//
+// Check it:  ./cppling check spdlog_lazy
+// Stuck?     ./cppling hint spdlog_lazy
+#pragma once
+
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+
+#include <memory>
+#include <ostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "row.hpp"
+
+inline std::shared_ptr<spdlog::logger> make_logger(const std::string& name, std::ostream& out) {
+    // TODO
+    (void)out;
+    return std::make_shared<spdlog::logger>(name);
+}
+
+class Importer {
+public:
+    explicit Importer(std::shared_ptr<spdlog::logger> log) : log_(std::move(log)) {}
+
+    // Returns how many rows were good.
+    int import(const std::vector<Row>& rows) {
+        int good = 0;
+        for (const Row& row : rows) {
+            log_->debug("reading " + row.dump());
+            std::string problem = "row " + std::to_string(row.id) + " has no cells: " + row.dump();
+            if (row.cells.empty()) {
+                log_->warn(problem);
+            } else {
+                ++good;
+            }
+        }
+        log_->info("imported " + std::to_string(good) + " of " + std::to_string(rows.size()) + " rows");
+        return good;
+    }
+
+private:
+    std::shared_ptr<spdlog::logger> log_;
+};
+-- exercises/21_libraries/04_spdlog_lazy/spdlog_lazy_test.cpp --
+#include "spdlog_lazy.hpp"
+
+#include <doctest/doctest.h>
+
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "row.hpp"
+
+TEST_CASE("the logger writes level, name and text") {
+    std::ostringstream out;
+    auto log = make_logger("shop", out);
+    log->info("sold {} cups", 3);
+    log->warn("only {} left", 1);
+    log->debug("nobody wants to read this");
+    log->flush();
+    CHECK(out.str() == "[info] shop: sold 3 cups\n[warning] shop: only 1 left\n");
+}
+
+TEST_CASE("errors are flushed at once") {
+    std::ostringstream out;
+    auto log = make_logger("shop", out);
+    CHECK_MESSAGE(log->flush_level() == spdlog::level::err, "after a crash, the last error should be in the file");
+}
+
+TEST_CASE("the messages of an import") {
+    std::ostringstream out;
+    auto log = make_logger("import", out);
+    log->set_level(spdlog::level::debug);
+    Importer importer(log);
+    CHECK(importer.import({{1, {"tea", "4"}}, {2, {}}}) == 1);
+    log->flush();
+    CHECK(out.str() ==
+          "[debug] import: reading {id 1, 'tea', '4'}\n"
+          "[debug] import: reading {id 2}\n"
+          "[warning] import: row 2 has no cells: {id 2}\n"
+          "[info] import: imported 1 of 2 rows\n");
+}
+
+TEST_CASE("braces in the data are only data") {
+    std::ostringstream out;
+    auto log = make_logger("import", out);
+    log->set_level(spdlog::level::debug);
+    Importer(log).import({{1, {"{} {0:x}"}}});
+    log->flush();
+    CHECK(out.str() == "[debug] import: reading {id 1, '{} {0:x}'}\n[info] import: imported 1 of 1 rows\n");
+}
+
+TEST_CASE("rows are only dumped for messages that somebody sees") {
+    std::ostringstream out;
+    auto log = make_logger("import", out);
+    std::vector<Row> rows(1000, Row{1, {"x"}});
+    rows.push_back({1001, {}});
+
+    Row::dumps = 0;
+    CHECK(Importer(log).import(rows) == 1000);
+    CHECK_MESSAGE(Row::dumps == 1, "level info shows one warning with a dump, but dump() ran " << Row::dumps << " times");
+
+    log->set_level(spdlog::level::err);
+    Row::dumps = 0;
+    Importer(log).import(rows);
+    CHECK_MESSAGE(Row::dumps == 0, "level error shows no dump at all, but dump() ran " << Row::dumps << " times");
+}
+-- exercises/21_libraries/05_cli11_backup/cli11_backup.hpp --
+// cli11_backup: A command line like the big ones
+//
+// Good command line tools explain themselves: --help, short and long names,
+// clear errors. CLI11 does all of that. You bind options to variables:
+//
+//     CLI::App app{"Resizes pictures", "resize"};
+//     int width = 100;
+//     bool grey = false;
+//     std::string file;
+//     app.add_option("file", file, "The picture")->required();     // positional
+//     app.add_option("-w,--width", width, "In pixels")->check(CLI::Range(1, 5000));
+//     app.add_flag("-g,--grey", grey, "Without colours");
+//     app.parse(argc, argv);     // throws CLI::ParseError, also for --help!
+//
+// app.exit(error, out, err) prints the message for such an exception (or the
+// help text), and returns the exit code that main should return.
+//
+// YOUR TASK: write parse_args for this tool:
+//     backup [options] source...
+//     source             one or more folders, required
+//     -t, --target       where to, required
+//     -l, --level        compression, 1 to 9, normally 6
+//     -x, --exclude      a pattern to skip; may be given several times
+//     -n, --dry-run      only show what would happen
+//     -v, --verbose      may be repeated: -vv gives 2
+//
+// Check it:  ./cppling check cli11_backup
+// Stuck?     ./cppling hint cli11_backup
+#pragma once
+
+#include <CLI/CLI.hpp>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+struct Options {
+    std::vector<std::string> sources;
+    std::string target;
+    int level = 6;
+    std::vector<std::string> excludes;
+    bool dry_run = false;
+    int verbosity = 0;
+};
+
+struct ParseResult {
+    std::optional<Options> options;  // empty if the program should stop now
+    int exit_code = 0;               // for that case
+    std::string output;              // what CLI11 printed: help or an error
+};
+
+inline ParseResult parse_args(int argc, const char* const* argv) {
+    // TODO
+    (void)argc;
+    (void)argv;
+    return {};
+}
+-- exercises/21_libraries/05_cli11_backup/cli11_backup_test.cpp --
+#include "cli11_backup.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+ParseResult run(std::vector<const char*> args) {
+    args.insert(args.begin(), "backup");
+    return parse_args(static_cast<int>(args.size()), args.data());
+}
+
+using Words = std::vector<std::string>;
+
+}  // namespace
+
+TEST_CASE("only what is required") {
+    auto r = run({"docs", "--target", "/mnt/usb"});
+    REQUIRE_MESSAGE(r.options.has_value(), "refused: " << r.output);
+    CHECK(r.options->sources == Words{"docs"});
+    CHECK(r.options->target == "/mnt/usb");
+    CHECK(r.options->level == 6);
+    CHECK(r.options->excludes.empty());
+    CHECK_FALSE(r.options->dry_run);
+    CHECK(r.options->verbosity == 0);
+}
+
+TEST_CASE("everything at once, with short names") {
+    auto r = run({"-nvv", "-l9", "-x", "*.tmp", "docs", "music", "-t", "/mnt/usb", "-x", "cache"});
+    REQUIRE_MESSAGE(r.options.has_value(), "refused: " << r.output);
+    CHECK_MESSAGE((r.options->excludes == Words{"*.tmp", "cache"}), "each -x takes exactly one pattern");
+    CHECK(r.options->sources == Words{"docs", "music"});
+    CHECK(r.options->level == 9);
+    CHECK(r.options->dry_run);
+    CHECK(r.options->verbosity == 2);
+}
+
+TEST_CASE("long names, also with an equals sign") {
+    auto r = run({"--level=1", "--dry-run", "--verbose", "--exclude=a", "--target=/x", "docs"});
+    REQUIRE_MESSAGE(r.options.has_value(), "refused: " << r.output);
+    CHECK(r.options->level == 1);
+    CHECK(r.options->excludes == Words{"a"});
+    CHECK(r.options->verbosity == 1);
+}
+
+TEST_CASE("mistakes end with an error code and a message that helps") {
+    struct Mistake {
+        std::vector<const char*> args;
+        std::string mentions;
+    };
+    for (const auto& [args, mentions] : std::vector<Mistake>{
+             {{"docs"}, "--target"},
+             {{"-t", "/x"}, "source"},
+             {{"docs", "-t", "/x", "--level", "10"}, "--level"},
+             {{"docs", "-t", "/x", "--level", "much"}, "--level"},
+             {{"docs", "-t", "/x", "--turbo"}, "--turbo"},
+         }) {
+        CAPTURE(mentions);
+        auto r = run(args);
+        CHECK_FALSE(r.options.has_value());
+        CHECK(r.exit_code != 0);
+        CHECK_MESSAGE(r.output.find(mentions) != std::string::npos, "the output is: " << r.output);
+    }
+}
+
+TEST_CASE("--help is no mistake") {
+    auto r = run({"--help"});
+    CHECK_FALSE(r.options.has_value());
+    CHECK(r.exit_code == 0);
+    for (const char* word : {"source", "--target", "--level", "--exclude", "--dry-run", "--verbose"}) {
+        CAPTURE(word);
+        CHECK(r.output.find(word) != std::string::npos);
+    }
+}
+-- exercises/21_libraries/06_toml_config/toml_config.hpp --
+// toml_config: Settings that people like to write
+//
+// JSON has no comments and hates forgotten commas. TOML is made for humans, and
+// this course uses it too: look into the folder curriculum/. With toml++:
+//
+//     toml::table t = toml::parse(text);                    // or toml::parse_file
+//     int size = t["font"]["size"].value_or(12);            // 12 if it is missing
+//     if (auto list = t["plugins"].as_array())
+//         for (const toml::node& n : *list) ...
+//     t.get("title")->source().begin.line                   // where it was written
+//
+// value_or has a trap: with size = "big" you get 12, and the user wonders why
+// the setting is ignored. A good program says what is wrong, and in which line.
+//
+// YOUR TASK: write load_config.
+//     host = "0.0.0.0"          # text, default "127.0.0.1"
+//     port = 9000               # 1 to 65535, default 8080
+//     [[route]]                 # any number of them, order matters
+//     path = "/api"             # required, starts with /
+//     target = "http://a:1"     # required
+// A problem throws ConfigError. Its message begins with the line: "line 3: ".
+// That includes broken TOML, wrong types, and a port or path that makes no
+// sense. If a key is missing in a route, use the line of its [[route]].
+//
+// Check it:  ./cppling check toml_config
+// Stuck?     ./cppling hint toml_config
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <toml.hpp>
+#include <vector>
+
+struct ConfigError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Route {
+    std::string path;
+    std::string target;
+};
+
+struct Config {
+    std::string host = "127.0.0.1";
+    int port = 8080;
+    std::vector<Route> routes;
+};
+
+inline Config load_config(std::string_view text) {
+    // TODO
+    (void)text;
+    return {};
+}
+-- exercises/21_libraries/06_toml_config/toml_config_test.cpp --
+#include "toml_config.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+namespace {
+
+// The message of the ConfigError, or a text that says there was none.
+std::string error_of(std::string_view text) {
+    try {
+        load_config(text);
+        return "(no error)";
+    } catch (const ConfigError& e) {
+        return e.what();
+    }
+}
+
+void check_line(std::string_view text, int line) {
+    CAPTURE(text);
+    std::string message = error_of(text);
+    CHECK_MESSAGE(message.starts_with("line " + std::to_string(line) + ": "),
+                  "expected an error in line " << line << ", but got: " << message);
+}
+
+}  // namespace
+
+TEST_CASE("an empty file means: only defaults") {
+    Config c = load_config("# nothing here\n");
+    CHECK(c.host == "127.0.0.1");
+    CHECK(c.port == 8080);
+    CHECK(c.routes.empty());
+}
+
+TEST_CASE("a complete file") {
+    Config c = load_config(R"(
+host = "0.0.0.0"
+port = 9000        # for tests
+
+[[route]]
+path = "/api"
+target = "http://backend:81"
+
+[[route]]
+path = "/"
+target = "http://frontend:82"
+)");
+    CHECK(c.host == "0.0.0.0");
+    CHECK(c.port == 9000);
+    REQUIRE(c.routes.size() == 2);
+    CHECK(c.routes[0].path == "/api");
+    CHECK(c.routes[0].target == "http://backend:81");
+    CHECK(c.routes[1].path == "/");
+}
+
+TEST_CASE("the limits of a port") {
+    CHECK(load_config("port = 1").port == 1);
+    CHECK(load_config("port = 65535").port == 65535);
+    check_line("host = \"a\"\nport = 0", 2);
+    check_line("port = 65536", 1);
+    check_line("port = 4294975376", 1);  // 8080, if somebody only keeps 32 bits
+}
+
+TEST_CASE("wrong types are errors, not defaults") {
+    check_line("\n\nport = \"9000\"", 3);
+    check_line("port = 80.5", 1);
+    check_line("host = 127", 1);
+    check_line("host = \"a\"\nroute = 5", 2);
+    check_line("route = [1]", 1);
+}
+
+TEST_CASE("broken TOML names its line") {
+    check_line("host = \"a\"\nport = \n", 2);
+    check_line("host = \"a\"\n\nport 5\n", 3);
+}
+
+TEST_CASE("routes must be complete") {
+    check_line("port = 1\n[[route]]\npath = \"/a\"\n", 2);
+    check_line("[[route]]\ntarget = \"x\"\n", 1);
+    check_line("[[route]]\ntarget = \"x\"\npath = \"api\"\n", 3);
+    check_line("[[route]]\npath = \"/a\"\ntarget = false\n", 3);
+}
+-- exercises/21_libraries/07_magic_enum_names/magic_enum_names.hpp --
+// magic_enum_names: No more endless switches
+//
+// C++ can't print the name of an enum value. So people write a switch for every
+// enum, and forget it when a value is added. (C++26 has reflection for this.)
+// Until then the library magic_enum helps, with a trick: compilers put the names
+// into __PRETTY_FUNCTION__, and the library reads them there, at compile time.
+//
+//     enum class Fruit { apple, pear };
+//     magic_enum::enum_name(Fruit::pear)          // "pear", or "" if unknown
+//     magic_enum::enum_cast<Fruit>("apple")       // std::optional<Fruit>
+//     magic_enum::enum_values<Fruit>()            // std::array of all values
+//     magic_enum::enum_cast<Fruit>(text, magic_enum::case_insensitive)
+//
+// It has to try all numbers, so it only looks at -128 to 127. For an enum with
+// larger values you raise the limit:
+//
+//     template <>
+//     struct magic_enum::customize::enum_range<Money> {
+//         static constexpr int min = 0;
+//         static constexpr int max = 1000;
+//     };
+//
+// YOUR TASK: refactor the three functions, so that they work for EVERY enum,
+// without listing any names. HttpStatus must work as well.
+//
+// Check it:  ./cppling check magic_enum_names
+// Stuck?     ./cppling hint magic_enum_names
+#pragma once
+
+#include <magic_enum/magic_enum.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+enum class OrderStatus { created, paid, packed, sent };
+enum class HttpStatus { ok = 200, created = 201, not_found = 404, teapot = 418, unavailable = 503 };
+
+// "paid". For a number that has no name: "unknown(17)".
+template <class E>
+std::string name_of(E value) {
+    if constexpr (std::is_same_v<E, OrderStatus>) {
+        switch (value) {
+            case OrderStatus::created: return "created";
+            case OrderStatus::paid: return "paid";
+            case OrderStatus::sent: return "sent";
+            default: break;
+        }
+    }
+    return "unknown(" + std::to_string(static_cast<int>(value)) + ")";
+}
+
+// The other way round. Upper and lower case don't matter.
+template <class E>
+std::optional<E> parse(std::string_view text) {
+    if constexpr (std::is_same_v<E, OrderStatus>) {
+        if (text == "created") return OrderStatus::created;
+        if (text == "paid") return OrderStatus::paid;
+        if (text == "sent") return OrderStatus::sent;
+    }
+    return std::nullopt;
+}
+
+// All names for an error message: "created, paid, packed or sent".
+template <class E>
+std::string choices() {
+    return "created, paid or sent";
+}
+-- exercises/21_libraries/07_magic_enum_names/magic_enum_names_test.cpp --
+#include "magic_enum_names.hpp"
+
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <string>
+
+// Enums that magic_enum_names.hpp knows nothing about.
+enum class Direction { north, east, south, west };
+enum class Mood : unsigned char { good = 3, bad = 7 };
+enum class Lonely { only };
+
+TEST_CASE("every order status has a name") {
+    CHECK(name_of(OrderStatus::created) == "created");
+    CHECK(name_of(OrderStatus::packed) == "packed");
+    CHECK(name_of(OrderStatus::sent) == "sent");
+}
+
+TEST_CASE("any other enum works too") {
+    CHECK(name_of(Direction::west) == "west");
+    CHECK(name_of(Mood::bad) == "bad");
+    CHECK(parse<Direction>("east") == Direction::east);
+    CHECK(parse<Mood>("good") == Mood::good);
+}
+
+TEST_CASE("enums with large numbers") {
+    CHECK(name_of(HttpStatus::ok) == "ok");
+    CHECK(name_of(HttpStatus::teapot) == "teapot");
+    CHECK(parse<HttpStatus>("unavailable") == HttpStatus::unavailable);
+}
+
+TEST_CASE("numbers without a name") {
+    CHECK(name_of(static_cast<OrderStatus>(17)) == "unknown(17)");
+    CHECK(name_of(static_cast<HttpStatus>(299)) == "unknown(299)");
+}
+
+TEST_CASE("reading ignores upper and lower case") {
+    CHECK(parse<OrderStatus>("Packed") == OrderStatus::packed);
+    CHECK(parse<OrderStatus>("SENT") == OrderStatus::sent);
+    CHECK(parse<OrderStatus>("send") == std::nullopt);
+    CHECK(parse<OrderStatus>("") == std::nullopt);
+}
+
+TEST_CASE("the choices for an error message") {
+    CHECK(choices<OrderStatus>() == "created, paid, packed or sent");
+    CHECK(choices<Mood>() == "good or bad");
+    CHECK(choices<Lonely>() == "only");
+    CHECK(choices<HttpStatus>() == "ok, created, not_found, teapot or unavailable");
+}
+-- exercises/21_libraries/08_taskflow_report/taskflow_report.hpp --
+// taskflow_report: Draw the work as a graph
+//
+// Some steps of a job depend on others, some could run at the same time. With
+// plain threads you would need futures and latches for that. With Taskflow you
+// describe the graph, and an executor (a thread pool) runs it:
+//
+//     tf::Executor executor;
+//     tf::Taskflow flow;
+//     auto [boil, grind, brew] = flow.emplace([] { ... }, [] { ... }, [] { ... });
+//     brew.succeed(boil, grind);          // brew runs after both
+//     boil.precede(brew);                 // the same, seen from the other side
+//     executor.run(flow).get();           // waits, and passes on exceptions
+//
+// Here is a nightly report:
+//
+//     load_users  --+             +--> statistics --+
+//                   +--> merge ---+                 +--> publish
+//     load_orders --+             +--> charts     --+
+//
+// YOUR TASK: the function below runs the steps one after the other. Turn it into
+// a graph: steps start as soon as they can, independent ones at the same time.
+// If a step throws, the caller gets the exception, and nothing is published.
+//
+// Check it:  ./cppling check taskflow_report
+// Stuck?     ./cppling hint taskflow_report
+#pragma once
+
+#include <functional>
+#include <taskflow/taskflow.hpp>
+
+struct Steps {
+    std::function<void()> load_users;
+    std::function<void()> load_orders;
+    std::function<void()> merge;
+    std::function<void()> statistics;
+    std::function<void()> charts;
+    std::function<void()> publish;
+};
+
+inline void run_report(tf::Executor& executor, const Steps& steps) {
+    (void)executor;
+    steps.load_users();
+    steps.load_orders();
+    steps.merge();
+    steps.statistics();
+    steps.charts();
+    steps.publish();
+}
+-- exercises/21_libraries/08_taskflow_report/taskflow_report_test.cpp --
+#include "taskflow_report.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+// Notes when each step started and ended.
+class Diary {
+public:
+    void write(const std::string& event) {
+        std::scoped_lock lock(m_);
+        events_.push_back(event);
+    }
+    int position(const std::string& event) const {
+        std::scoped_lock lock(m_);
+        auto it = std::ranges::find(events_, event);
+        return it == events_.end() ? -1 : static_cast<int>(it - events_.begin());
+    }
+
+private:
+    mutable std::mutex m_;
+    std::vector<std::string> events_;
+};
+
+// Two steps meet here. False if the other one doesn't come within the limit.
+class MeetingPoint {
+public:
+    bool meet() {
+        std::unique_lock lock(m_);
+        ++here_;
+        cv_.notify_all();
+        return cv_.wait_for(lock, std::chrono::seconds(3), [&] { return here_ >= 2; });
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    int here_ = 0;
+};
+
+Steps recorded(Diary& diary) {
+    auto step = [&diary](std::string name) {
+        return [&diary, name] {
+            diary.write("start " + name);
+            diary.write("end " + name);
+        };
+    };
+    return {step("load_users"), step("load_orders"), step("merge"), step("statistics"), step("charts"), step("publish")};
+}
+
+}  // namespace
+
+TEST_CASE("no step starts before the steps it needs have ended") {
+    tf::Executor executor(4);
+    for (int round = 0; round < 50; ++round) {
+        Diary diary;
+        run_report(executor, recorded(diary));
+        const std::vector<std::pair<std::string, std::string>> arrows{
+            {"load_users", "merge"}, {"load_orders", "merge"},    {"merge", "statistics"},
+            {"merge", "charts"},     {"statistics", "publish"}, {"charts", "publish"}};
+        for (const auto& [first, second] : arrows) {
+            CAPTURE(round);
+            CAPTURE(first);
+            CAPTURE(second);
+            REQUIRE_MESSAGE(diary.position("start " + second) >= 0, "this step never ran, or the report didn't wait for it");
+            REQUIRE(diary.position("end " + first) < diary.position("start " + second));
+        }
+    }
+}
+
+TEST_CASE("both files are loaded at the same time") {
+    tf::Executor executor(4);
+    Diary diary;
+    MeetingPoint point;
+    bool users = false, orders = false;
+    Steps steps = recorded(diary);
+    steps.load_users = [&] { users = point.meet(); };
+    steps.load_orders = [&] { orders = point.meet(); };
+    run_report(executor, steps);
+    CHECK_MESSAGE((users && orders), "load_users and load_orders were never running together");
+}
+
+TEST_CASE("statistics and charts are made at the same time") {
+    tf::Executor executor(4);
+    Diary diary;
+    MeetingPoint point;
+    bool statistics = false, charts = false;
+    Steps steps = recorded(diary);
+    steps.statistics = [&] { statistics = point.meet(); };
+    steps.charts = [&] { charts = point.meet(); };
+    run_report(executor, steps);
+    CHECK_MESSAGE((statistics && charts), "statistics and charts were never running together");
+}
+
+TEST_CASE("a failing step reaches the caller, and nothing is published") {
+    tf::Executor executor(4);
+    Diary diary;
+    Steps steps = recorded(diary);
+    steps.merge = [] { throw std::runtime_error("the files don't fit together"); };
+    CHECK_THROWS_WITH_AS(run_report(executor, steps), "the files don't fit together", std::runtime_error);
+    CHECK(diary.position("start publish") == -1);
+}
+-- exercises/21_libraries/09_moodycamel_log/moodycamel_log.hpp --
+// moodycamel_log: Don't wait for the disk
+//
+// Here every thread that logs a line waits until it is written, and all of them
+// queue up behind one mutex. The usual cure: threads only put their line into a
+// queue, and ONE thread in the background writes, many lines at a time.
+//
+//     thread 1 --+
+//     thread 2 --+--> [ queue ] --> writer thread --> write({line, line, line})
+//     thread 3 --+
+//
+// moodycamel::ConcurrentQueue is a famous lock-free queue for many threads. Its
+// brother BlockingConcurrentQueue can also sleep until something arrives:
+//
+//     moodycamel::BlockingConcurrentQueue<int> q;
+//     q.enqueue(5);
+//     int one;
+//     q.wait_dequeue(one);                              // sleeps while empty
+//     std::array<int, 64> many;
+//     std::size_t n = q.wait_dequeue_bulk(many.data(), many.size());  // 1 to 64
+//     bool got = q.try_dequeue(one);                    // never sleeps
+//
+// Values from ONE thread stay in order. Between threads there is no promise!
+//
+// YOUR TASK: rebuild AsyncLog in this way.
+// - log() never waits for write.
+// - write is only called by one background thread, with 1 to 256 lines. Lines
+//   that are waiting are written together.
+// - The destructor writes everything that was logged before, then ends.
+//   (Nobody calls log() any more at that time.) No busy waiting.
+//
+// Check it:  ./cppling check moodycamel_log
+// Stuck?     ./cppling hint moodycamel_log
+#pragma once
+
+#include <blockingconcurrentqueue.h>
+
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+class AsyncLog {
+public:
+    using Write = std::function<void(const std::vector<std::string>&)>;
+
+    explicit AsyncLog(Write write) : write_(std::move(write)) {}
+
+    void log(std::string line) {
+        std::scoped_lock lock(m_);
+        write_({std::move(line)});
+    }
+
+private:
+    Write write_;
+    std::mutex m_;
+};
+-- exercises/21_libraries/09_moodycamel_log/moodycamel_log_test.cpp --
+#include "moodycamel_log.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <future>
+#include <map>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+TEST_CASE("the destructor writes everything, in order") {
+    std::vector<std::string> written;
+    {
+        AsyncLog log([&](const std::vector<std::string>& lines) { written.insert(written.end(), lines.begin(), lines.end()); });
+        for (int i = 0; i < 1000; ++i) log.log(std::to_string(i));
+    }
+    REQUIRE(written.size() == 1000);
+    for (std::size_t i = 0; i < written.size(); ++i) REQUIRE(written[i] == std::to_string(i));
+}
+
+TEST_CASE("a log without any lines") {
+    int calls = 0;
+    { AsyncLog log([&](const std::vector<std::string>&) { ++calls; }); }
+    CHECK_MESSAGE(calls == 0, "there was nothing to write");
+}
+
+TEST_CASE("log() doesn't wait for a slow disk, and waiting lines are written together") {
+    std::promise<void> disk_ready;
+    std::shared_future<void> ready = disk_ready.get_future().share();
+    std::vector<std::size_t> batches;
+    bool waited = false;
+    {
+        AsyncLog log([&](const std::vector<std::string>& lines) {
+            // The disk needs its time: until the test says so, or 2 seconds.
+            if (!waited && ready.wait_for(std::chrono::seconds(2)) != std::future_status::ready) waited = true;
+            batches.push_back(lines.size());
+        });
+        for (int i = 0; i < 1000; ++i) log.log("line");
+        disk_ready.set_value();
+    }
+    CHECK_MESSAGE(!waited, "log() only came back after write had finished");
+    std::size_t total = 0;
+    for (std::size_t n : batches) {
+        total += n;
+        CHECK(n >= 1);
+        CHECK(n <= 256);
+    }
+    CHECK(total == 1000);
+    CHECK_MESSAGE(batches.size() <= 50, "1000 waiting lines were written in " << batches.size() << " separate calls");
+}
+
+TEST_CASE("many threads at once: nothing is lost, and only one thread writes") {
+    constexpr int threads = 4, lines_each = 2000;
+    std::map<std::string, int> next;  // the next line we expect from each thread
+    std::set<std::thread::id> writers;
+    bool in_order = true;
+    int total = 0;
+    {
+        AsyncLog log([&](const std::vector<std::string>& lines) {
+            writers.insert(std::this_thread::get_id());
+            for (const std::string& line : lines) {
+                auto colon = line.find(':');
+                int number = std::stoi(line.substr(colon + 1));
+                in_order &= next[line.substr(0, colon)]++ == number;
+                ++total;
+            }
+        });
+        std::vector<std::jthread> pool;
+        for (int t = 0; t < threads; ++t)
+            pool.emplace_back([&log, t] {
+                for (int i = 0; i < lines_each; ++i) log.log("t" + std::to_string(t) + ":" + std::to_string(i));
+            });
+    }
+    CHECK(total == threads * lines_each);
+    CHECK_MESSAGE(in_order, "the lines of one thread changed their order");
+    CHECK_MESSAGE(writers.size() == 1, writers.size() << " different threads called write");
+}
+-- exercises/21_libraries/10_google_benchmark/google_benchmark.hpp --
+// google_benchmark: Measure the right thing
+//
+// "It feels faster" is no argument. Google Benchmark runs a piece of code as
+// often as needed for a stable result:
+//
+//     static void BM_reverse(benchmark::State& state) {
+//         std::string text(state.range(0), 'x');     // once, NOT measured
+//         for (auto _ : state) {                     // this loop is measured
+//             std::string copy = reversed(text);
+//             benchmark::DoNotOptimize(copy);        // pretend to need it
+//         }
+//         state.SetItemsProcessed(state.iterations() * state.range(0));
+//     }
+//     BENCHMARK(BM_reverse)->Arg(8)->Arg(8000);      // range(0) is 8, then 8000
+//
+// Without DoNotOptimize, the compiler may notice that nobody uses the result,
+// and remove the work: 0.2 ns, a wonderful and worthless number. If something
+// has to be prepared in each round, state.PauseTiming() and ResumeTiming()
+// stop the clock.
+//
+// YOUR TASK: both benchmarks run, and both measure the wrong thing. Repair them:
+// - Measure only count_words, or only sort_numbers. Prepare BM_count_words
+//   once, not in every round.
+// - The size of the input is state.range(0).
+// - Every round of BM_sort gets numbers that are not sorted yet.
+// - The result can't be optimised away.
+// - Both report how many items they processed: words, or numbers.
+//
+// Check it:  ./cppling check google_benchmark
+// Stuck?     ./cppling hint google_benchmark
+#pragma once
+
+#include <benchmark/benchmark.h>
+
+#include <string>
+#include <vector>
+
+#include "work.hpp"
+
+inline void BM_count_words(benchmark::State& state) {
+    for (auto _ : state) {
+        std::string text = make_text(1000);
+        count_words(text);
+    }
+}
+
+inline void BM_sort(benchmark::State& state) {
+    std::vector<int> numbers = make_numbers(1000);
+    for (auto _ : state) sort_numbers(numbers);
+}
+-- exercises/21_libraries/10_google_benchmark/google_benchmark_test.cpp --
+#include "google_benchmark.hpp"
+
+#include <benchmark/benchmark.h>
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "work.hpp"
+
+namespace {
+
+// Keeps the results instead of printing them.
+struct Collector : benchmark::BenchmarkReporter {
+    std::vector<Run> runs;
+    bool ReportContext(const Context&) override { return true; }
+    void ReportRuns(const std::vector<Run>& r) override { runs.insert(runs.end(), r.begin(), r.end()); }
+};
+
+constexpr int rounds = 40;
+
+benchmark::BenchmarkReporter::Run measure(const std::string& name, void (*f)(benchmark::State&), int size) {
+    observed = {};
+    benchmark::ClearRegisteredBenchmarks();
+    benchmark::RegisterBenchmark(name, f)->Arg(size)->Iterations(rounds);
+    Collector collector;
+    benchmark::RunSpecifiedBenchmarks(&collector, name);
+    REQUIRE(collector.runs.size() == 1);
+    return collector.runs[0];
+}
+
+// How many items one round processed, according to the benchmark's own report.
+double items_per_round(const benchmark::BenchmarkReporter::Run& run) {
+    auto it = run.counters.find("items_per_second");
+    REQUIRE_MESSAGE(it != run.counters.end(), "the benchmark doesn't report the number of items. Look at SetItemsProcessed");
+    return it->second.value * run.cpu_accumulated_time / rounds;
+}
+
+}  // namespace
+
+TEST_CASE("BM_count_words prepares once and counts in every round") {
+    for (int size : {10, 500}) {
+        CAPTURE(size);
+        measure("count_words", BM_count_words, size);
+        CHECK_MESSAGE(observed.counts == rounds, "count_words should run once per round");
+        CHECK_MESSAGE(observed.last_word_count == static_cast<std::size_t>(size), "the text should have state.range(0) words");
+        CHECK_MESSAGE(observed.texts_made == 1, "the text was made " << observed.texts_made << " times, so that was measured as well");
+    }
+}
+
+TEST_CASE("BM_count_words reports its items") {
+    CHECK(items_per_round(measure("count_words", BM_count_words, 500)) == doctest::Approx(500));
+}
+
+TEST_CASE("BM_sort always sorts unsorted numbers") {
+    for (int size : {10, 3000}) {
+        CAPTURE(size);
+        measure("sort", BM_sort, size);
+        CHECK_MESSAGE(observed.sorts == rounds, "sort_numbers should run once per round");
+        CHECK_MESSAGE(observed.last_sort_size == static_cast<std::size_t>(size), "there should be state.range(0) numbers");
+        CHECK_MESSAGE(observed.sorts_of_sorted_numbers == 0,
+                      observed.sorts_of_sorted_numbers << " of " << rounds << " rounds got numbers that were sorted already");
+    }
+}
+
+TEST_CASE("BM_sort reports its items") {
+    CHECK(items_per_round(measure("sort", BM_sort, 3000)) == doctest::Approx(3000));
+}
+-- exercises/21_libraries/10_google_benchmark/work.hpp --
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// Notes what the benchmarks do, so that the tests can judge them.
+struct Observed {
+    int texts_made = 0;
+    int counts = 0;
+    std::size_t last_word_count = 0;
+    int sorts = 0;
+    int sorts_of_sorted_numbers = 0;
+    std::size_t last_sort_size = 0;
+};
+inline Observed observed;
+
+// A text with this many words.
+inline std::string make_text(std::size_t words) {
+    ++observed.texts_made;
+    std::string text;
+    for (std::size_t i = 0; i < words; ++i) text += i % 3 ? "word " : "another ";
+    return text;
+}
+
+inline std::size_t count_words(const std::string& text) {
+    std::istringstream in(text);
+    std::size_t n = 0;
+    for (std::string word; in >> word;) ++n;
+    ++observed.counts;
+    observed.last_word_count = n;
+    return n;
+}
+
+// This many numbers, in a wild order.
+inline std::vector<int> make_numbers(std::size_t count) {
+    std::vector<int> numbers(count);
+    unsigned x = 12345;
+    for (int& n : numbers) n = static_cast<int>((x = x * 1103515245u + 12345u) >> 8);
+    return numbers;
+}
+
+inline void sort_numbers(std::vector<int>& numbers) {
+    ++observed.sorts;
+    observed.last_sort_size = numbers.size();
+    if (std::ranges::is_sorted(numbers)) ++observed.sorts_of_sorted_numbers;
+    std::ranges::sort(numbers);
+}
+-- exercises/21_libraries/11_logstat_cli/logstat_cli.hpp --
+// logstat_cli: Checkpoint: a tool with a configuration
+//
+// Real tools are glue: a command line, a configuration file, data in, a report
+// out. You know a good library for each part. `logstat` reads log lines from
+// its input, one JSON object per line, and sums them up by service:
+//
+//     {"level": "error", "service": "shop", "ms": 120}
+//
+//     $ logstat --config logstat.toml --min-level warning < app.log
+//     shop            2     110.0 ms
+//     mail            1       7.5 ms
+//     1 line skipped
+//
+// Settings come from three places. The later ones win:
+//     built-in defaults  <  configuration file  <  command line
+//
+// YOUR TASK: write run(). It is main() without the global things, for tests.
+//
+// Command line (CLI11)       Configuration (toml++)        Default
+//   -c, --config FILE
+//   -m, --min-level LEVEL      min_level = "info"           debug
+//   -f, --format text|json     format = "text"              text
+//                              ignore = ["healthcheck"]     none
+//
+// - Levels: debug, info, warning, error (upper or lower case). Lines below the
+//   minimum and services in `ignore` are left out, without a comment.
+// - A line is skipped, and counted, if it is no JSON object, if level or service
+//   is missing or wrong, or if "ms" is there but no number. Without "ms", a line
+//   counts, but not for the average. Empty lines mean nothing at all.
+// - Order: most lines first, then by name.
+// - text: "{:<12}{:>5}{:>10.1f} ms", or "{:<12}{:>5}         -" without any ms.
+//   At the end "1 line skipped" or "5 lines skipped", but nothing for 0.
+// - json: {"services": [{"name": "shop", "count": 2, "average_ms": 110.0}],
+//   "skipped": 1}. average_ms is null if there is no ms.
+// - Returns 0 if all went well. For --help and mistakes on the command line, what
+//   CLI11 returns. For a bad or missing configuration file 2. Errors go to err,
+//   and out stays empty.
+//
+// Check it:  ./cppling check logstat_cli
+// Stuck?     ./cppling hint logstat_cli
+#pragma once
+
+#include <fmt/format.h>
+
+#include <CLI/CLI.hpp>
+#include <istream>
+#include <magic_enum/magic_enum.hpp>
+#include <nlohmann/json.hpp>
+#include <ostream>
+#include <toml.hpp>
+
+enum class Level { debug, info, warning, error };
+enum class Format { text, json };
+
+inline int run(int argc, const char* const* argv, std::istream& in, std::ostream& out, std::ostream& err) {
+    // TODO
+    (void)argc;
+    (void)argv;
+    (void)in;
+    (void)out;
+    (void)err;
+    return 0;
+}
+-- exercises/21_libraries/11_logstat_cli/logstat_cli_test.cpp --
+#include "logstat_cli.hpp"
+
+#include <doctest/doctest.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Result {
+    int code;
+    std::string out;
+    std::string err;
+};
+
+Result logstat(std::vector<std::string> args, const std::string& input) {
+    args.insert(args.begin(), "logstat");
+    std::vector<const char*> argv;
+    for (const auto& a : args) argv.push_back(a.c_str());
+    std::istringstream in(input);
+    std::ostringstream out, err;
+    int code = run(static_cast<int>(argv.size()), argv.data(), in, out, err);
+    return {code, out.str(), err.str()};
+}
+
+// A configuration file that disappears at the end of the test.
+struct ConfigFile {
+    std::filesystem::path path;
+    explicit ConfigFile(const std::string& text) {
+        static int n = 0;
+        path = std::filesystem::temp_directory_path() /
+               ("cppling-logstat-" + std::to_string(getpid()) + "-" + std::to_string(++n) + ".toml");
+        std::ofstream(path) << text;
+    }
+    ~ConfigFile() {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+    ConfigFile(const ConfigFile&) = delete;
+    std::string name() const { return path.string(); }
+};
+
+const std::string sample =
+    R"({"level": "error", "service": "shop", "ms": 120}
+{"level": "debug", "service": "mail", "ms": 2}
+{"level": "WARNING", "service": "shop", "ms": 100}
+this is not JSON
+
+{"level": "warning", "service": "mail", "ms": 7.5}
+{"level": "info", "service": "healthcheck"}
+{"level": "info", "service": "shop"}
+)";
+
+}  // namespace
+
+TEST_CASE("without any settings, everything is counted") {
+    auto r = logstat({}, sample);
+    CHECK(r.code == 0);
+    CHECK(r.err == "");
+    CHECK(r.out ==
+          "shop            3     110.0 ms\n"
+          "mail            2       4.8 ms\n"
+          "healthcheck     1         -\n"
+          "1 line skipped\n");
+}
+
+TEST_CASE("the command line sets the minimum level") {
+    CHECK(logstat({"--min-level", "warning"}, sample).out ==
+          "shop            2     110.0 ms\n"
+          "mail            1       7.5 ms\n"
+          "1 line skipped\n");
+    CHECK(logstat({"-m", "Error"}, sample).out == "shop            1     120.0 ms\n1 line skipped\n");
+}
+
+TEST_CASE("the configuration file, and the command line wins") {
+    ConfigFile config("min_level = \"info\"\nformat = \"text\"\nignore = [\"healthcheck\", \"cron\"]\n");
+    CHECK(logstat({"--config", config.name()}, sample).out ==
+          "shop            3     110.0 ms\n"
+          "mail            1       7.5 ms\n"
+          "1 line skipped\n");
+    CHECK_MESSAGE(logstat({"-c", config.name(), "-m", "debug"}, sample).out ==
+                      "shop            3     110.0 ms\n"
+                      "mail            2       4.8 ms\n"
+                      "1 line skipped\n",
+                  "--min-level debug was given explicitly, so it must win, even though debug is also the default");
+}
+
+TEST_CASE("the report as JSON") {
+    auto expected = nlohmann::json::parse(R"({"services": [{"name": "shop", "count": 2, "average_ms": 110.0},
+                                                            {"name": "mail", "count": 1, "average_ms": 7.5}], "skipped": 1})");
+    auto r = logstat({"--format", "json", "-m", "warning"}, sample);
+    REQUIRE_MESSAGE(nlohmann::json::accept(r.out), "this is not JSON: " << r.out);
+    CHECK(nlohmann::json::parse(r.out) == expected);
+
+    ConfigFile config("format = \"json\"\n");
+    r = logstat({"-c", config.name()}, "{\"level\": \"info\", \"service\": \"a\"}\n");
+    REQUIRE_MESSAGE(nlohmann::json::accept(r.out), "this is not JSON: " << r.out);
+    auto j = nlohmann::json::parse(r.out);
+    CHECK(j.at("services").at(0).at("average_ms").is_null());
+    CHECK(j.at("skipped") == 0);
+
+    r = logstat({"-f", "json"}, "");
+    CHECK_MESSAGE(nlohmann::json::parse(r.out, nullptr, false) == nlohmann::json::parse(R"({"services": [], "skipped": 0})"),
+                  "services must be an empty list, not null");
+}
+
+TEST_CASE("lines that make no sense are skipped, not fatal") {
+    auto r = logstat({}, R"([1, 2]
+42
+{"service": "a"}
+{"level": "info"}
+{"level": "loud", "service": "a"}
+{"level": 3, "service": "a"}
+{"level": "info", "service": null}
+{"level": "info", "service": "a", "ms": "fast"}
+{"level": "info", "service": "a", "ms": 1, "extra": {"is": "fine"}}
+)");
+    CHECK(r.code == 0);
+    CHECK(r.out == "a               1       1.0 ms\n8 lines skipped\n");
+}
+
+TEST_CASE("equal counts are sorted by name") {
+    CHECK(logstat({}, R"({"level": "info", "service": "b"}
+{"level": "info", "service": "c"}
+{"level": "info", "service": "a"}
+{"level": "info", "service": "c"})")
+              .out ==
+          "c               2         -\n"
+          "a               1         -\n"
+          "b               1         -\n");
+    CHECK(logstat({}, "").out == "");
+}
+
+TEST_CASE("mistakes on the command line") {
+    for (std::vector<std::string> args : {std::vector<std::string>{"--min-level", "loud"}, {"--format", "xml"}, {"--colour"}}) {
+        CAPTURE(args[0]);
+        auto r = logstat(args, sample);
+        CHECK(r.code != 0);
+        CHECK(r.out == "");
+        CHECK_MESSAGE(r.err.find(args[0]) != std::string::npos, "err should mention the option, but it is: " << r.err);
+    }
+}
+
+TEST_CASE("a bad configuration file") {
+    for (const char* text : {"min_level = \"loud\"\n", "min_level = 3\n", "format = \"xml\"\n", "ignore = \"cron\"\n",
+                             "ignore = [1]\n", "min_level = \n"}) {
+        CAPTURE(text);
+        ConfigFile config(text);
+        auto r = logstat({"--config", config.name()}, sample);
+        CHECK(r.code == 2);
+        CHECK(r.out == "");
+        CHECK(r.err != "");
+    }
+    auto r = logstat({"--config", "/no/such/file.toml"}, sample);
+    CHECK(r.code == 2);
+    CHECK(r.err != "");
+}
+
+TEST_CASE("--help explains the options") {
+    auto r = logstat({"--help"}, "");
+    CHECK(r.code == 0);
+    std::string text = r.out + r.err;
+    for (const char* option : {"--config", "--min-level", "--format"}) {
+        CAPTURE(option);
+        CHECK(text.find(option) != std::string::npos);
+    }
+}

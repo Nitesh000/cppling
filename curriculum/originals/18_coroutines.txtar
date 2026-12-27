@@ -1,0 +1,1933 @@
+-- exercises/18_coroutines/01_coroutine_quiz/coroutine_quiz.hpp --
+// coroutine_quiz: Quiz: stop and go
+//
+// A normal function runs from start to end. A coroutine can stop in the middle, give control back to its caller, and
+// go on later, with all its local variables still there. To make that possible, they live in a small block of memory
+// on the heap, the coroutine frame, instead of on the stack. A function is a coroutine as soon as its body contains
+// co_await, co_yield or co_return.
+//
+//     caller:      f() ........ resume() ............. resume() ...
+//     coroutine:       (stop)            line 1, (stop)          line 2, end
+//
+// `co_await something` asks `something` three questions:
+//     await_ready()     Is the result there already? If so, don't stop at all.
+//     await_suspend(h)  We have stopped. h is the handle with which somebody can resume us later.
+//     await_resume()    We go on. What it returns is the value of the whole co_await expression.
+// std::suspend_always always stops, std::suspend_never never does.
+//
+// YOUR TASK: read walk.hpp, then replace each "?" by the text that ends up in `log`, and -1 by a number.
+//
+// Check it:  ./cppling check coroutine_quiz
+// Stuck?     ./cppling hint coroutine_quiz
+
+#pragma once
+
+#include <string_view>
+
+//     Walk stroll(std::string& log) {
+//         log += 'a';
+//         co_await std::suspend_always{};
+//         log += 'b';
+//         co_await std::suspend_never{};
+//         log += 'c';
+//         co_await std::suspend_always{};
+//         log += 'd';
+//     }
+
+// 1.  Walk w = stroll(log);
+//     log += '1';
+//     w.resume();
+//     log += '2';
+//     w.resume();
+//     log += '3';
+inline constexpr std::string_view question_1 = "?";
+
+// 2.  How many times is resume() called here?
+//     Walk w = stroll(log);
+//     while (!w.done()) w.resume();
+inline constexpr int question_2 = -1;
+
+//     Walk polite(std::string& log) {
+//         Goodbye g{log};
+//         log += 'a';
+//         co_await std::suspend_always{};
+//         log += 'b';
+//     }
+
+// 3.  {
+//         Walk w = polite(log);
+//         w.resume();
+//     }
+inline constexpr std::string_view question_3 = "?";
+
+// 4.  {
+//         Walk w = polite(log);
+//         log += '1';
+//     }
+inline constexpr std::string_view question_4 = "?";
+
+//     Walk curious(std::string& log) {
+//         co_await Noisy{log, true};
+//         co_await Noisy{log, false};
+//     }
+
+// 5.  Walk w = curious(log);
+//     w.resume();
+//     log += '|';
+//     w.resume();
+inline constexpr std::string_view question_5 = "?";
+-- exercises/18_coroutines/01_coroutine_quiz/coroutine_quiz_test.cpp --
+#include "coroutine_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <coroutine>
+#include <string>
+
+#include "walk.hpp"
+
+namespace {
+
+Walk stroll(std::string& log) {
+    log += 'a';
+    co_await std::suspend_always{};
+    log += 'b';
+    co_await std::suspend_never{};
+    log += 'c';
+    co_await std::suspend_always{};
+    log += 'd';
+}
+
+Walk polite(std::string& log) {
+    Goodbye g{log};
+    log += 'a';
+    co_await std::suspend_always{};
+    log += 'b';
+}
+
+Walk curious(std::string& log) {
+    co_await Noisy{log, true};
+    co_await Noisy{log, false};
+}
+
+}  // namespace
+
+// The comparison happens outside of CHECK, so that a failure doesn't print the answer.
+
+TEST_CASE("question 1: stop and go") {
+    std::string log;
+    Walk w = stroll(log);
+    log += '1';
+    w.resume();
+    log += '2';
+    w.resume();
+    log += '3';
+    const bool right = question_1 == log;
+    CHECK_MESSAGE(right, "question 1: wrong. How much of the body runs when stroll() is called? See initial_suspend");
+}
+
+TEST_CASE("question 2: how many resumes") {
+    std::string log;
+    int count = 0;
+    Walk w = stroll(log);
+    while (!w.done()) {
+        w.resume();
+        ++count;
+    }
+    const bool right = question_2 == count;
+    CHECK_MESSAGE(right, "question 2: wrong. Count the places where the coroutine really stops, also before the body");
+}
+
+TEST_CASE("question 3: destroyed in the middle") {
+    std::string log;
+    {
+        Walk w = polite(log);
+        w.resume();
+    }
+    const bool right = question_3 == log;
+    CHECK_MESSAGE(right, "question 3: wrong. What happens to the local variables when a stopped coroutine is destroyed?");
+}
+
+TEST_CASE("question 4: never started") {
+    std::string log;
+    {
+        Walk w = polite(log);
+        log += '1';
+    }
+    const bool right = question_4 == log;
+    CHECK_MESSAGE(right, "question 4: wrong. Has the Goodbye object been created?");
+}
+
+TEST_CASE("question 5: the three questions") {
+    std::string log;
+    Walk w = curious(log);
+    w.resume();
+    log += '|';
+    w.resume();
+    const bool right = question_5 == log;
+    CHECK_MESSAGE(right, "question 5: wrong. Which questions are asked if the answer is ready, and which one waits for the resume?");
+}
+-- exercises/18_coroutines/01_coroutine_quiz/walk.hpp --
+// The smallest useful coroutine type, for the quiz. Nothing to change. You will write your own later.
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <string>
+
+class Walk {
+public:
+    struct promise_type {
+        Walk get_return_object() { return Walk(std::coroutine_handle<promise_type>::from_promise(*this)); }
+        std::suspend_always initial_suspend() { return {}; }        // stop before the first line of the body
+        std::suspend_always final_suspend() noexcept { return {}; }  // stop after the last line
+        void return_void() {}
+        void unhandled_exception() { std::terminate(); }
+    };
+
+    Walk(const Walk&) = delete;
+    Walk& operator=(const Walk&) = delete;
+    ~Walk() { handle_.destroy(); }
+
+    void resume() { handle_.resume(); }       // go on until the next stop
+    bool done() const { return handle_.done(); }
+
+private:
+    explicit Walk(std::coroutine_handle<promise_type> h) : handle_(h) {}
+    std::coroutine_handle<promise_type> handle_;
+};
+
+// Writes x into the log when it is destroyed.
+struct Goodbye {
+    std::string& log;
+    ~Goodbye() { log += 'x'; }
+};
+
+// Something to co_await, which logs what the compiler asks it.
+struct Noisy {
+    std::string& log;
+    bool ready;
+
+    bool await_ready() {
+        log += 'r';
+        return ready;
+    }
+    void await_suspend(std::coroutine_handle<>) { log += 's'; }
+    void await_resume() { log += 'e'; }
+};
+-- exercises/18_coroutines/02_use_generator/generator.hpp --
+// A small generator, similar to std::generator from C++23. Nothing to change here.
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+template <class T>
+class Generator {
+public:
+    struct promise_type {
+        std::optional<T> value;
+        std::exception_ptr error;
+
+        Generator get_return_object() { return Generator(std::coroutine_handle<promise_type>::from_promise(*this)); }
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        std::suspend_always yield_value(T v) {
+            value = std::move(v);
+            return {};
+        }
+        void return_void() {}
+        void unhandled_exception() { error = std::current_exception(); }
+    };
+
+    // Just enough of an iterator for `for (auto& x : generator)`.
+    class Iterator {
+    public:
+        explicit Iterator(std::coroutine_handle<promise_type> h) : handle_(h) {}
+        T& operator*() const { return *handle_.promise().value; }
+        Iterator& operator++() {
+            advance(handle_);
+            return *this;
+        }
+        bool operator==(std::default_sentinel_t) const { return handle_.done(); }
+
+    private:
+        std::coroutine_handle<promise_type> handle_;
+    };
+
+    Generator(Generator&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+    Generator& operator=(Generator&& other) noexcept {
+        std::swap(handle_, other.handle_);
+        return *this;
+    }
+    ~Generator() {
+        if (handle_) handle_.destroy();
+    }
+
+    // Runs to the first co_yield. ++ runs to the next one.
+    Iterator begin() {
+        advance(handle_);
+        return Iterator(handle_);
+    }
+    std::default_sentinel_t end() const { return {}; }
+
+private:
+    explicit Generator(std::coroutine_handle<promise_type> h) : handle_(h) {}
+
+    static void advance(std::coroutine_handle<promise_type> h) {
+        h.resume();
+        if (h.promise().error) std::rethrow_exception(std::exchange(h.promise().error, {}));
+    }
+
+    std::coroutine_handle<promise_type> handle_;
+};
+-- exercises/18_coroutines/02_use_generator/use_generator.hpp --
+// use_generator: One at a time, please
+//
+// A generator is a coroutine that produces a series of values. `co_yield` hands out one value and stops, until somebody
+// asks for the next one:
+//
+//     Generator<std::string> seasons() {
+//         while (true) {
+//             co_yield "spring";
+//             co_yield "summer";
+//             co_yield "autumn";
+//             co_yield "winter";
+//         }
+//     }
+//
+//     for (const auto& s : seasons()) { ... break; }
+//
+// The series may be endless, because nothing is computed before it is needed. And generators can be plugged together
+// like pipes, each one reading from the one before it. `co_return;` ends a series early.
+//
+// YOUR TASK: write the four generators. `Generator` itself is in generator.hpp. C++23 has std::generator for this,
+// but not every compiler has it yet.
+//
+// Check it:  ./cppling check use_generator
+// Stuck?     ./cppling hint use_generator
+
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <utility>
+
+#include "generator.hpp"
+
+// 0, 1, 1, 2, 3, 5, 8 ... Every number is the sum of the two before it. The series never ends.
+inline Generator<long> fibonacci() {
+    co_return;  // TODO
+}
+
+// Only the numbers for which `keep` is true.
+inline Generator<long> filter(Generator<long> numbers, std::function<bool(long)> keep) {
+    co_return;  // TODO
+}
+
+// The first n numbers, or fewer if there aren't that many. Doesn't ask the source for more than it hands out.
+inline Generator<long> take(Generator<long> numbers, int n) {
+    co_return;  // TODO
+}
+
+struct Tree {
+    long value;
+    std::unique_ptr<Tree> left, right;
+};
+
+// All values of a sorted tree, from small to large: first the left part, then the value itself, then the right part.
+inline Generator<long> in_order(const Tree* tree) {
+    co_return;  // TODO
+}
+-- exercises/18_coroutines/02_use_generator/use_generator_test.cpp --
+#include "use_generator.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <sstream>
+#include <string>
+#include <utility>
+
+namespace {
+
+// The first values as text, such as "1 2 3". Stops after `limit` values.
+std::string text(Generator<long> g, int limit = 50) {
+    std::ostringstream out;
+    for (long x : g) {
+        out << (out.tellp() > 0 ? " " : "") << x;
+        if (--limit == 0) break;
+    }
+    return out.str();
+}
+
+// 1, 2 ... last. Counts how often it was asked.
+Generator<long> count_to(long last, int& asked) {
+    for (long n = 1; n <= last; ++n) {
+        ++asked;
+        co_yield n;
+    }
+}
+
+std::unique_ptr<Tree> node(long v, std::unique_ptr<Tree> l = nullptr, std::unique_ptr<Tree> r = nullptr) {
+    return std::make_unique<Tree>(Tree{v, std::move(l), std::move(r)});
+}
+
+}  // namespace
+
+TEST_CASE("fibonacci") {
+    CHECK(text(fibonacci(), 10) == "0 1 1 2 3 5 8 13 21 34");
+    CHECK(text(fibonacci(), 1) == "0");
+    long last = 0;
+    int n = 0;
+    for (long x : fibonacci()) {
+        last = x;
+        if (++n == 80) break;
+    }
+    CHECK(last == 14472334024676221);
+}
+
+TEST_CASE("filter") {
+    int asked = 0;
+    CHECK(text(filter(count_to(10, asked), [](long n) { return n % 3 == 0; })) == "3 6 9");
+    CHECK(text(filter(count_to(10, asked), [](long) { return false; })) == "");
+    CHECK_MESSAGE(text(filter(fibonacci(), [](long n) { return n % 2 == 0; }), 5) == "0 2 8 34 144", "an endless source");
+}
+
+TEST_CASE("take") {
+    int asked = 0;
+    CHECK(text(take(count_to(100, asked), 3)) == "1 2 3");
+    CHECK_MESSAGE(asked == 3, "for 3 numbers, take should ask the source exactly 3 times");
+    asked = 0;
+    CHECK(text(take(count_to(2, asked), 5)) == "1 2");
+    asked = 0;
+    CHECK(text(take(count_to(5, asked), 0)) == "");
+    CHECK_MESSAGE(asked == 0, "for no numbers, don't ask at all");
+}
+
+TEST_CASE("generators plugged together") {
+    CHECK(text(take(filter(fibonacci(), [](long n) { return n % 5 == 0; }), 4)) == "0 5 55 610");
+}
+
+TEST_CASE("a tree in order") {
+    auto tree = node(50, node(20, node(10), node(30)), node(70, nullptr, node(80, node(75))));
+    CHECK(text(in_order(tree.get())) == "10 20 30 50 70 75 80");
+    CHECK(text(in_order(nullptr)) == "");
+    CHECK(text(take(in_order(tree.get()), 2)) == "10 20");
+}
+-- exercises/18_coroutines/03_build_generator/build_generator.hpp --
+// build_generator: Inside the machine
+//
+// Now you build the machine yourself. When the compiler meets a coroutine, it looks for a type called `promise_type`
+// inside the return type, and calls its functions at fixed moments:
+//
+//     Generator g = numbers();        promise_type is created, get_return_object() makes the Generator
+//                                     co_await initial_suspend()
+//     co_yield 7;                     co_await yield_value(7)
+//     an exception leaves the body    unhandled_exception()
+//     co_return; or the closing }     return_void()
+//     at the very end                 co_await final_suspend()
+//
+// Where a std::suspend_always is returned, the coroutine stops. The promise lives in the coroutine frame, so it is the
+// mailbox between the coroutine and its owner. A std::coroutine_handle<promise_type> h is the remote control:
+//
+//     h.resume();   h.done();   h.promise();   h.destroy();      // destroy frees the frame, exactly once
+//
+// If the coroutine stops at final_suspend, the frame stays until you destroy it. If it doesn't, the frame is gone when
+// the body ends, and the handle points to nothing. h.done() needs the first variant.
+//
+// YOUR TASK: complete the generator.
+//   - Nothing runs before the first next().
+//   - next() returns the next value, or nothing at the end, no matter how often you ask then.
+//   - An exception in the body comes out of next(). After that, the series has ended.
+//   - The generator owns the frame: no leaks, no double destruction, and it can be moved but not copied.
+//   - It works for values that can only be moved.
+//
+// Check it:  ./cppling check build_generator
+// Stuck?     ./cppling hint build_generator
+
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <utility>
+
+template <class T>
+class Generator {
+public:
+    struct promise_type {
+        // TODO: this version compiles, but it never stops and forgets everything.
+        Generator get_return_object() { return {}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        std::suspend_never yield_value(T value) { return {}; }
+        void return_void() {}
+        void unhandled_exception() {}
+    };
+
+    std::optional<T> next() {
+        // TODO
+        return std::nullopt;
+    }
+};
+-- exercises/18_coroutines/03_build_generator/build_generator_test.cpp --
+#include "build_generator.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace {
+
+int alive = 0;  // how many Witness objects exist
+struct Witness {
+    Witness() { ++alive; }
+    Witness(const Witness&) = delete;
+    ~Witness() { --alive; }
+};
+
+Generator<int> count_to(int last, int& steps) {
+    Witness w;
+    for (int i = 1; i <= last; ++i) {
+        ++steps;
+        co_yield i;
+    }
+}
+
+Generator<int> breaks_after_one() {
+    co_yield 1;
+    throw std::runtime_error("the machine is broken");
+}
+
+Generator<std::unique_ptr<int>> boxes() {
+    co_yield std::make_unique<int>(1);
+    co_yield std::make_unique<int>(2);
+}
+
+}  // namespace
+
+TEST_CASE("the values come one after the other") {
+    int steps = 0;
+    auto g = count_to(3, steps);
+    CHECK_MESSAGE(steps == 0, "nothing should run before the first next()");
+    CHECK(g.next().value_or(-1) == 1);
+    CHECK_MESSAGE(steps == 1, "next() should run to the first co_yield and stop there");
+    CHECK(g.next().value_or(-1) == 2);
+    CHECK(g.next().value_or(-1) == 3);
+    CHECK_FALSE_MESSAGE(g.next().has_value(), "the series is over");
+    CHECK_FALSE_MESSAGE(g.next().has_value(), "asking again at the end must be safe");
+    CHECK(steps == 3);
+}
+
+TEST_CASE("an empty series") {
+    int steps = 0;
+    auto g = count_to(0, steps);
+    CHECK_FALSE(g.next().has_value());
+}
+
+TEST_CASE("local variables are destroyed with the generator") {
+    alive = 0;
+    int steps = 0;
+    {
+        auto g = count_to(100, steps);
+        REQUIRE(g.next().has_value());
+        CHECK_MESSAGE(alive == 1, "the coroutine is stopped in the middle, its local variables exist");
+    }
+    CHECK_MESSAGE(alive == 0, "the generator is gone, so its frame and all local variables should be gone too");
+}
+
+TEST_CASE("an exception comes out of next") {
+    auto g = breaks_after_one();
+    CHECK(g.next().value_or(-1) == 1);
+    CHECK_THROWS_AS(g.next(), std::runtime_error);
+    CHECK_FALSE_MESSAGE(g.next().has_value(), "after an exception the series has ended");
+}
+
+TEST_CASE("moving a generator") {
+    CHECK_MESSAGE(!std::is_copy_constructible_v<Generator<int>>, "two copies would destroy the same frame twice");
+    CHECK(std::is_nothrow_move_constructible_v<Generator<int>>);
+    alive = 0;
+    int steps = 0;
+    {
+        auto a = count_to(5, steps);
+        CHECK(a.next().value_or(-1) == 1);
+        auto b = std::move(a);
+        CHECK_MESSAGE(b.next().value_or(-1) == 2, "the new owner goes on where the old one stopped");
+        CHECK_FALSE_MESSAGE(a.next().has_value(), "a generator that was moved from has nothing to give");
+        auto c = count_to(5, steps);
+        CHECK(c.next().value_or(-1) == 1);
+        c = std::move(b);
+        CHECK(c.next().value_or(-1) == 3);
+    }
+    CHECK(alive == 0);
+}
+
+TEST_CASE("values that can only be moved") {
+    auto g = boxes();
+    auto first = g.next();
+    REQUIRE(first.has_value());
+    CHECK(**first == 1);
+    auto second = g.next();
+    REQUIRE(second.has_value());
+    CHECK(**second == 2);
+}
+-- exercises/18_coroutines/04_awaitable_event/awaitable_event.hpp --
+// awaitable_event: Wake me when it happens
+//
+// Coroutines shine when they wait. `co_await x` works for every x with three functions. This one waits for a kettle:
+//
+//     struct Boiled {
+//         Kettle& kettle;
+//         bool await_ready() { return kettle.hot(); }                    // no need to stop?
+//         void await_suspend(std::coroutine_handle<> h) {                // we have stopped
+//             kettle.when_hot([h] { h.resume(); });                      // somebody will call us
+//         }
+//         int await_resume() { return kettle.degrees(); }                // the value of co_await
+//     };
+//
+// While the coroutine sleeps, no thread is blocked. It is just a small object in memory with a note: "resume me". That is
+// how one thread can serve a hundred thousand connections.
+//
+// If your object isn't an awaiter itself, give it an `operator co_await` that returns one.
+//
+// YOUR TASK:
+//   Event         co_await event; stops until somebody calls set(). Several coroutines can wait, set() resumes all of them in
+//                 the order in which they came. After set(), nobody stops any more. A second set() does nothing.
+//   next_value    int v = co_await next_value(sensor); turns the callbacks of sensor.hpp into a co_await.
+//
+// Check it:  ./cppling check awaitable_event
+// Stuck?     ./cppling hint awaitable_event
+
+#pragma once
+
+#include <coroutine>
+#include <vector>
+
+#include "sensor.hpp"
+
+class Event {
+public:
+    void set() {
+        // TODO
+    }
+
+    auto operator co_await() {
+        return std::suspend_never{};  // TODO: doesn't wait for anything
+    }
+};
+
+struct SensorAwaiter {
+    Sensor& sensor;
+
+    // TODO
+    bool await_ready() { return true; }
+    void await_suspend(std::coroutine_handle<>) {}
+    int await_resume() { return 0; }
+};
+
+inline SensorAwaiter next_value(Sensor& sensor) { return {sensor}; }
+-- exercises/18_coroutines/04_awaitable_event/awaitable_event_test.cpp --
+#include "awaitable_event.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+#include "job.hpp"
+
+namespace {
+
+Job wait_and_log(Event& event, std::string& log, char name) {
+    co_await event;
+    log += name;
+}
+
+Job relay(Event& first, Event& second, std::string& log) {
+    co_await first;
+    log += '1';
+    second.set();
+    log += '2';
+}
+
+Job add_two(Sensor& sensor, std::vector<int>& sums) {
+    int a = co_await next_value(sensor);
+    int b = co_await next_value(sensor);
+    sums.push_back(a + b);
+}
+
+}  // namespace
+
+TEST_CASE("waiting for an event") {
+    Event event;
+    std::string log;
+    wait_and_log(event, log, 'a');
+    CHECK_MESSAGE(log == "", "the event hasn't happened yet, so the coroutine should be stopped");
+    event.set();
+    CHECK_MESSAGE(log == "a", "set() should resume the coroutine");
+}
+
+TEST_CASE("several coroutines wait for the same event") {
+    Event event;
+    std::string log;
+    for (char c : {'a', 'b', 'c'}) wait_and_log(event, log, c);
+    CHECK(log == "");
+    event.set();
+    CHECK_MESSAGE(log == "abc", "all of them, in the order in which they came");
+    event.set();
+    CHECK_MESSAGE(log == "abc", "a second set() must not resume anybody again");
+}
+
+TEST_CASE("an event that has already happened") {
+    Event event;
+    std::string log;
+    event.set();
+    wait_and_log(event, log, 'a');
+    CHECK_MESSAGE(log == "a", "no reason to wait");
+}
+
+TEST_CASE("one event leads to the next") {
+    Event first, second;
+    std::string log;
+    wait_and_log(second, log, 'z');
+    relay(first, second, log);
+    CHECK(log == "");
+    first.set();
+    CHECK(log == "1z2");
+}
+
+TEST_CASE("a value that comes later") {
+    Sensor sensor;
+    std::vector<int> sums;
+    add_two(sensor, sums);
+    sensor.deliver(20);
+    CHECK_MESSAGE(sums.empty(), "the second value is still missing");
+    sensor.deliver(3);
+    CHECK(sums == std::vector<int>{23});
+}
+
+TEST_CASE("a value that is there already") {
+    Sensor sensor;
+    std::vector<int> sums;
+    sensor.deliver(5);
+    add_two(sensor, sums);  // the first callback comes immediately
+    CHECK(sums.empty());
+    sensor.deliver(6);
+    CHECK(sums == std::vector<int>{11});
+}
+-- exercises/18_coroutines/04_awaitable_event/job.hpp --
+// A coroutine that starts at once and cleans up after itself when it ends. Nobody waits for it. Nothing to change here.
+#pragma once
+
+#include <coroutine>
+#include <exception>
+
+struct Job {
+    struct promise_type {
+        Job get_return_object() { return {}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() { std::terminate(); }
+    };
+};
+-- exercises/18_coroutines/04_awaitable_event/sensor.hpp --
+// A pretend device driver with callbacks. Nothing to change here.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <utility>
+
+class Sensor {
+public:
+    // The callback gets the next measurement: now, if there is one already, or later.
+    void request(std::function<void(int)> callback) {
+        if (stored_)
+            callback(*std::exchange(stored_, std::nullopt));
+        else
+            waiting_ = std::move(callback);
+    }
+
+    // The hardware delivers a value.
+    void deliver(int value) {
+        if (waiting_)
+            std::exchange(waiting_, nullptr)(value);
+        else
+            stored_ = value;
+    }
+
+private:
+    std::optional<int> stored_;
+    std::function<void(int)> waiting_;
+};
+-- exercises/18_coroutines/05_lazy_task/lazy_task.hpp --
+// lazy_task: Coroutines that call coroutines
+//
+// A generator talks to a loop. A Task<T> is a coroutine that computes one result, and other coroutines can co_await it, as
+// if it were a function call:
+//
+//     Task<int> price(Shop& s) { ... co_return 3; }
+//     Task<int> bill(Shop& s)  { co_return co_await price(s) + co_await price(s); }
+//
+// Who resumes whom? Before `bill` stops, it gives its own handle to `price`. This is called the continuation: "when you
+// are finished, go on with this one".
+//
+//     bill:   co_await price() ---- start ---> price runs ... co_return 3
+//     bill:   goes on with 3   <--- resume the continuation --- final_suspend
+//
+// The result, or the exception, waits in the promise until await_resume picks it up.
+//
+// YOUR TASK: complete Task<T>.
+//   - Lazy: nothing runs before the task is awaited or start() is called.
+//   - `co_await task` runs the task, returns its result, or throws its exception.
+//   - start() begins a task from normal code. done() tells whether it has ended, result() gives the result or throws.
+//   - Task owns its frame and can only be moved. Tasks are awaited once.
+//   Hint for final_suspend: it returns an awaiter of your own, whose await_suspend resumes the continuation, if any.
+//
+// Check it:  ./cppling check lazy_task
+// Stuck?     ./cppling hint lazy_task
+
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <utility>
+
+template <class T>
+class Task {
+public:
+    struct promise_type {
+        // TODO: compiles, but runs everything at once and forgets the result
+        Task get_return_object() { return {}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        void return_value(T value) {}
+        void unhandled_exception() {}
+    };
+
+    void start() {
+        // TODO
+    }
+
+    bool done() const {
+        return false;  // TODO
+    }
+
+    T result() {
+        return T{};  // TODO
+    }
+
+    // The awaiter for `co_await task`.
+    bool await_ready() { return true; }              // TODO
+    void await_suspend(std::coroutine_handle<>) {}   // TODO
+    T await_resume() { return T{}; }                 // TODO
+};
+-- exercises/18_coroutines/05_lazy_task/lazy_task_test.cpp --
+#include "lazy_task.hpp"
+
+#include <doctest/doctest.h>
+
+#include <coroutine>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace {
+
+// Stops a coroutine until the test opens the gate.
+struct Gate {
+    std::coroutine_handle<> waiting{};
+    bool await_ready() { return false; }
+    void await_suspend(std::coroutine_handle<> h) { waiting = h; }
+    void await_resume() {}
+    void open() { std::exchange(waiting, {}).resume(); }
+};
+
+Task<int> number(int n, int& started) {
+    ++started;
+    co_return n;
+}
+
+Task<int> sum(int& started) {
+    int a = co_await number(30, started);
+    int b = co_await number(12, started);
+    co_return a + b;
+}
+
+Task<int> fails() {
+    throw std::runtime_error("no luck");
+    co_return 1;
+}
+
+Task<std::string> careful() {
+    try {
+        co_await fails();
+        co_return "fine";
+    } catch (const std::runtime_error& e) {
+        co_return std::string("caught: ") + e.what();
+    }
+}
+
+Task<int> not_careful() { co_return co_await fails() + 1; }
+
+Task<int> behind(Gate& gate, int n) {
+    co_await gate;
+    co_return n;
+}
+
+Task<int> doubled(Gate& gate) {
+    int n = co_await behind(gate, 21);
+    co_return 2 * n;
+}
+
+// The tests with a gate only make sense for lazy tasks.
+bool tasks_are_lazy() {
+    int started = 0;
+    auto t = number(1, started);
+    return started == 0;
+}
+
+Task<std::unique_ptr<int>> box() { co_return std::make_unique<int>(5); }
+
+}  // namespace
+
+TEST_CASE("a task is lazy") {
+    int started = 0;
+    auto t = number(7, started);
+    CHECK_MESSAGE(started == 0, "nothing should run before start()");
+    CHECK_FALSE(t.done());
+    t.start();
+    CHECK(started == 1);
+    REQUIRE(t.done());
+    CHECK(t.result() == 7);
+}
+
+TEST_CASE("a task awaits other tasks") {
+    int started = 0;
+    auto t = sum(started);
+    CHECK(started == 0);
+    t.start();
+    CHECK(started == 2);
+    REQUIRE(t.done());
+    CHECK(t.result() == 42);
+}
+
+TEST_CASE("exceptions pass through co_await") {
+    auto a = careful();
+    a.start();
+    REQUIRE(a.done());
+    CHECK(a.result() == "caught: no luck");
+    auto b = not_careful();
+    b.start();
+    REQUIRE(b.done());
+    CHECK_THROWS_AS((void)b.result(), std::runtime_error);
+}
+
+TEST_CASE("a task that has to wait") {
+    REQUIRE_MESSAGE(tasks_are_lazy(), "make tasks lazy first: nothing should run before start()");
+    Gate gate;
+    auto t = doubled(gate);
+    t.start();
+    CHECK_FALSE_MESSAGE(t.done(), "the inner task is waiting, so the outer one can't be finished");
+    REQUIRE(gate.waiting);
+    gate.open();
+    REQUIRE_MESSAGE(t.done(), "when the inner task ends, it should resume the outer one");
+    CHECK(t.result() == 42);
+}
+
+TEST_CASE("a task that is never started, and one that never ends, are cleaned up") {
+    REQUIRE_MESSAGE(tasks_are_lazy(), "make tasks lazy first: nothing should run before start()");
+    int started = 0;
+    { auto t = sum(started); }
+    CHECK(started == 0);
+    Gate gate;
+    auto t = doubled(gate);
+    t.start();
+    // t is destroyed while the inner task waits. AddressSanitizer reports frames that nobody frees.
+}
+
+TEST_CASE("results and tasks can be moved") {
+    auto t = box();
+    auto u = std::move(t);
+    u.start();
+    REQUIRE(u.done());
+    auto p = u.result();
+    REQUIRE(p != nullptr);
+    CHECK(*p == 5);
+    CHECK_MESSAGE(!std::is_copy_constructible_v<Task<int>>, "two copies would destroy the same frame twice");
+}
+-- exercises/18_coroutines/06_symmetric_transfer/symmetric_transfer.hpp --
+// symmetric_transfer: Bug hunt: the tower of resumes
+//
+// This Task works. Its tests were green for months. Then somebody awaited it in a loop with a million rounds, and the
+// program died with a stack overflow, although nothing in it is recursive. Or is it?
+//
+// resume() is a normal function call: it returns when the coroutine stops the next time. If a coroutine calls resume()
+// on another one, and that one calls resume() on the first again, nobody ever returns, and the stack grows:
+//
+//     loop --resume()--> leaf --resume()--> loop --resume()--> leaf --resume()--> ...
+//
+// The way out is called symmetric transfer. await_suspend may return a coroutine_handle instead of void. Then the
+// compiler first removes the current coroutine from the stack, and jumps into the returned one:
+//
+//     std::coroutine_handle<> await_suspend(std::coroutine_handle<> h) { ...; return somebody_else; }
+//
+// If there is nobody to go to, return std::noop_coroutine(): a coroutine that does nothing, so control goes back to
+// whoever called resume() at the bottom.
+//
+// This exercise is compiled with optimisation, as in production. Some compilers jump only then, and still
+// use a call in debug builds.
+//
+// YOUR TASK: find the two places where one coroutine resumes the other, and use symmetric transfer.
+//
+// Check it:  ./cppling check symmetric_transfer
+// Stuck?     ./cppling hint symmetric_transfer
+
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <utility>
+
+class Task {
+public:
+    struct promise_type;
+    using Handle = std::coroutine_handle<promise_type>;
+
+    struct FinalAwaiter {
+        bool await_ready() noexcept { return false; }
+        void await_suspend(Handle self) noexcept {
+            if (auto next = self.promise().continuation) next.resume();
+        }
+        void await_resume() noexcept {}
+    };
+
+    struct promise_type {
+        std::coroutine_handle<> continuation;
+
+        Task get_return_object() { return Task(Handle::from_promise(*this)); }
+        std::suspend_always initial_suspend() { return {}; }
+        FinalAwaiter final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() { std::terminate(); }
+    };
+
+    Task(Task&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+    Task& operator=(Task&&) = delete;
+    ~Task() {
+        if (handle_) handle_.destroy();
+    }
+
+    void start() { handle_.resume(); }
+    bool done() const { return handle_.done(); }
+
+    bool await_ready() { return false; }
+    void await_suspend(std::coroutine_handle<> waiting) {
+        handle_.promise().continuation = waiting;
+        handle_.resume();
+    }
+    void await_resume() {}
+
+private:
+    explicit Task(Handle h) : handle_(h) {}
+    Handle handle_;
+};
+-- exercises/18_coroutines/06_symmetric_transfer/symmetric_transfer_test.cpp --
+#include "symmetric_transfer.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+namespace {
+
+// Roughly where the top of the stack is at the moment.
+[[gnu::noinline]] std::uintptr_t stack_position() { return reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0)); }
+
+Task leaf(std::uintptr_t& position) {
+    position = stack_position();
+    co_return;
+}
+
+Task loop(int rounds, std::uintptr_t& first, std::uintptr_t& last, int& finished) {
+    for (int i = 0; i < rounds; ++i) {
+        co_await leaf(i == 0 ? first : last);
+        ++finished;
+    }
+}
+
+std::size_t distance(std::uintptr_t a, std::uintptr_t b) { return a > b ? a - b : b - a; }
+
+Task append(std::string& log, char c) {
+    log += c;
+    co_return;
+}
+
+Task outer(std::string& log) {
+    log += '(';
+    co_await append(log, 'a');
+    co_await append(log, 'b');
+    log += ')';
+}
+
+}  // namespace
+
+TEST_CASE("tasks run in the right order") {
+    std::string log;
+    auto t = outer(log);
+    t.start();
+    log += '.';
+    CHECK(log == "(ab).");
+    CHECK(t.done());
+}
+
+TEST_CASE("the stack doesn't grow with the number of rounds") {
+    std::uintptr_t first = 0, last = 0;
+    int finished = 0;
+    auto small = loop(1000, first, last, finished);
+    small.start();
+    REQUIRE(small.done());
+    CHECK(finished == 1000);
+    const auto bytes = distance(first, last);
+    CAPTURE(bytes);
+    REQUIRE_MESSAGE(bytes < 1000, "after 1000 rounds the stack is that many bytes deeper than in the first one");
+
+    // Safe now.
+    finished = 0;
+    auto big = loop(1'000'000, first, last, finished);
+    big.start();
+    CHECK(big.done());
+    CHECK(finished == 1'000'000);
+}
+-- exercises/18_coroutines/07_virtual_event_loop/job.hpp --
+// A coroutine that starts at once and cleans up after itself when it ends. Nobody waits for it. Nothing to change here.
+#pragma once
+
+#include <coroutine>
+#include <exception>
+
+struct Job {
+    struct promise_type {
+        Job get_return_object() { return {}; }
+        std::suspend_never initial_suspend() { return {}; }
+        std::suspend_never final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() { std::terminate(); }
+    };
+};
+-- exercises/18_coroutines/07_virtual_event_loop/virtual_event_loop.hpp --
+// virtual_event_loop: One thread, many things
+//
+// Node.js, Python's asyncio, nginx and every graphical program have the same heart: an event loop. One single thread
+// takes the next thing that is due and does it, again and again. With coroutines you can write the "things" as
+// straight code:
+//
+//     Job blink(EventLoop& loop) {
+//         while (true) {
+//             lamp.toggle();
+//             co_await loop.sleep(500ms);        // the loop does other things meanwhile
+//         }
+//     }
+//
+//     timers:   [ 30ms: h2 | 45ms: h1 | 500ms: h3 ]     the handle of each sleeping coroutine, sorted by time
+//
+// Our loop has a trick that is worth gold in tests: its clock is not real. When nothing is due, the loop doesn't
+// wait, it simply puts the clock forward to the next timer. An hour of sleep takes no time at all, and each run gives the
+// same result.
+//
+// YOUR TASK: write the loop. It starts at 0 ms.
+//   co_await loop.sleep(d)  goes on when d has passed. Coroutines that are due at the same time go on in the order in which
+//                           they went to sleep. sleep(0ms) still stops, and lets the others go first.
+//   run()                   goes on until nobody sleeps any more.
+//   run_until(t)            does everything that is due up to and including t, then sets the clock to t.
+//   ~EventLoop              destroys coroutines that are still asleep. (Job, in job.hpp, frees itself when it ends.)
+//
+// Check it:  ./cppling check virtual_event_loop
+// Stuck?     ./cppling hint virtual_event_loop
+
+#pragma once
+
+#include <chrono>
+#include <coroutine>
+
+class EventLoop {
+public:
+    using Time = std::chrono::milliseconds;
+
+    Time now() const { return now_; }
+
+    auto sleep(Time duration) {
+        return std::suspend_never{};  // TODO
+    }
+
+    void run() {
+        // TODO
+    }
+
+    void run_until(Time t) {
+        // TODO
+    }
+
+private:
+    Time now_{0};
+};
+-- exercises/18_coroutines/07_virtual_event_loop/virtual_event_loop_test.cpp --
+#include "virtual_event_loop.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <string>
+
+#include "job.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+
+// Writes "name@time" after each sleep.
+Job tick(EventLoop& loop, std::string& log, char name, std::chrono::milliseconds pause, int times) {
+    for (int i = 0; i < times; ++i) {
+        co_await loop.sleep(pause);
+        log += name + std::string("@") + std::to_string(loop.now().count()) + " ";
+    }
+}
+
+Job nested(EventLoop& loop, std::string& log) {
+    co_await loop.sleep(10ms);
+    tick(loop, log, 'n', 5ms, 2);  // starts another job while the loop is running
+    log += "started ";
+}
+
+Job polite(EventLoop& loop, std::string& log, char name) {
+    for (int i = 0; i < 2; ++i) {
+        log += name;
+        co_await loop.sleep(0ms);
+    }
+}
+
+int alive = 0;
+struct Witness {
+    Witness() { ++alive; }
+    Witness(const Witness&) = delete;
+    ~Witness() { --alive; }
+};
+
+Job sleeper(EventLoop& loop) {
+    Witness w;
+    co_await loop.sleep(1h);
+}
+
+}  // namespace
+
+TEST_CASE("a sleeping coroutine") {
+    EventLoop loop;
+    std::string log;
+    tick(loop, log, 'a', 100ms, 1);
+    CHECK_MESSAGE(log == "", "it sleeps, and the loop isn't running yet");
+    loop.run();
+    CHECK(log == "a@100 ");
+    CHECK(loop.now() == 100ms);
+}
+
+TEST_CASE("two coroutines take turns") {
+    EventLoop loop;
+    std::string log;
+    tick(loop, log, 'a', 30ms, 3);
+    tick(loop, log, 'b', 40ms, 2);
+    loop.run();
+    CHECK(log == "a@30 b@40 a@60 b@80 a@90 ");
+}
+
+TEST_CASE("the same time: first come, first served") {
+    EventLoop loop;
+    std::string log;
+    for (char c : {'d', 'a', 'c', 'b'}) tick(loop, log, c, 10ms, 1);
+    loop.run();
+    CHECK(log == "d@10 a@10 c@10 b@10 ");
+}
+
+TEST_CASE("sleep(0ms) lets the others go first") {
+    EventLoop loop;
+    std::string log;
+    polite(loop, log, 'a');
+    polite(loop, log, 'b');
+    loop.run();
+    CHECK(log == "abab");
+    CHECK(loop.now() == 0ms);
+}
+
+TEST_CASE("a job that starts another job") {
+    EventLoop loop;
+    std::string log;
+    nested(loop, log);
+    loop.run();
+    CHECK(log == "started n@15 n@20 ");
+}
+
+TEST_CASE("run_until") {
+    EventLoop loop;
+    std::string log;
+    tick(loop, log, 'a', 10ms, 5);
+    loop.run_until(25ms);
+    CHECK(log == "a@10 a@20 ");
+    CHECK_MESSAGE(loop.now() == 25ms, "the clock should stand at the time that was asked for");
+    log.clear();
+    loop.run_until(30ms);
+    CHECK_MESSAGE(log == "a@30 ", "a timer that is due exactly at the end belongs to it");
+    tick(loop, log, 'b', 3ms, 1);
+    log.clear();
+    loop.run();
+    CHECK(log == "b@33 a@40 a@50 ");
+}
+
+TEST_CASE("a year passes in no time") {
+    EventLoop loop;
+    std::string log;
+    tick(loop, log, 'y', 24h * 365, 1);
+    loop.run();
+    CHECK(loop.now() == 24h * 365);
+}
+
+TEST_CASE("the loop destroys coroutines that are still asleep") {
+    alive = 0;
+    {
+        EventLoop loop;
+        sleeper(loop);
+        sleeper(loop);
+        loop.run_until(1min);
+        CHECK(alive == 2);
+    }
+    CHECK_MESSAGE(alive == 0, "the local variables of sleeping coroutines should be destroyed with the loop");
+}
+-- exercises/18_coroutines/08_coroutine_lifetimes/coroutine_lifetimes.hpp --
+// coroutine_lifetimes: Bug hunt: gone before the wake-up
+//
+// In a normal function, `const std::string&` is the best way to pass a text. The text lives until the call returns, and by
+// then we are done with it. A coroutine is different: the call returns at the first stop, and the body goes on later.
+// Whatever a reference pointed to may be gone by then.
+//
+//     auto g = f(make_text());      // make_text()'s result is destroyed at this semicolon
+//     g.begin();                    // ... and only now the body of f starts to run
+//
+// The frame copies the PARAMETERS exactly as they are declared: a value stays alive in the frame, a reference is copied as a
+// reference. It doesn't save the object of a member function or a lambda either: those are reached through a pointer.
+//
+// These are the most common coroutine bugs in real programs. Compilers rarely warn. AddressSanitizer finds them, if a test
+// takes that path.
+//
+// YOUR TASK: there is one lifetime bug in each of the three functions. Find and repair them. The callers don't change.
+//
+// Check it:  ./cppling check coroutine_lifetimes
+// Stuck?     ./cppling hint coroutine_lifetimes
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+#include "generator.hpp"
+
+// The words of a text, separated by single spaces.
+inline Generator<std::string> words(const std::string& text) {
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find(' ', start);
+        if (end == std::string::npos) end = text.size();
+        co_yield text.substr(start, end - start);
+        start = end + 1;
+    }
+}
+
+// "chapter 1", "chapter 2" ... "chapter n" for the prefix "chapter".
+inline Generator<std::string> numbered(std::string prefix, int n) {
+    auto generate = [prefix](int last) -> Generator<std::string> {
+        for (int i = 1; i <= last; ++i) co_yield prefix + ' ' + std::to_string(i);
+    };
+    return generate(n);
+}
+
+// The longest of the texts, the first one if several have the same length. Empty if there are none.
+inline std::string longest(Generator<std::string> texts) {
+    std::string_view best;
+    for (const std::string& t : texts)
+        if (t.size() > best.size()) best = t;
+    return std::string(best);
+}
+-- exercises/18_coroutines/08_coroutine_lifetimes/coroutine_lifetimes_test.cpp --
+#include "coroutine_lifetimes.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+std::vector<std::string> all(Generator<std::string> g) {
+    std::vector<std::string> out;
+    for (const auto& s : g) out.push_back(s);
+    return out;
+}
+
+using Texts = std::vector<std::string>;
+
+std::string text() { return std::string("coroutines remember") + " everything except what is not theirs"; }
+}  // namespace
+
+TEST_CASE("the words of a text that lives long enough") {
+    const std::string t = "to be or not";
+    const Texts expected{"to", "be", "or", "not"};
+    CHECK(all(words(t)) == expected);
+    CHECK(all(words(std::string())).empty());
+}
+
+TEST_CASE("the words of a temporary text") {
+    auto g = words(text());
+    const Texts expected{"coroutines", "remember", "everything", "except", "what", "is", "not", "theirs"};
+    CHECK(all(std::move(g)) == expected);
+}
+
+TEST_CASE("the words of a text that changes in the meantime") {
+    std::string t = "one two";
+    auto g = words(t);
+    t = "something else";
+    const Texts expected{"one", "two"};
+    CHECK_MESSAGE(all(std::move(g)) == expected, "the generator should work with the text it was given");
+}
+
+TEST_CASE("numbered titles") {
+    auto g = numbered("a prefix that doesn't fit into the small buffer of a string", 2);
+    const Texts expected{"a prefix that doesn't fit into the small buffer of a string 1",
+                         "a prefix that doesn't fit into the small buffer of a string 2"};
+    CHECK(all(std::move(g)) == expected);
+    CHECK(all(numbered("x", 0)).empty());
+}
+
+TEST_CASE("the longest text") {
+    CHECK(longest(words(text())) == "coroutines");
+    CHECK_MESSAGE(longest(words(std::string("aa bb c"))) == "aa", "the first one wins if the lengths are the same");
+    CHECK(longest(words(std::string())) == "");
+    const std::string first = "a text with more than sixteen characters 10";
+    CHECK_MESSAGE(longest(numbered("a text with more than sixteen characters", 12)) == first, "10, 11 and 12 are equally long");
+}
+-- exercises/18_coroutines/08_coroutine_lifetimes/generator.hpp --
+// A small generator, similar to std::generator from C++23. Nothing to change here.
+#pragma once
+
+#include <coroutine>
+#include <exception>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+template <class T>
+class Generator {
+public:
+    struct promise_type {
+        std::optional<T> value;
+        std::exception_ptr error;
+
+        Generator get_return_object() { return Generator(std::coroutine_handle<promise_type>::from_promise(*this)); }
+        std::suspend_always initial_suspend() { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        std::suspend_always yield_value(T v) {
+            value = std::move(v);
+            return {};
+        }
+        void return_void() {}
+        void unhandled_exception() { error = std::current_exception(); }
+    };
+
+    // Just enough of an iterator for `for (auto& x : generator)`.
+    class Iterator {
+    public:
+        explicit Iterator(std::coroutine_handle<promise_type> h) : handle_(h) {}
+        T& operator*() const { return *handle_.promise().value; }
+        Iterator& operator++() {
+            advance(handle_);
+            return *this;
+        }
+        bool operator==(std::default_sentinel_t) const { return handle_.done(); }
+
+    private:
+        std::coroutine_handle<promise_type> handle_;
+    };
+
+    Generator(Generator&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+    Generator& operator=(Generator&& other) noexcept {
+        std::swap(handle_, other.handle_);
+        return *this;
+    }
+    ~Generator() {
+        if (handle_) handle_.destroy();
+    }
+
+    // Runs to the first co_yield. ++ runs to the next one.
+    Iterator begin() {
+        advance(handle_);
+        return Iterator(handle_);
+    }
+    std::default_sentinel_t end() const { return {}; }
+
+private:
+    explicit Generator(std::coroutine_handle<promise_type> h) : handle_(h) {}
+
+    static void advance(std::coroutine_handle<promise_type> h) {
+        h.resume();
+        if (h.promise().error) std::rethrow_exception(std::exchange(h.promise().error, {}));
+    }
+
+    std::coroutine_handle<promise_type> handle_;
+};
+-- exercises/18_coroutines/09_checkpoint_async/async.hpp --
+// Task and EventLoop: the pieces from the previous exercises, ready to use. Nothing to change here.
+#pragma once
+
+#include <chrono>
+#include <coroutine>
+#include <exception>
+#include <map>
+#include <optional>
+#include <set>
+#include <type_traits>
+#include <utility>
+
+namespace detail {
+
+struct PromiseBase {
+    std::exception_ptr error;
+    std::coroutine_handle<> continuation;
+
+    struct FinalAwaiter {
+        bool await_ready() noexcept { return false; }
+        template <class P>
+        std::coroutine_handle<> await_suspend(std::coroutine_handle<P> self) noexcept {
+            if (auto next = self.promise().continuation) return next;
+            return std::noop_coroutine();
+        }
+        void await_resume() noexcept {}
+    };
+
+    std::suspend_always initial_suspend() { return {}; }
+    FinalAwaiter final_suspend() noexcept { return {}; }
+    void unhandled_exception() { error = std::current_exception(); }
+};
+
+template <class T>
+struct Promise : PromiseBase {
+    std::optional<T> value;
+    void return_value(T v) { value = std::move(v); }
+    T take() { return std::move(*value); }
+};
+template <>
+struct Promise<void> : PromiseBase {
+    void return_void() {}
+    void take() {}
+};
+
+}  // namespace detail
+
+// A lazy coroutine with one result. `co_await std::move(task)` or `co_await some_function()` runs it.
+template <class T = void>
+class [[nodiscard]] Task {
+public:
+    struct promise_type : detail::Promise<T> {
+        Task get_return_object() { return Task(std::coroutine_handle<promise_type>::from_promise(*this)); }
+    };
+
+    Task(Task&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
+    Task& operator=(Task&& other) noexcept {
+        std::swap(handle_, other.handle_);
+        return *this;
+    }
+    ~Task() {
+        if (handle_) handle_.destroy();
+    }
+
+    bool await_ready() { return false; }
+    std::coroutine_handle<> await_suspend(std::coroutine_handle<> waiting) {
+        handle_.promise().continuation = waiting;
+        return handle_;
+    }
+    T await_resume() {
+        if (handle_.promise().error) std::rethrow_exception(handle_.promise().error);
+        return handle_.promise().take();
+    }
+
+private:
+    explicit Task(std::coroutine_handle<promise_type> h) : handle_(h) {}
+    std::coroutine_handle<promise_type> handle_;
+};
+
+// An event loop with a simulated clock.
+class EventLoop {
+public:
+    using Time = std::chrono::milliseconds;
+
+    EventLoop() = default;
+    EventLoop(const EventLoop&) = delete;
+    EventLoop& operator=(const EventLoop&) = delete;
+    ~EventLoop() {
+        while (!roots_.empty()) {
+            auto h = std::coroutine_handle<>::from_address(*roots_.begin());
+            roots_.erase(roots_.begin());
+            h.destroy();
+        }
+    }
+
+    Time now() const { return now_; }
+
+    // co_await loop.sleep(10ms)
+    auto sleep(Time duration) {
+        struct Awaiter {
+            EventLoop& loop;
+            Time due;
+            bool await_ready() const { return false; }
+            void await_suspend(std::coroutine_handle<> h) { loop.timers_.emplace(due, h); }
+            void await_resume() const {}
+        };
+        return Awaiter{*this, now_ + duration};
+    }
+
+    // Resumes h soon, from the loop, at the current time.
+    void post(std::coroutine_handle<> h) { timers_.emplace(now_, h); }
+
+    // Runs a task on its own, next to all others. It starts when the loop gets to it. An exception that leaves the task
+    // comes out of run().
+    void spawn(Task<void> task) { post(run_root(std::move(task)).handle); }
+
+    // Goes on until nothing is left to resume.
+    void run() {
+        while (!timers_.empty()) {
+            auto [time, h] = *timers_.begin();
+            timers_.erase(timers_.begin());
+            now_ = time;
+            h.resume();
+            if (error_) std::rethrow_exception(std::exchange(error_, {}));
+        }
+    }
+
+    // How many spawned tasks haven't finished. If this isn't 0 after run(), they wait for something that never comes.
+    int unfinished() const { return static_cast<int>(roots_.size()); }
+
+private:
+    struct Root {
+        struct promise_type {
+            Root get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+            std::suspend_always initial_suspend() { return {}; }
+            std::suspend_never final_suspend() noexcept { return {}; }
+            void return_void() {}
+            void unhandled_exception() { std::terminate(); }
+        };
+        std::coroutine_handle<> handle;
+    };
+    struct GetHandle {
+        std::coroutine_handle<> handle{};
+        bool await_ready() { return false; }
+        bool await_suspend(std::coroutine_handle<> h) {
+            handle = h;
+            return false;
+        }
+        std::coroutine_handle<> await_resume() { return handle; }
+    };
+    Root run_root(Task<void> task) {
+        Root root = make_root(std::move(task));
+        roots_.insert(root.handle.address());
+        return root;
+    }
+    Root make_root(Task<void> task) {
+        auto self = co_await GetHandle{};
+        try {
+            co_await task;
+        } catch (...) {
+            error_ = std::current_exception();
+        }
+        roots_.erase(self.address());
+    }
+
+    Time now_{0};
+    std::multimap<Time, std::coroutine_handle<>> timers_;
+    std::set<void*> roots_;
+    std::exception_ptr error_;
+};
+
+// Runs a task on the loop until it is finished, and returns its result. For main() and for tests.
+template <class T>
+Task<void> store_result(Task<T> task, std::optional<T>& out) {
+    out = co_await task;
+}
+template <class T>
+std::optional<T> run_task(EventLoop& loop, Task<T> task) {
+    std::optional<T> out;
+    loop.spawn(store_result(std::move(task), out));
+    loop.run();
+    return out;
+}
+-- exercises/18_coroutines/09_checkpoint_async/checkpoint_async.hpp --
+// checkpoint_async: Checkpoint: a hundred downloads, one thread
+//
+// Time to put it all together. async.hpp has the Task and the EventLoop from the last exercises, with a simulated clock.
+// On top of them you build the tools that every async library offers.
+//
+//     worker 1 --\                             A channel is a queue for coroutines. If it is empty, the
+//     worker 2 ----> [ a | b | c ] ---> reader reader stops, and the next send() wakes it up. No mutex:
+//     worker 3 --/                             there is only one thread.
+//
+// To wake up a coroutine, prefer loop.post(handle) to handle.resume(). It is resumed a moment later by the loop, and not in
+// the middle of your own function.
+//
+// YOUR TASK, in this order:
+//   Channel      co_await ch.receive() gives the next value. If there is none, it waits. Values come out in the order in
+//                which they went in. If several coroutines wait, the one that has waited longest is served first.
+//                After close(), what is left is still delivered, then receive() gives nothing. close() also wakes up
+//                everybody who is waiting.
+//   when_all     runs all tasks at the same time, waits for all of them, and returns their results in the order of the
+//                tasks. If some fail, it still waits for all, then throws the exception of the first one in the list.
+//   map_limited  calls f(input) for every input, with at most `limit` running at any moment. As soon as one ends, the next
+//                one starts. The results have the order of the inputs. Exceptions as in when_all.
+//
+// Remember the last exercise: what does a coroutine own, and what does it only refer to?
+//
+// Check it:  ./cppling check checkpoint_async
+// Stuck?     ./cppling hint checkpoint_async
+
+#pragma once
+
+#include <coroutine>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "async.hpp"
+
+template <class T>
+class Channel {
+public:
+    explicit Channel(EventLoop& loop) : loop_(loop) {}
+
+    void send(T value) {
+        // TODO
+    }
+
+    void close() {
+        // TODO
+    }
+
+    // co_await channel.receive() is a std::optional<T>.
+    auto receive() {
+        // TODO
+        struct Awaiter {
+            bool await_ready() { return true; }
+            void await_suspend(std::coroutine_handle<>) {}
+            std::optional<T> await_resume() { return std::nullopt; }
+        };
+        return Awaiter{};
+    }
+
+private:
+    EventLoop& loop_;
+};
+
+template <class T>
+Task<std::vector<T>> when_all(EventLoop& loop, std::vector<Task<T>> tasks) {
+    // TODO
+    co_return std::vector<T>{};
+}
+
+template <class Out, class In>
+Task<std::vector<Out>> map_limited(EventLoop& loop, std::vector<In> inputs, int limit, std::function<Task<Out>(In)> f) {
+    // TODO
+    co_return std::vector<Out>{};
+}
+-- exercises/18_coroutines/09_checkpoint_async/checkpoint_async_test.cpp --
+#include "checkpoint_async.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+
+using Texts = std::vector<std::string>;
+
+Task<> read_all(EventLoop& loop, Channel<std::string>& ch, std::string& log, std::string name) {
+    while (auto v = co_await ch.receive()) log += name + *v + "@" + std::to_string(loop.now().count()) + " ";
+    log += name + "end ";
+}
+
+Task<> send_slowly(EventLoop& loop, Channel<std::string>& ch, Texts texts) {
+    for (auto& t : texts) {
+        co_await loop.sleep(10ms);
+        ch.send(t);
+    }
+    co_await loop.sleep(10ms);
+    ch.close();
+}
+
+Task<> read_one(Channel<int>& ch, std::vector<int>& got) { got.push_back((co_await ch.receive()).value_or(-1)); }
+
+// Takes n milliseconds. Negative numbers fail.
+Task<std::string> work(EventLoop& loop, int n) {
+    co_await loop.sleep(std::chrono::milliseconds(n < 0 ? -n : n));
+    if (n < 0) throw std::runtime_error("failed: " + std::to_string(n));
+    co_return "done " + std::to_string(n);
+}
+
+Task<std::string> message_of(Task<Texts> task) {
+    try {
+        co_await task;
+        co_return "no exception";
+    } catch (const std::runtime_error& e) {
+        co_return e.what();
+    }
+}
+
+}  // namespace
+
+TEST_CASE("channel: values that are there already") {
+    EventLoop loop;
+    Channel<std::string> ch(loop);
+    std::string log;
+    ch.send("a");
+    ch.send("b");
+    ch.close();
+    loop.spawn(read_all(loop, ch, log, ""));
+    loop.run();
+    CHECK_MESSAGE(log == "a@0 b@0 end ", "values that were sent before close() are still delivered, in order");
+    CHECK(loop.unfinished() == 0);
+}
+
+TEST_CASE("channel: the reader waits") {
+    EventLoop loop;
+    Channel<std::string> ch(loop);
+    std::string log;
+    loop.spawn(read_all(loop, ch, log, ""));
+    loop.spawn(send_slowly(loop, ch, {"a", "b", "c"}));
+    loop.run();
+    CHECK(log == "a@10 b@20 c@30 end ");
+    CHECK_MESSAGE(loop.unfinished() == 0, "somebody is still waiting. Did close() wake up the reader?");
+}
+
+TEST_CASE("channel: the one who waits longest is served first") {
+    EventLoop loop;
+    Channel<int> ch(loop);
+    std::vector<int> first, second, third;
+    loop.spawn(read_one(ch, first));
+    loop.spawn(read_one(ch, second));
+    loop.spawn(read_one(ch, third));
+    loop.run();
+    CHECK_MESSAGE(loop.unfinished() == 3, "nothing was sent, so all three should be waiting");
+    ch.send(1);
+    ch.send(2);
+    // A latecomer must not get a value that was meant for somebody who was waiting before.
+    std::vector<int> late;
+    loop.spawn(read_one(ch, late));
+    loop.run();
+    CHECK(first == std::vector<int>{1});
+    CHECK(second == std::vector<int>{2});
+    CHECK(third.empty());
+    CHECK(late.empty());
+    ch.close();
+    loop.run();
+    CHECK_MESSAGE(third == std::vector<int>{-1}, "close() should wake up everybody, with nothing");
+    CHECK_MESSAGE(late == std::vector<int>{-1}, "close() should wake up everybody, with nothing");
+}
+
+TEST_CASE("when_all: at the same time, results in order") {
+    EventLoop loop;
+    std::vector<Task<std::string>> tasks;
+    for (int n : {30, 10, 20}) tasks.push_back(work(loop, n));
+    auto r = run_task(loop, when_all(loop, std::move(tasks)));
+    REQUIRE_MESSAGE(r.has_value(), "when_all never finished");
+    const Texts expected{"done 30", "done 10", "done 20"};
+    CHECK(*r == expected);
+    CHECK_MESSAGE(loop.now() == 30ms, "together they take as long as the longest one, not the sum");
+}
+
+TEST_CASE("when_all: nothing to wait for") {
+    EventLoop loop;
+    auto r = run_task(loop, when_all(loop, std::vector<Task<int>>{}));
+    REQUIRE(r.has_value());
+    CHECK(r->empty());
+}
+
+TEST_CASE("when_all: one fails") {
+    EventLoop loop;
+    std::vector<Task<std::string>> tasks;
+    for (int n : {40, -20, 5, -10}) tasks.push_back(work(loop, n));
+    auto r = run_task(loop, message_of(when_all(loop, std::move(tasks))));
+    REQUIRE_MESSAGE(r.has_value(), "when_all never finished");
+    CHECK_MESSAGE(*r == "failed: -20", "the first in the list counts, not the first in time");
+    CHECK_MESSAGE(loop.now() == 40ms, "it should wait for the others before it throws");
+    CHECK(loop.unfinished() == 0);
+}
+
+TEST_CASE("map_limited: never more than the limit, and never idle") {
+    EventLoop loop;
+    int active = 0, most = 0;
+    auto f = [&](int n) { return [](EventLoop& l, int& now, int& max, int ms) -> Task<std::string> {
+        max = std::max(max, ++now);
+        auto text = co_await work(l, ms);
+        --now;
+        co_return text;
+    }(loop, active, most, n); };
+    // Two workers: 50 | 10, 10, 10, 20 next to it. That makes 50 ms. In fixed groups of two it would take 80.
+    auto r = run_task(loop, map_limited<std::string, int>(loop, {50, 10, 10, 10, 20}, 2, f));
+    REQUIRE_MESSAGE(r.has_value(), "map_limited never finished");
+    const Texts expected{"done 50", "done 10", "done 10", "done 10", "done 20"};
+    CHECK(*r == expected);
+    CHECK_MESSAGE(most == 2, "exactly 2 should run side by side");
+    CHECK_MESSAGE(loop.now() == 50ms, "a new one should start as soon as one ends");
+}
+
+TEST_CASE("map_limited: a hundred downloads") {
+    EventLoop loop;
+    std::vector<int> inputs(100, 7);
+    auto r = run_task(loop, map_limited<std::string, int>(loop, inputs, 10, [&](int n) { return work(loop, n); }));
+    REQUIRE(r.has_value());
+    CHECK(r->size() == 100);
+    CHECK(loop.now() == 70ms);
+    auto none = run_task(loop, map_limited<std::string, int>(loop, {}, 10, [&](int n) { return work(loop, n); }));
+    REQUIRE(none.has_value());
+    CHECK(none->empty());
+}
+
+TEST_CASE("map_limited: a failure doesn't stop the others") {
+    EventLoop loop;
+    int calls = 0;
+    auto f = [&](int n) {
+        ++calls;
+        return work(loop, n);
+    };
+    auto r = run_task(loop, message_of(map_limited<std::string, int>(loop, {10, -10, 10, -5, 10}, 2, f)));
+    REQUIRE(r.has_value());
+    CHECK(*r == "failed: -10");
+    CHECK(calls == 5);
+}

@@ -1,0 +1,769 @@
+-- exercises/02_control_flow/01_if_else/if_else.hpp --
+// if_else: What does the ticket cost?
+//
+// `if` runs a block only when its condition is true. The first true condition
+// wins, and the rest of the chain is skipped:
+//
+//     if (degrees < 0) {
+//         std::cout << "ice";
+//     } else if (degrees < 100) {
+//         std::cout << "water";      // here we know: 0 or more, and less than 100
+//     } else {
+//         std::cout << "steam";
+//     }
+//
+// Conditions compare with ==  !=  <  <=  >  >=  and are joined with && (and),
+// || (or) and ! (not). Careful: == compares, a single = stores a value. And && is
+// done before ||, just as * is done before +, so use parentheses when you mix them.
+//
+// The code sits in functions, which the tests call. `return value;` ends the
+// function at once and hands back the value.
+//
+// YOUR TASK: write both functions, following the rules above each of them.
+//
+// Check it:  ./cppling check if_else
+// Stuck?     ./cppling hint if_else
+
+#pragma once
+
+// The price of a cinema ticket in euros. The first rule that fits counts:
+//   - an age below 0 is a typing mistake: return -1
+//   - children under 6 get in free: 0
+//   - everybody under 18, and every student of any age: 8
+//   - from 65 years on: 9
+//   - everybody else: 12
+inline int ticket_price(int age, bool is_student) {
+    // TODO
+    return 12;
+}
+
+// The museum is cheap at the weekend before noon. Days go from 1 (Monday)
+// to 7 (Sunday), hours from 0 to 23. True on days 6 and 7 when the hour is
+// less than 12, otherwise false.
+inline bool is_cheap(int day, int hour) {
+    // TODO
+    return false;
+}
+-- exercises/02_control_flow/01_if_else/if_else_test.cpp --
+#include "if_else.hpp"
+
+#include <doctest/doctest.h>
+
+static void check_price(int age, bool is_student, int expected) {
+    CAPTURE(age);
+    CAPTURE(is_student);
+    CHECK(ticket_price(age, is_student) == expected);
+}
+
+TEST_CASE("an adult pays the full price") {
+    check_price(18, false, 12);
+    check_price(40, false, 12);
+    check_price(64, false, 12);
+}
+
+TEST_CASE("small children get in free, also when somebody ticks 'student'") {
+    check_price(0, false, 0);
+    check_price(5, false, 0);
+    check_price(5, true, 0);
+}
+
+TEST_CASE("from 6 to 17 a ticket costs 8") {
+    check_price(6, false, 8);
+    check_price(17, false, 8);
+}
+
+TEST_CASE("students of any age pay 8") {
+    check_price(18, true, 8);
+    check_price(30, true, 8);
+    check_price(70, true, 8);
+}
+
+TEST_CASE("from 65 on a ticket costs 9") {
+    check_price(65, false, 9);
+    check_price(90, false, 9);
+}
+
+TEST_CASE("a negative age is a typing mistake") {
+    check_price(-1, false, -1);
+    check_price(-20, true, -1);
+}
+
+TEST_CASE("the museum is cheap on weekend mornings only") {
+    for (int day = 1; day <= 7; ++day) {
+        for (int hour = 0; hour <= 23; ++hour) {
+            const bool weekend = day > 5;
+            const bool morning = hour < 12;
+            CAPTURE(day);
+            CAPTURE(hour);
+            REQUIRE(is_cheap(day, hour) == (weekend && morning));
+        }
+    }
+}
+-- exercises/02_control_flow/02_loops/loops.hpp --
+// loops: Again, and again, and again
+//
+// C++ has three classic loops:
+//
+//     for (int i = 0; i < 3; ++i) {     // start; go on while this is true; after each round
+//         std::cout << i << ' ';        // 0 1 2
+//     }
+//
+//     while (battery > 0) {             // looks first, so it may run zero times
+//         --battery;
+//     }
+//
+//     do {                              // looks afterwards, so it runs at least once
+//         roll_the_dice();
+//     } while (!lucky);
+//
+// ++i adds one to i, and sum += i is short for sum = sum + i. To build text, start
+// with an empty std::string and append: text += "abc". std::to_string(42) turns a
+// number into the text "42".
+//
+// YOUR TASK: write the four functions. Use at least one `for`, one `while` or
+// `do`, and in the last function a loop inside a loop.
+//
+// Check it:  ./cppling check loops
+// Stuck?     ./cppling hint loops
+
+#pragma once
+
+#include <string>
+
+// 1 + 2 + 3 + ... + n. For n = 4 that is 10. If n is less than 1, it is 0.
+inline int sum_to(int n) {
+    // TODO
+    return 0;
+}
+
+// How many digits does n have? 7 has 1, 1234 has 4 and 0 has 1. n is never negative.
+// (n / 10 removes the last digit.)
+inline int count_digits(int n) {
+    // TODO
+    return 0;
+}
+
+// The numbers from 1 to n, separated by one space, but
+//   "Fizz" for each number that can be divided by 3,
+//   "Buzz" for each number that can be divided by 5,
+//   "FizzBuzz" when both is true.
+// For n = 6: "1 2 Fizz 4 Buzz Fizz", without a space at the end.
+inline std::string fizzbuzz(int n) {
+    // TODO
+    return "";
+}
+
+// A triangle of stars: 1 star in the first line, `height` stars in the last one.
+// Every line ends with '\n'. For height = 3: "*\n**\n***\n"
+inline std::string triangle(int height) {
+    // TODO
+    return "";
+}
+-- exercises/02_control_flow/02_loops/loops_test.cpp --
+#include "loops.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("sum_to adds up everything from 1 to n") {
+    CHECK_MESSAGE(sum_to(4) == 10, "1 + 2 + 3 + 4 is 10");
+    CHECK_MESSAGE(sum_to(1) == 1, "with n = 1 there is only the 1");
+    CHECK_MESSAGE(sum_to(100) == 5050, "the famous sum from 1 to 100 is 5050");
+}
+
+TEST_CASE("sum_to has nothing to add below 1") {
+    CHECK(sum_to(0) == 0);
+    CHECK(sum_to(-5) == 0);
+}
+
+TEST_CASE("count_digits counts the digits") {
+    CHECK(count_digits(7) == 1);
+    CHECK(count_digits(10) == 2);
+    CHECK(count_digits(1234) == 4);
+    CHECK(count_digits(2000000000) == 10);
+}
+
+TEST_CASE("count_digits knows that 0 has one digit") { CHECK(count_digits(0) == 1); }
+
+TEST_CASE("fizzbuzz replaces the multiples of 3 and 5") {
+    CHECK(fizzbuzz(1) == "1");
+    CHECK(fizzbuzz(6) == "1 2 Fizz 4 Buzz Fizz");
+}
+
+TEST_CASE("fizzbuzz says FizzBuzz when a number can be divided by both") {
+    CHECK(fizzbuzz(16) == "1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz 16");
+}
+
+TEST_CASE("fizzbuzz up to 0 is empty") { CHECK(fizzbuzz(0) == ""); }
+
+TEST_CASE("the triangle gets one star wider in each line") {
+    CHECK(triangle(1) == "*\n");
+    CHECK(triangle(3) == "*\n**\n***\n");
+    CHECK(triangle(5) == "*\n**\n***\n****\n*****\n");
+}
+
+TEST_CASE("a triangle without height is empty") { CHECK(triangle(0) == ""); }
+-- exercises/02_control_flow/03_range_for/range_for.hpp --
+// range_for: One after the other
+//
+// A std::vector is a list of values of one type. Chapter 4 is all about it. Here
+// you only need to know how to walk through one. The range-based for loop
+// visits every element, without counting:
+//
+//     std::vector<int> ages{31, 8, 65};
+//     for (int age : ages) {              // read it as: for each age in ages
+//         std::cout << age << '\n';
+//     }
+//
+// In each round `age` is a copy of the element. With an & after the type it is
+// the element itself. That is called a reference:
+//
+//     for (int& age : ages) { ++age; }    // now everybody in the list is a year older
+//
+// The old way, with an index, still exists: ages[0] is the first element and
+// ages[ages.size() - 1] the last one. Nothing stops you from reading past the end,
+// except the AddressSanitizer that this course switches on. It stops the program and
+// reports a "heap-buffer-overflow", with the name of the function that did it.
+//
+// YOUR TASK: each of the three functions has a bug. Find and repair them.
+//
+// Check it:  ./cppling check range_for
+// Stuck?     ./cppling hint range_for
+
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+// Adds `amount` to every price in the list.
+// (The & after the type of `prices` means: we work on the caller's list, not on a copy.)
+inline void raise_all(std::vector<int>& prices, int amount) {
+    for (int price : prices) {
+        price += amount;
+    }
+}
+
+// The sum of all prices. An empty list costs 0.
+inline int total(const std::vector<int>& prices) {
+    int sum{0};
+    for (std::size_t i = 0; i <= prices.size(); ++i) {
+        sum += prices[i];
+    }
+    return sum;
+}
+
+// How many vowels (a, e, i, o, u) are in a text of small letters?
+// A std::string is a row of characters, so the same loop works.
+inline int count_vowels(const std::string& text) {
+    for (char c : text) {
+        int vowels{0};
+        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u') {
+            ++vowels;
+        }
+        return vowels;
+    }
+    return 0;
+}
+-- exercises/02_control_flow/03_range_for/range_for_test.cpp --
+#include "range_for.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+TEST_CASE("raise_all changes every price in the caller's list") {
+    std::vector<int> prices{10, 20, 30};
+    raise_all(prices, 5);
+    CHECK_MESSAGE(prices[0] == 15, "10 raised by 5 is 15");
+    CHECK_MESSAGE(prices[1] == 25, "20 raised by 5 is 25");
+    CHECK_MESSAGE(prices[2] == 35, "30 raised by 5 is 35");
+}
+
+TEST_CASE("raise_all has nothing to do for an empty list") {
+    std::vector<int> prices;
+    raise_all(prices, 5);
+    CHECK(prices.empty());
+}
+
+TEST_CASE("count_vowels looks at the whole text") {
+    CHECK_MESSAGE(count_vowels("banana") == 3, "banana has 3 vowels");
+    CHECK_MESSAGE(count_vowels("education") == 5, "education has 5 vowels");
+    CHECK_MESSAGE(count_vowels("a") == 1, "a is a vowel");
+    CHECK_MESSAGE(count_vowels("rhythm") == 0, "rhythm has none");
+    CHECK_MESSAGE(count_vowels("") == 0, "an empty text has none");
+}
+
+TEST_CASE("total adds up all prices and nothing else") {
+    CHECK_MESSAGE(total({10, 20, 30}) == 60, "10 + 20 + 30 is 60");
+    CHECK_MESSAGE(total({7}) == 7, "a single price is the total");
+}
+
+TEST_CASE("the total of an empty list is 0") { CHECK(total({}) == 0); }
+-- exercises/02_control_flow/04_switch_enum/switch_enum.hpp --
+// switch_enum: A new light
+//
+// An `enum class` is a type with a short list of allowed values. It beats plain
+// numbers or text, because typing mistakes don't compile:
+//
+//     enum class Size { small, medium, large };
+//     Size cup{Size::medium};
+//
+// A `switch` picks the case that matches a value. It works for enums, whole
+// numbers and single characters, not for std::string:
+//
+//     switch (cup) {
+//         case Size::small:  return 200;
+//         case Size::medium: return 300;
+//         case Size::large:  return 400;
+//     }
+//
+// Together they have a superpower: the compiler knows all values of the enum, and
+// tells you when a switch forgets one. In this exercise that is an error.
+//
+// YOUR TASK: the city adds traffic lights that flash yellow at night. The value
+// `flashing` is in the enum already, but the functions don't know it yet.
+//   - action: a flashing light means "look around"
+//   - seconds: it shows for 1 second
+//   - next: a flashing light stays flashing
+// Don't add a `default:`. It would silence the compiler the next time the enum
+// grows.
+//
+// Check it:  ./cppling check switch_enum
+// Stuck?     ./cppling hint switch_enum
+
+#pragma once
+
+#include <string>
+
+enum class Light { red, green, yellow, flashing };
+
+// What should a driver do?
+inline std::string action(Light light) {
+    switch (light) {
+        case Light::red: return "stop";
+        case Light::green: return "go";
+        case Light::yellow: return "slow down";
+    }
+    return "";
+}
+
+// How long does the light stay like this?
+inline int seconds(Light light) {
+    switch (light) {
+        // Two cases can share their code.
+        case Light::red:
+        case Light::green: return 30;
+        case Light::yellow: return 3;
+    }
+    return 0;
+}
+
+// Which light comes next?
+inline Light next(Light light) {
+    switch (light) {
+        case Light::red: return Light::green;
+        case Light::green: return Light::yellow;
+        case Light::yellow: return Light::red;
+    }
+    return Light::red;
+}
+-- exercises/02_control_flow/04_switch_enum/switch_enum_test.cpp --
+#include "switch_enum.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("every light tells the driver what to do") {
+    CHECK(action(Light::red) == "stop");
+    CHECK(action(Light::green) == "go");
+    CHECK(action(Light::yellow) == "slow down");
+    CHECK(action(Light::flashing) == "look around");
+}
+
+TEST_CASE("every light has its time") {
+    CHECK(seconds(Light::red) == 30);
+    CHECK(seconds(Light::green) == 30);
+    CHECK(seconds(Light::yellow) == 3);
+    CHECK(seconds(Light::flashing) == 1);
+}
+
+TEST_CASE("red, green, yellow and red again") {
+    CHECK_MESSAGE(next(Light::red) == Light::green, "after red comes green");
+    CHECK_MESSAGE(next(Light::green) == Light::yellow, "after green comes yellow");
+    CHECK_MESSAGE(next(Light::yellow) == Light::red, "after yellow comes red");
+}
+
+TEST_CASE("a flashing light keeps flashing") {
+    CHECK_MESSAGE(next(Light::flashing) == Light::flashing, "after flashing comes flashing");
+}
+-- exercises/02_control_flow/05_fallthrough/fallthrough.hpp --
+// fallthrough: Bug hunt: the greedy vending machine
+//
+// `switch` jumps to the case that matches and runs from there. It doesn't stop
+// at the next case! Something has to end it: `break` leaves the switch, and
+// `return` leaves the whole function.
+//
+//     switch (key) {
+//         case 'w': y = y + 1; break;
+//         case 's': y = y - 1; break;
+//         default:  std::cout << "unknown key";
+//     }
+//
+// Without a break, the program falls through into the next case. Once in a while
+// you want exactly that. Then write [[fallthrough]]; in the place of the
+// break, so that readers and the compiler know you mean it.
+//
+// YOUR TASK: customers complain about both functions. Read the rules, find
+// the bugs and repair them. Keep the switches.
+//
+// Check it:  ./cppling check fallthrough
+// Stuck?     ./cppling hint fallthrough
+
+#pragma once
+
+#include <string>
+
+// What a button costs, in cents. Small and capital letters are the same button.
+//   a: water 100    b: juice 180    c: coffee 220    anything else: 0
+inline int price(char button) {
+    int cents{0};
+    switch (button) {
+        case 'a':
+        case 'A': cents = 100;
+        case 'b': break;
+        case 'B': cents = 180;
+        case 'c':
+        case 'C': cents = 220;
+        default: cents = 0;
+    }
+    return cents;
+}
+
+// What a loyalty card includes. Each level also gets everything below it:
+//   3: "free coffee, 10% off, newsletter"
+//   2: "10% off, newsletter"
+//   1: "newsletter"
+//   anything else: "nothing"
+inline std::string benefits(int level) {
+    std::string text;
+    switch (level) {
+        case 3: text += "free coffee, "; break;
+        case 2: text += "10% off, "; break;
+        case 1: text += "newsletter";
+        default: text = "nothing";
+    }
+    return text;
+}
+-- exercises/02_control_flow/05_fallthrough/fallthrough_test.cpp --
+#include "fallthrough.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+static void check_price(char button, int expected) {
+    const std::string pressed(1, button);  // as text, so that a failure shows the letter
+    CAPTURE(pressed);
+    CHECK(price(button) == expected);
+}
+
+TEST_CASE("water costs 100 cents") {
+    check_price('a', 100);
+    check_price('A', 100);
+}
+
+TEST_CASE("juice costs 180 cents") {
+    check_price('b', 180);
+    check_price('B', 180);
+}
+
+TEST_CASE("coffee costs 220 cents") {
+    check_price('c', 220);
+    check_price('C', 220);
+}
+
+TEST_CASE("an unknown button costs nothing") {
+    check_price('x', 0);
+    check_price('1', 0);
+}
+
+TEST_CASE("each level includes the levels below it") {
+    CHECK(benefits(1) == "newsletter");
+    CHECK(benefits(2) == "10% off, newsletter");
+    CHECK(benefits(3) == "free coffee, 10% off, newsletter");
+}
+
+TEST_CASE("an unknown level includes nothing") {
+    CHECK(benefits(0) == "nothing");
+    CHECK(benefits(4) == "nothing");
+    CHECK(benefits(-1) == "nothing");
+}
+-- exercises/02_control_flow/06_break_continue/break_continue.hpp --
+// break_continue: Leaving early
+//
+// Two words change how a loop runs:
+//
+//     for (int day : days) {
+//         if (day == rest_day) { continue; }   // skip the rest of this round, go to the next
+//         if (day == holiday)  { break; }      // leave the loop, carry on below it
+//         work();
+//     }
+//
+// Both belong to the innermost loop around them. To leave two loops at once, the
+// simplest way is a function: `return` ends all of them together.
+//
+// YOUR TASK: write the three functions.
+//
+// Check it:  ./cppling check break_continue
+// Stuck?     ./cppling hint break_continue
+
+#pragma once
+
+#include <vector>
+
+// A cash register types a list of prices. A 0 means "end of the sale": ignore it
+// and everything after it. A negative number is a mistake: skip it.
+// {5, -2, 10, 0, 99} gives 15.
+inline int sale_total(const std::vector<int>& prices) {
+    // TODO
+    return 0;
+}
+
+// The smallest number from 2 on that divides n without a rest. n is at least 2.
+// 15 gives 3, 8 gives 2. A prime number such as 7 gives itself.
+inline int smallest_divisor(int n) {
+    // TODO
+    return 0;
+}
+
+// Are there two numbers at different places in the list whose sum is `sum`?
+// {1, 4, 6} and 10: true (4 + 6). {5, 1} and 10: false, the 5 is there only once.
+// {5, 5} and 10: true.
+inline bool has_pair(const std::vector<int>& numbers, int sum) {
+    // TODO
+    return false;
+}
+-- exercises/02_control_flow/06_break_continue/break_continue_test.cpp --
+#include "break_continue.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+TEST_CASE("a sale adds up its prices") {
+    CHECK(sale_total({5, 10}) == 15);
+    CHECK_MESSAGE(sale_total({}) == 0, "no prices, no total");
+}
+
+TEST_CASE("a mistake is skipped, but the sale goes on") {
+    CHECK(sale_total({5, -2, 10}) == 15);
+    CHECK(sale_total({-7, -1}) == 0);
+}
+
+TEST_CASE("a 0 ends the sale") {
+    CHECK(sale_total({5, -2, 10, 0, 99}) == 15);
+    CHECK(sale_total({0, 3}) == 0);
+}
+
+TEST_CASE("smallest_divisor finds the first number that fits") {
+    CHECK(smallest_divisor(8) == 2);
+    CHECK(smallest_divisor(15) == 3);
+    CHECK(smallest_divisor(49) == 7);
+}
+
+TEST_CASE("a prime number is only divided by itself") {
+    CHECK(smallest_divisor(2) == 2);
+    CHECK(smallest_divisor(7) == 7);
+    CHECK(smallest_divisor(97) == 97);
+}
+
+TEST_CASE("has_pair finds two numbers with the right sum") {
+    CHECK(has_pair({1, 4, 6}, 10));
+    CHECK_MESSAGE(has_pair({9, 2, 3, 1}, 10), "the first and the last number are a pair too: 9 + 1");
+    CHECK_MESSAGE(has_pair({5, 5}, 10), "5 and 5 are at different places, so they count");
+}
+
+TEST_CASE("has_pair says no when there is no pair") {
+    CHECK_FALSE(has_pair({1, 2, 3}, 10));
+    CHECK_FALSE(has_pair({}, 0));
+}
+
+TEST_CASE("has_pair never uses the same place twice") {
+    CHECK_FALSE_MESSAGE(has_pair({5, 1}, 10), "there is only one 5");
+    CHECK_FALSE_MESSAGE(has_pair({1, 5, 2}, 10), "there is only one 5");
+}
+-- exercises/02_control_flow/07_leap_year/leap_year.hpp --
+#pragma once
+
+// A year has 366 days if it can be divided by 4. Years that end in 00 are the
+// exception: they must be divisible by 400 as well.
+inline bool is_leap_year(int year) {
+    if (year % 400 == 0) {
+        return true;
+    }
+    if (year % 100 == 0) {
+        return false;
+    }
+    return year % 4 == 0;
+}
+
+// The number of days in a month, from 1 (January) to 12 (December).
+// There is no month 0 or 13: those have 0 days.
+inline int days_in_month(int month, int year) {
+    switch (month) {
+        case 2: return is_leap_year(year) ? 29 : 28;  // condition ? if_true : if_false
+        case 4: case 6: case 9: case 11: return 30;
+        case 1: case 3: case 5: case 7: case 8: case 10: case 12: return 31;
+        default: return 0;
+    }
+}
+-- exercises/02_control_flow/07_leap_year/leap_year_test.cpp --
+// leap_year: Your turn to test
+//
+// So far the tests checked you. Now you write them. A test calls a function and
+// says what should come out:
+//
+//     TEST_CASE("the bigger of two numbers wins") {
+//         CHECK(bigger(3, 8) == 8);
+//         CHECK_FALSE(is_odd(4));      // for something that should be false
+//     }
+//
+// Good tests visit every path through the code. For each `if` you need a value
+// that goes in and one that doesn't. Values close to a border find the most bugs.
+//
+// YOUR TASK: read leap_year.hpp. It is correct, so leave it alone. Add tests
+// for both functions here. The checker first runs them on the correct code.
+// Then it plants 6 bugs, one at a time, and your tests must fail for each of
+// them. You may add as many test cases as you like.
+//
+// Check it:  ./cppling check leap_year
+// Stuck?     ./cppling hint leap_year
+
+#include "leap_year.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("a year that can't be divided by 4 is a normal year") {
+    CHECK_FALSE(is_leap_year(2023));
+}
+
+// TODO: more tests
+-- exercises/02_control_flow/08_robot_vacuum/robot_vacuum.hpp --
+// robot_vacuum: Checkpoint: the robot vacuum cleaner
+//
+// Time to combine loops, conditions and a switch. Programs that read commands
+// one by one are everywhere: game controls, printers, calculators, and even
+// the processor in your computer works that way.
+//
+// A robot stands on the first tile of a corridor. '#' is a dirty tile and '.' a
+// clean one, for example "####". The commands are the characters of a text:
+//
+//     R   one step to the right
+//     L   one step to the left
+//     C   clean the tile below the robot
+//     Q   switch off: ignore everything that follows
+//     2 to 9   run the NEXT command that many times: "3R" is the same as "RRR"
+//
+// More rules:
+//   - At both ends of the corridor is a wall. A step into the wall does nothing.
+//   - Any other character is ignored, and it also uses up a waiting number:
+//     "3xR" goes only one step to the right.
+//   - Of two numbers in a row, the last one counts: "35R" is five steps.
+//
+//     run_robot("#####", "C2RC") returns ".#.##"
+//
+// You can read and change single characters of a text: floor[0] is the first one,
+// and floor[0] = 'x' replaces it. For a digit c, `c - '0'` is its value as int.
+//
+// YOUR TASK: write both functions. The floor has at least one tile.
+//
+// Check it:  ./cppling check robot_vacuum
+// Stuck?     ./cppling hint robot_vacuum
+
+#pragma once
+
+#include <string>
+
+// How many tiles are still dirty?
+inline int count_dirty(const std::string& floor) {
+    // TODO
+    return 0;
+}
+
+// Runs all commands and returns how the floor looks afterwards.
+// `floor` is a copy that belongs to this function, so you may change it.
+inline std::string run_robot(std::string floor, const std::string& commands) {
+    // TODO
+    return floor;
+}
+-- exercises/02_control_flow/08_robot_vacuum/robot_vacuum_test.cpp --
+#include "robot_vacuum.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+static void check_robot(const std::string& floor, const std::string& commands, const std::string& expected) {
+    CAPTURE(floor);
+    CAPTURE(commands);
+    CHECK(run_robot(floor, commands) == expected);
+}
+
+TEST_CASE("count_dirty counts the # tiles") {
+    CHECK(count_dirty("####") == 4);
+    CHECK(count_dirty(".#.##") == 3);
+    CHECK(count_dirty("...") == 0);
+}
+
+TEST_CASE("without commands the floor stays as it is") { check_robot("##.#", "", "##.#"); }
+
+TEST_CASE("the robot starts on the first tile") { check_robot("####", "C", ".###"); }
+
+TEST_CASE("the robot walks to the right and back") {
+    check_robot("####", "RC", "#.##");
+    check_robot("####", "RRCLC", "#..#");
+}
+
+TEST_CASE("moving alone cleans nothing") { check_robot("####", "RRL", "####"); }
+
+TEST_CASE("cleaning a clean tile leaves it clean") { check_robot(".###", "CC", ".###"); }
+
+TEST_CASE("the wall on the left stops the robot") { check_robot("###", "LLRC", "#.#"); }
+
+TEST_CASE("the wall on the right stops the robot") {
+    check_robot("###", "RRRRRC", "##.");
+    check_robot("###", "RRRRRLC", "#.#");
+    check_robot("#", "RC", ".");
+}
+
+TEST_CASE("Q switches the robot off") {
+    check_robot("####", "CRQC", ".###");
+    check_robot("####", "3QC", "####");
+}
+
+TEST_CASE("a number repeats the next command") {
+    check_robot("#####", "C2RC", ".#.##");
+    check_robot("#####", "4RC2LC", "##.#.");
+}
+
+TEST_CASE("a number counts for one command only") { check_robot("######", "2RRC", "###.##"); }
+
+TEST_CASE("repeated steps stop at the wall as well") { check_robot("###", "9RC9LC", ".#."); }
+
+TEST_CASE("of two numbers the last one counts") { check_robot("#######", "35RC", "#####.#"); }
+
+TEST_CASE("unknown commands are ignored") { check_robot("###", "x R?C", "#.#"); }
+
+TEST_CASE("an unknown command uses up a waiting number") { check_robot("#####", "3xRC", "#.###"); }
+
+TEST_CASE("0 and 1 are unknown commands") {
+    check_robot("###", "0RC", "#.#");
+    check_robot("#####", "31RC", "#.###");
+}
+
+TEST_CASE("the whole corridor can be cleaned") {
+    CHECK(count_dirty(run_robot("######", "CRCRCRCRCRC")) == 0);
+}

@@ -1,0 +1,1819 @@
+-- exercises/29_numerics_games/01_float_quiz/float_quiz.hpp --
+// float_quiz: Quiz: numbers with holes
+//
+// A `double` has 64 bits: 1 for the sign, 11 for the exponent, 52 for the digits.
+// It works like scientific notation, but in base 2:
+//
+//     6.5  =  1.101 (binary)  x  2^2
+//
+// So there are only so many doubles, and between them there are holes. Small
+// numbers have small holes, large numbers have large ones. Every result is
+// rounded to a number that exists. A `float` has only 23 bits for the digits.
+//
+// Besides the normal numbers there are infinity, and NaN ("not a number"), the
+// result of things like 0.0 / 0.0.
+//
+// YOUR TASK: answer the questions. The tests calculate the real result and
+// compare it with yours.
+//
+// Check it:  ./cppling check float_quiz
+// Stuck?     ./cppling hint float_quiz
+
+#pragma once
+
+enum class Answer { unknown, yes, no };
+
+// 1. Is 0.1 + 0.2 == 0.3?
+inline constexpr Answer q1 = Answer::unknown;
+
+// 2. Is 0.5 + 0.25 == 0.75?
+inline constexpr Answer q2 = Answer::unknown;
+
+// 3. A game counts its frames in a float. At 16777216.0f (2^24), it adds 1.0f.
+//    What is the new value minus 16777216?
+inline constexpr double q3 = -1;
+
+// 4. How many steps of one float are there from 1000000.0f to 1000001.0f?
+inline constexpr int q4 = -1;
+
+// 5. In double: what is 1e20 + (-1e20 + 3.0)?
+inline constexpr double q5 = -1;
+
+// 6. `double x = 0.0 / 0.0;` Is x == x?
+inline constexpr Answer q6 = Answer::unknown;
+
+// 7. What is static_cast<int>(-2.7)?
+inline constexpr int q7 = -100;
+
+// 8. std::nearbyint uses the normal rounding mode of the processor, "round half to
+//    even". What is std::nearbyint(2.5)?
+inline constexpr double q8 = -1;
+-- exercises/29_numerics_games/01_float_quiz/float_quiz_test.cpp --
+#include "float_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+// `volatile` makes the program calculate at run time, as in real life.
+namespace {
+Answer answer(bool b) { return b ? Answer::yes : Answer::no; }
+}  // namespace
+
+TEST_CASE("question 1") {
+    volatile double a = 0.1, b = 0.2, c = 0.3;
+    CHECK_MESSAGE(q1 == answer(a + b == c), "question 1: wrong, can base 2 write 0.1 with a limited number of digits?");
+}
+
+TEST_CASE("question 2") {
+    volatile double a = 0.5, b = 0.25, c = 0.75;
+    CHECK_MESSAGE(q2 == answer(a + b == c), "question 2: wrong, write the three numbers as powers of two");
+}
+
+TEST_CASE("question 3") {
+    volatile float frames = 16777216.0f;
+    frames = frames + 1.0f;
+    CHECK_MESSAGE(q3 == static_cast<double>(frames) - 16777216.0,
+                  "question 3: wrong, how many digits (in base 2) would the new number need?");
+}
+
+TEST_CASE("question 4") {
+    int steps = 0;
+    for (float x = 1000000.0f; x < 1000001.0f; x = std::nextafter(x, 2000000.0f)) ++steps;
+    CHECK_MESSAGE(q4 == steps, "question 4: wrong, between which powers of two is 1000000? A float has 2^23 steps there");
+}
+
+TEST_CASE("question 5") {
+    volatile double big = 1e20, small = 3.0;
+    volatile double inner = -big + small;
+    CHECK_MESSAGE(q5 == big + inner, "question 5: wrong, calculate the brackets first, and round");
+}
+
+TEST_CASE("question 6") {
+    volatile double zero = 0.0;
+    volatile double x = zero / zero;
+    CHECK_MESSAGE(q6 == answer(x == x), "question 6: wrong, what is x here?");
+}
+
+TEST_CASE("question 7") {
+    volatile double x = -2.7;
+    CHECK_MESSAGE(q7 == static_cast<int>(x), "question 7: wrong, what does the cast do with the digits after the point?");
+}
+
+TEST_CASE("question 8") {
+    volatile double x = 2.5;
+    CHECK_MESSAGE(q8 == std::nearbyint(x), "question 8: wrong, 2.5 is exactly in the middle. Which neighbour is even?");
+}
+-- exercises/29_numerics_games/02_stable_numbers/stable_numbers.hpp --
+// stable_numbers: Bug hunt: correct formulas, wrong results
+//
+// Every function below is a formula straight from a school book. On paper they are
+// right. On a computer each one fails for some input, because a double has about
+// 16 decimal digits and not more.
+//
+// The most dangerous thing is CANCELLATION: subtracting two numbers that are
+// almost equal. The good digits disappear, and the old rounding errors remain:
+//
+//       1.234567890123456
+//     - 1.234567890123411
+//     = 0.000000000000045      only two digits left, and they are doubtful
+//
+// The cure is nearly always another formula that gives the same on paper, but
+// avoids the big numbers or the subtraction.
+//
+// YOUR TASK: the tests show inputs from real bug reports. Repair all four
+// functions. Using a bigger type such as `long double` is not a repair: it is the
+// same as double on many machines.
+//
+// Check it:  ./cppling check stable_numbers
+// Stuck?     ./cppling hint stable_numbers
+
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <span>
+#include <utility>
+
+// The sum of all values.
+inline double sum(std::span<const double> values) {
+    double total = 0;
+    for (double x : values) total += x;
+    return total;
+}
+
+// The sample variance: how far the values are spread. Needs at least 2 values.
+inline double variance(std::span<const double> values) {
+    double total = 0;
+    double squares = 0;
+    for (double x : values) {
+        total += x;
+        squares += x * x;
+    }
+    const double n = static_cast<double>(values.size());
+    return (squares - total * total / n) / (n - 1);
+}
+
+// The two solutions of x*x + b*x + c = 0, the smaller one first. The caller knows
+// that there are two.
+inline std::pair<double, double> solve_quadratic(double b, double c) {
+    const double root = std::sqrt(b * b - 4 * c);
+    return {(-b - root) / 2, (-b + root) / 2};
+}
+
+// Are the two numbers the same, apart from rounding errors?
+inline bool nearly_equal(double a, double b) {
+    return std::abs(a - b) < 1e-9;
+}
+-- exercises/29_numerics_games/02_stable_numbers/stable_numbers_test.cpp --
+#include "stable_numbers.hpp"
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+TEST_CASE("sum: simple cases still work") {
+    CHECK(sum(std::vector<double>{}) == 0);
+    CHECK(sum(std::vector<double>{1, 2, 3.5}) == 6.5);
+}
+
+TEST_CASE("sum: small values next to a huge one are not lost") {
+    CHECK_MESSAGE(sum(std::vector<double>{1, 1e100, 1, -1e100}) == 2, "both ones count");
+    CHECK(sum(std::vector<double>{1e16, 1, 1, -1e16}) == 2);
+}
+
+TEST_CASE("sum: ten million small steps") {
+    const std::vector<double> steps(10'000'000, 0.1);
+    CHECK_MESSAGE(sum(steps) == 1'000'000.0, "tiny errors must not pile up");
+}
+
+TEST_CASE("variance: simple cases still work") {
+    CHECK(variance(std::vector<double>{4, 7, 13, 16}) == doctest::Approx(30));
+    CHECK(variance(std::vector<double>{5, 5, 5}) == doctest::Approx(0));
+}
+
+TEST_CASE("variance: moving all values doesn't change it") {
+    CHECK_MESSAGE(variance(std::vector<double>{1e9 + 4, 1e9 + 7, 1e9 + 13, 1e9 + 16}) == doctest::Approx(30),
+                  "these are the values 4, 7, 13, 16 again, just further away from zero");
+}
+
+TEST_CASE("solve_quadratic: simple cases still work") {
+    const auto [a, b] = solve_quadratic(-5, 6);
+    CHECK(a == doctest::Approx(2));
+    CHECK(b == doctest::Approx(3));
+    const auto [c, d] = solve_quadratic(1, -6);
+    CHECK(c == doctest::Approx(-3));
+    CHECK(d == doctest::Approx(2));
+}
+
+TEST_CASE("solve_quadratic: a tiny solution next to a big one") {
+    const auto [a, b] = solve_quadratic(-1e9, 1);
+    CHECK_MESSAGE(a * 1e9 == doctest::Approx(1), "the small solution should be about 1e-9");
+    CHECK(b == doctest::Approx(1e9));
+    const auto [c, d] = solve_quadratic(1e9, 1);
+    CHECK(c == doctest::Approx(-1e9));
+    CHECK_MESSAGE(d * 1e9 == doctest::Approx(-1), "the solution near zero should be about -1e-9");
+}
+
+TEST_CASE("nearly_equal: rounding errors are forgiven, at every size") {
+    CHECK(nearly_equal(0.1 + 0.2, 0.3));
+    CHECK_MESSAGE(nearly_equal(1e20 / 3 * 3, 1.0000000000000002e20), "these differ only in the 16th digit");
+    CHECK(nearly_equal(-1e15, -1e15 - 0.5));
+    CHECK(nearly_equal(0, 1e-15));
+}
+
+TEST_CASE("nearly_equal: real differences are noticed, at every size") {
+    CHECK_FALSE(nearly_equal(1, 1.001));
+    CHECK_FALSE(nearly_equal(1, -1));
+    CHECK_FALSE_MESSAGE(nearly_equal(2e-10, 3e-10), "one of these is 50% bigger than the other");
+}
+-- exercises/29_numerics_games/03_matrix_cache_order/matrix_cache_order.hpp --
+// matrix_cache_order: The same work, eight times faster
+//
+// Memory is slow, so the processor keeps recently used pieces of it in a CACHE.
+// It always loads 64 bytes at once, a cache line: that is 8 doubles. Reading the
+// next number in memory is nearly free. Reading one far away costs about as much
+// as 100 calculations.
+//
+// A matrix with 3 columns is stored row by row:
+//
+//     (0,0) (0,1) (0,2) (1,0) (1,1) (1,2) ...
+//     ----- along a row: next to each other -----
+//
+// Walking DOWN a column jumps over a whole row each time.
+//
+// Matrix multiplication is behind graphics, physics and neural networks. Each
+// element of the result is a sum:   c(i,j) = a(i,0)*b(0,j) + a(i,1)*b(1,j) + ...
+//
+// YOUR TASK: `multiply` gives correct results, but it is slow for big matrices.
+// The tests run it with a small simulated cache and count the MISSES. Reduce them
+// to less than a quarter. The number of multiplications stays the same: only the
+// order in which you touch the memory matters. Don't change `Matrix`.
+//
+// Check it:  ./cppling check matrix_cache_order
+// Stuck?     ./cppling hint matrix_cache_order
+
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+template <class T>
+class Matrix {
+public:
+    // All elements start as T{}, which is 0 for numbers.
+    Matrix(std::size_t rows, std::size_t cols) : rows_(rows), cols_(cols), data_(rows * cols) {}
+
+    std::size_t rows() const { return rows_; }
+    std::size_t cols() const { return cols_; }
+    T& operator()(std::size_t r, std::size_t c) { return data_[r * cols_ + c]; }
+    const T& operator()(std::size_t r, std::size_t c) const { return data_[r * cols_ + c]; }
+
+private:
+    std::size_t rows_;
+    std::size_t cols_;
+    std::vector<T> data_;
+};
+
+template <class T>
+Matrix<T> multiply(const Matrix<T>& a, const Matrix<T>& b) {
+    Matrix<T> c(a.rows(), b.cols());
+    for (std::size_t i = 0; i < a.rows(); ++i)
+        for (std::size_t j = 0; j < b.cols(); ++j)
+            for (std::size_t k = 0; k < a.cols(); ++k) c(i, j) += a(i, k) * b(k, j);
+    return c;
+}
+-- exercises/29_numerics_games/03_matrix_cache_order/matrix_cache_order_test.cpp --
+#include "matrix_cache_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <vector>
+
+namespace {
+// A cache with 16 lines of 64 bytes. If it is full, the line that was not used for
+// the longest time has to go.
+struct Cache {
+    std::vector<std::uintptr_t> lines;  // the newest at the end
+    long misses = 0;
+
+    void touch(const void* p) {
+        const auto line = reinterpret_cast<std::uintptr_t>(p) / 64;
+        const auto it = std::find(lines.begin(), lines.end(), line);
+        if (it != lines.end()) {
+            lines.erase(it);
+        } else {
+            ++misses;
+            if (lines.size() == 16) lines.erase(lines.begin());
+        }
+        lines.push_back(line);
+    }
+};
+Cache cache;
+long multiplications = 0;
+
+// A number that reports each access to the cache.
+struct Probe {
+    double value = 0;
+
+    Probe() = default;
+    Probe(double v) : value(v) {}
+    Probe(const Probe& o) : value(o.value) { cache.touch(&o); }
+    Probe& operator=(const Probe& o) {
+        cache.touch(&o);
+        cache.touch(this);
+        value = o.value;
+        return *this;
+    }
+    Probe& operator+=(const Probe& o) {
+        cache.touch(this);
+        value += o.value;
+        return *this;
+    }
+    friend Probe operator*(const Probe& a, const Probe& b) {
+        ++multiplications;
+        cache.touch(&a);
+        cache.touch(&b);
+        return Probe(a.value * b.value);
+    }
+    friend Probe operator+(const Probe& a, const Probe& b) {
+        cache.touch(&a);
+        cache.touch(&b);
+        return Probe(a.value + b.value);
+    }
+};
+
+Matrix<double> make(std::size_t rows, std::size_t cols, std::initializer_list<double> values) {
+    Matrix<double> m(rows, cols);
+    std::size_t i = 0;
+    for (double v : values) {
+        m(i / cols, i % cols) = v;
+        ++i;
+    }
+    return m;
+}
+}  // namespace
+
+TEST_CASE("a small product is right") {
+    const auto c = multiply(make(2, 3, {1, 2, 3, 4, 5, 6}), make(3, 2, {7, 8, 9, 10, 11, 12}));
+    REQUIRE(c.rows() == 2);
+    REQUIRE(c.cols() == 2);
+    CHECK(c(0, 0) == 58);
+    CHECK(c(0, 1) == 64);
+    CHECK(c(1, 0) == 139);
+    CHECK(c(1, 1) == 154);
+}
+
+TEST_CASE("a row times a column gives one number") {
+    const auto c = multiply(make(1, 3, {1, 2, 3}), make(3, 1, {4, 5, 6}));
+    REQUIRE(c.rows() == 1);
+    REQUIRE(c.cols() == 1);
+    CHECK(c(0, 0) == 32);
+}
+
+TEST_CASE("big matrices don't fight against the cache") {
+    constexpr std::size_t n = 48;
+    Matrix<Probe> a(n, n), b(n, n);
+    for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t col = 0; col < n; ++col) {
+            a(r, col).value = static_cast<double>(r + 1);
+            b(r, col).value = col == r ? 2 : 0;
+        }
+    cache = {};
+    multiplications = 0;
+    const auto c = multiply(a, b);
+    const long misses = cache.misses;
+
+    CHECK(c(0, 0).value == 2);
+    CHECK(c(47, 5).value == 96);
+    CHECK_MESSAGE(multiplications == 48 * 48 * 48, "each pair is multiplied exactly once");
+    CHECK_MESSAGE(misses < 28'000, "cache misses: ", misses,
+                  ". In the innermost loop, which matrix is read in jumps?");
+}
+-- exercises/29_numerics_games/04_ray_sphere/ray_sphere.hpp --
+// ray_sphere: Where does the ray hit?
+//
+// Games, films and physics simulations ask the same question all the time: I look
+// (or shoot) from here in that direction, what do I hit?
+//
+// A vector is three numbers: a position or a direction. The DOT PRODUCT
+// a.x*b.x + a.y*b.y + a.z*b.z is the most useful tool:
+//     dot(a, a)      the length of a, squared
+//     dot(a, b)      0 if they are at a right angle, > 0 if they point roughly the
+//                    same way, < 0 if they point against each other
+//
+// A ray is all points  origin + t * direction  for t > 0. A sphere is all points
+// with distance r from its centre. Put the first into the second, and you get a
+// quadratic equation for t. With `oc = origin - centre`:
+//
+//     a = dot(direction, direction)
+//     h = dot(oc, direction)
+//     c = dot(oc, oc) - r*r
+//     d = h*h - a*c           d < 0: the ray misses
+//     t = (-h ± sqrt(d)) / a
+//
+//            t1        t2
+//     o ----->(--------)----->     you see t1, unless you are inside the sphere
+//
+// YOUR TASK: complete the functions.
+//   - `cross`: the vector at right angles to both, (a.y*b.z - a.z*b.y, ...).
+//   - `normalized`: the same direction with length 1.
+//   - `reflect`: how a ball bounces off a wall. `normal` has length 1. The part of
+//     v that goes into the wall is turned round, the rest stays.
+//   - `hit_sphere`: the nearest hit with t > min_t, or nullopt. The direction may
+//     have any length. The normal has length 1 and points out of the sphere.
+//
+// Check it:  ./cppling check ray_sphere
+// Stuck?     ./cppling hint ray_sphere
+
+#pragma once
+
+#include <cmath>
+#include <optional>
+
+struct Vec3 {
+    double x = 0, y = 0, z = 0;
+
+    friend constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+    friend constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+    friend constexpr Vec3 operator*(double s, Vec3 v) { return {s * v.x, s * v.y, s * v.z}; }
+};
+
+constexpr double dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+struct Ray {
+    Vec3 origin;
+    Vec3 direction;
+};
+
+struct Sphere {
+    Vec3 centre;
+    double radius = 1;
+};
+
+struct Hit {
+    double t = 0;
+    Vec3 point;
+    Vec3 normal;
+};
+
+// Hits closer than this are ignored. After a bounce, the new ray starts ON the
+// sphere, and rounding errors would let it hit the same place again.
+inline constexpr double min_t = 1e-6;
+
+constexpr Vec3 cross(Vec3 a, Vec3 b) {
+    (void)a, (void)b;
+    return {};  // TODO
+}
+
+inline Vec3 normalized(Vec3 v) {
+    return v;  // TODO
+}
+
+constexpr Vec3 reflect(Vec3 v, Vec3 normal) {
+    (void)normal;
+    return v;  // TODO
+}
+
+inline std::optional<Hit> hit_sphere(const Ray& ray, const Sphere& sphere) {
+    (void)ray, (void)sphere;
+    return std::nullopt;  // TODO
+}
+-- exercises/29_numerics_games/04_ray_sphere/ray_sphere_test.cpp --
+#include "ray_sphere.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <ostream>
+
+std::ostream& operator<<(std::ostream& out, Vec3 v) { return out << '(' << v.x << ", " << v.y << ", " << v.z << ')'; }
+
+namespace {
+#define CHECK_VEC(actual, expected)                                                             \
+    do {                                                                                        \
+        const Vec3 got_ = (actual), want_ = (expected);                                         \
+        const Vec3 diff_ = got_ - want_;                                                        \
+        CHECK_MESSAGE(dot(diff_, diff_) < 1e-18, #actual " is ", got_, " but should be ", want_); \
+    } while (false)
+}  // namespace
+
+TEST_CASE("the cross product is at right angles to both vectors") {
+    CHECK_VEC(cross({1, 0, 0}, {0, 1, 0}), (Vec3{0, 0, 1}));
+    CHECK_VEC(cross({0, 1, 0}, {1, 0, 0}), (Vec3{0, 0, -1}));
+    CHECK_VEC(cross({1, 2, 3}, {4, 5, 6}), (Vec3{-3, 6, -3}));
+}
+
+TEST_CASE("normalized keeps the direction and has length 1") {
+    CHECK_VEC(normalized({0, 3, 4}), (Vec3{0, 0.6, 0.8}));
+    CHECK_VEC(normalized({-0.5, 0, 0}), (Vec3{-1, 0, 0}));
+}
+
+TEST_CASE("a ball bounces off the floor") {
+    CHECK_VEC(reflect({1, -1, 0}, {0, 1, 0}), (Vec3{1, 1, 0}));
+    CHECK_VEC(reflect({0, 0, -5}, {0, 0, 1}), (Vec3{0, 0, 5}));
+    CHECK_VEC(reflect({2, 0, 0}, {0, 1, 0}), (Vec3{2, 0, 0}));
+}
+
+TEST_CASE("a ray hits the front of a sphere") {
+    const auto hit = hit_sphere({{0, 0, 0}, {0, 0, -1}}, {{0, 0, -5}, 1});
+    REQUIRE(hit.has_value());
+    CHECK(hit->t == doctest::Approx(4));
+    CHECK_VEC(hit->point, (Vec3{0, 0, -4}));
+    CHECK_VEC(hit->normal, (Vec3{0, 0, 1}));
+}
+
+TEST_CASE("the normal has length 1 for every radius") {
+    const auto hit = hit_sphere({{10, 0, 0}, {-1, 0, 0}}, {{0, 0, 0}, 4});
+    REQUIRE(hit.has_value());
+    CHECK_VEC(hit->normal, (Vec3{1, 0, 0}));
+}
+
+TEST_CASE("the direction may have any length") {
+    const auto hit = hit_sphere({{0, 0, 0}, {0, 0, -2}}, {{0, 0, -5}, 1});
+    REQUIRE(hit.has_value());
+    CHECK_MESSAGE(hit->t == doctest::Approx(2), "with a direction of length 2, half the t is enough");
+    CHECK_VEC(hit->point, (Vec3{0, 0, -4}));
+}
+
+TEST_CASE("a ray can miss") {
+    CHECK_FALSE(hit_sphere({{0, 2, 0}, {0, 0, -1}}, {{0, 0, -5}, 1}).has_value());
+}
+
+TEST_CASE("a sphere behind the ray is not hit") {
+    CHECK_FALSE(hit_sphere({{0, 0, 0}, {0, 0, 1}}, {{0, 0, -5}, 1}).has_value());
+}
+
+TEST_CASE("from the inside you see the far wall") {
+    const auto hit = hit_sphere({{0, 0, 0}, {0, 0, -1}}, {{0, 0, 0}, 3});
+    REQUIRE(hit.has_value());
+    CHECK(hit->t == doctest::Approx(3));
+    CHECK_VEC(hit->normal, (Vec3{0, 0, -1}));
+}
+
+TEST_CASE("a ray that starts on the surface doesn't hit its own starting point") {
+    CHECK_FALSE(hit_sphere({{0, 0, 1}, {0, 0, 1}}, {{0, 0, 0}, 1}).has_value());
+    const auto through = hit_sphere({{0, 0, 1}, {0, 0, -1}}, {{0, 0, 0}, 1});
+    REQUIRE(through.has_value());
+    CHECK(through->t == doctest::Approx(2));
+}
+-- exercises/29_numerics_games/05_fixed_timestep/fixed_timestep.hpp --
+// fixed_timestep: The jump that depends on your computer
+//
+// A game runs in a loop: see how much time has passed, move the world, draw it.
+// The simple way moves the world by the time of the last frame:
+//
+//     fast computer:   |--|--|--|--|--|--|      many small steps
+//     slow computer:   |--------|--------|      few big steps
+//
+// But a simulation with big steps gives different results. Players with a fast
+// computer really jumped higher in some famous games. Replays and network games
+// break too.
+//
+// The professional way: the world ALWAYS moves in steps of the same length, for
+// example 10 ms. The loop saves up the time of the frames, and spends it in whole
+// steps. What is left stays there for the next frame:
+//
+//     frame of 25 ms, step 10 ms:   |step|step|  5 ms left
+//     next frame of 16 ms:          5 + 16 = 21:   |step|step|  1 ms left
+//
+// YOUR TASK: repair `GameLoop`.
+//   - `frame(time)` calls `step_` as often as whole steps fit into the saved time.
+//   - After a long pause (a laptop wakes up), it would try to catch up for hours. If
+//     more than `max_steps` steps fit, run max_steps and forget ALL the saved
+//     time.
+//   - The drawing happens between two steps. `blend()` says how far we are on the
+//     way to the next one, from 0 up to (not including) 1. In the example: 0.5,
+//     then 0.1.
+//
+// Check it:  ./cppling check fixed_timestep
+// Stuck?     ./cppling hint fixed_timestep
+
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <utility>
+
+class GameLoop {
+public:
+    using Time = std::chrono::nanoseconds;
+
+    // `step` moves the world by the given time.
+    GameLoop(Time step_time, int max_steps, std::function<void(Time)> step)
+        : step_time_(step_time), max_steps_(max_steps), step_(std::move(step)) {}
+
+    void frame(Time passed) {
+        step_(passed);
+    }
+
+    // The part of a step that has been saved up, for drawing between two states:
+    //     shown = previous + (current - previous) * blend
+    double blend() const {
+        return 0;
+    }
+
+private:
+    Time step_time_;
+    int max_steps_;
+    std::function<void(Time)> step_;
+};
+-- exercises/29_numerics_games/05_fixed_timestep/fixed_timestep_test.cpp --
+#include "fixed_timestep.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+
+using namespace std::chrono_literals;
+
+namespace {
+// Jumps up with 10 m/s and remembers how high it came.
+struct Jump {
+    double height = 0, speed = 10, highest = 0;
+    int steps = 0;
+    bool same_length = true;
+
+    void step(GameLoop::Time t) {
+        ++steps;
+        same_length = same_length && t == 10ms;
+        const double dt = std::chrono::duration<double>(t).count();
+        speed -= 9.81 * dt;
+        height += speed * dt;
+        highest = std::max(highest, height);
+    }
+};
+
+double jump_with_frames_of(GameLoop::Time frame) {
+    Jump jump;
+    GameLoop loop(10ms, 1000, [&](GameLoop::Time t) { jump.step(t); });
+    for (GameLoop::Time t{0}; t < 3s; t += frame) loop.frame(frame);
+    return jump.highest;
+}
+}  // namespace
+
+TEST_CASE("every step has the same length") {
+    Jump jump;
+    GameLoop loop(10ms, 100, [&](GameLoop::Time t) { jump.step(t); });
+    loop.frame(25ms);
+    CHECK(jump.steps == 2);
+    CHECK_MESSAGE(jump.same_length, "the world must only move in steps of 10 ms");
+}
+
+TEST_CASE("time that is left over is kept") {
+    Jump jump;
+    GameLoop loop(10ms, 100, [&](GameLoop::Time t) { jump.step(t); });
+    loop.frame(4ms);
+    CHECK_MESSAGE(jump.steps == 0, "4 ms are not enough for a step");
+    loop.frame(4ms);
+    CHECK(jump.steps == 0);
+    loop.frame(4ms);
+    CHECK_MESSAGE(jump.steps == 1, "12 ms in total are one step");
+    loop.frame(8ms);
+    CHECK_MESSAGE(jump.steps == 2, "exactly 20 ms in total are two steps");
+}
+
+TEST_CASE("everybody jumps equally high") {
+    const double fast = jump_with_frames_of(1ms);
+    CHECK(jump_with_frames_of(7ms) == fast);
+    CHECK(jump_with_frames_of(16'666'667ns) == fast);
+    CHECK(jump_with_frames_of(100ms) == fast);
+}
+
+TEST_CASE("nothing drifts over a million frames") {
+    long steps = 0;
+    GameLoop loop(10ms, 100, [&](GameLoop::Time) { ++steps; });
+    for (int i = 0; i < 1'000'000; ++i) loop.frame(3'333'333ns);
+    CHECK(steps == 333'333);
+}
+
+TEST_CASE("blend tells how far the next step is") {
+    GameLoop loop(10ms, 100, [](GameLoop::Time) {});
+    CHECK(loop.blend() == 0);
+    loop.frame(25ms);
+    CHECK(loop.blend() == doctest::Approx(0.5));
+    loop.frame(16ms);
+    CHECK(loop.blend() == doctest::Approx(0.1));
+}
+
+TEST_CASE("after a long pause the game doesn't try to catch up") {
+    int steps = 0;
+    GameLoop loop(10ms, 5, [&](GameLoop::Time) { ++steps; });
+    loop.frame(1h);
+    CHECK(steps == 5);
+    CHECK_MESSAGE(loop.blend() == 0, "the time that is too much should be forgotten");
+    loop.frame(10ms);
+    CHECK(steps == 6);
+}
+
+TEST_CASE("exactly max_steps is not too much") {
+    int steps = 0;
+    GameLoop loop(10ms, 5, [&](GameLoop::Time) { ++steps; });
+    loop.frame(54ms);
+    CHECK(steps == 5);
+    CHECK(loop.blend() == doctest::Approx(0.4));
+}
+-- exercises/29_numerics_games/06_aabb_tests/aabb.hpp --
+// Boxes for collisions. AABB means "axis-aligned bounding box": a box that is never
+// rotated. y grows downwards, as on a screen.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+struct Vec2 {
+    double x = 0, y = 0;
+    bool operator==(const Vec2&) const = default;
+};
+
+struct Box {
+    double left = 0, top = 0, width = 0, height = 0;
+
+    double right() const { return left + width; }
+    double bottom() const { return top + height; }
+};
+
+// The left and top edges belong to the box, the right and bottom ones don't. So a
+// point on the border between two tiles belongs to exactly one of them.
+inline bool contains(const Box& b, Vec2 p) {
+    return p.x >= b.left && p.x < b.right() && p.y >= b.top && p.y < b.bottom();
+}
+
+// Boxes that only touch don't overlap: you can stand on the floor.
+inline bool overlaps(const Box& a, const Box& b) {
+    return a.left < b.right() && b.left < a.right() && a.top < b.bottom() && b.top < a.bottom();
+}
+
+// The shortest way to move `a` so that it no longer overlaps `b`: only along x or
+// only along y. On a tie: along x. nullopt if they don't overlap.
+inline std::optional<Vec2> push_out(const Box& a, const Box& b) {
+    if (!overlaps(a, b)) return std::nullopt;
+    const double to_left = b.left - a.right();   // negative
+    const double to_right = b.right() - a.left;  // positive
+    const double to_top = b.top - a.bottom();    // negative
+    const double to_bottom = b.bottom() - a.top; // positive
+    const double x = -to_left < to_right ? to_left : to_right;
+    const double y = -to_top < to_bottom ? to_top : to_bottom;
+    if (std::abs(x) <= std::abs(y)) return Vec2{x, 0};
+    return Vec2{0, y};
+}
+-- exercises/29_numerics_games/06_aabb_tests/aabb_test.cpp --
+// aabb_tests: Tests for things that bump
+//
+// A player falls through the floor. A bullet flies through a wall. The cause is
+// often one wrong sign or a `<` instead of `<=` in the collision code.
+//
+// aabb.hpp has three small functions for boxes. Read it, above all the comments:
+// they say what should happen in the special cases, and your tests should pin
+// that down. A few ideas for geometry:
+//
+//   - Test all four sides. Code for left and right is often copied and edited, and
+//     one of the copies is wrong.
+//   - Test what lies exactly ON a border.
+//   - Boxes can be next to each other in x and still be apart in y.
+//   - Use boxes that are not squares and don't start at 0, so mixed up numbers
+//     show.
+//
+// YOUR TASK: write tests for `contains`, `overlaps` and `push_out`. They must pass
+// for the real code and notice every bug that the checker plants. Don't change
+// aabb.hpp.
+//
+// Check it:  ./cppling check aabb_tests
+// Stuck?     ./cppling hint aabb_tests
+
+#include "aabb.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("two boxes at the same place overlap") {
+    CHECK(overlaps({0, 0, 10, 10}, {0, 0, 10, 10}));
+}
+
+// TODO: more tests
+-- exercises/29_numerics_games/07_spatial_hash/circle.hpp --
+#pragma once
+
+struct Circle {
+    double x = 0, y = 0, radius = 1;
+};
+
+inline long touch_checks = 0;  // for the tests: how often `touches` was called
+
+// The expensive part. In a real game this would compare complicated shapes.
+inline bool touches(const Circle& a, const Circle& b) {
+    ++touch_checks;
+    const double dx = a.x - b.x;
+    const double dy = a.y - b.y;
+    const double r = a.radius + b.radius;
+    return dx * dx + dy * dy <= r * r;
+}
+-- exercises/29_numerics_games/07_spatial_hash/spatial_hash.hpp --
+// spatial_hash: Only ask your neighbours
+//
+// 5000 things fly around. Which of them touch? Comparing each with every other
+// one needs 12 million checks, in every frame. But something in the left corner
+// can't touch anything in the right corner, so most of these checks are a waste.
+//
+// A SPATIAL HASH puts a grid over the world. Each thing goes into the cell of its
+// centre, and is only compared with things in its own cell and the 8 around it:
+//
+//     +----+----+----+
+//     |    | b  |    |      a is compared with b and c, but not with d
+//     +----+----+----+      if a cell is at least as wide as the biggest
+//     |  c | a  |    |  d   circle, nothing further away can touch a
+//     +----+----+----+
+//     |    |    |    |
+//     +----+----+----+
+//
+// The world may have no borders: a hash map with the cell as its key only stores
+// the cells that are in use.
+//
+// YOUR TASK: `find_touching` in this file is correct but compares everything. Make
+// it use a grid. The result stays the same: pairs of indexes with first < second,
+// sorted, each pair once. Decide "do they touch" only with `touches` from
+// circle.hpp, which counts how often you call it.
+//
+// Check it:  ./cppling check spatial_hash
+// Stuck?     ./cppling hint spatial_hash
+
+#pragma once
+
+#include "circle.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+using Pair = std::pair<std::size_t, std::size_t>;
+
+inline std::vector<Pair> find_touching(const std::vector<Circle>& circles) {
+    std::vector<Pair> result;
+    for (std::size_t i = 0; i < circles.size(); ++i)
+        for (std::size_t j = i + 1; j < circles.size(); ++j)
+            if (touches(circles[i], circles[j])) result.emplace_back(i, j);
+    return result;
+}
+-- exercises/29_numerics_games/07_spatial_hash/spatial_hash_test.cpp --
+#include "spatial_hash.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+namespace {
+std::vector<Circle> random_circles(int count, double world, double min_radius, double max_radius) {
+    std::mt19937 rng(42);
+    // Written by hand, because std::uniform_real_distribution may give other
+    // numbers on another system.
+    const auto number = [&](double low, double high) { return low + (high - low) * (rng() / 4294967296.0); };
+    std::vector<Circle> circles;
+    for (int i = 0; i < count; ++i) {
+        const double x = number(-world, world);
+        const double y = number(-world, world);
+        circles.push_back({x, y, number(min_radius, max_radius)});
+    }
+    return circles;
+}
+
+std::vector<Pair> compare_all(const std::vector<Circle>& circles) {
+    std::vector<Pair> result;
+    for (std::size_t i = 0; i < circles.size(); ++i)
+        for (std::size_t j = i + 1; j < circles.size(); ++j)
+            if (touches(circles[i], circles[j])) result.emplace_back(i, j);
+    return result;
+}
+}  // namespace
+
+TEST_CASE("nothing touches in an empty world") {
+    CHECK(find_touching({}).empty());
+    CHECK(find_touching({{0, 0, 1}}).empty());
+}
+
+TEST_CASE("circles that touch are found once, sorted") {
+    const std::vector<Circle> circles{{0, 0, 1}, {10, 0, 1}, {1.5, 0, 1}, {10, 1, 1}, {0, 1, 1}};
+    CHECK((find_touching(circles) == std::vector<Pair>{{0, 2}, {0, 4}, {1, 3}, {2, 4}}));
+}
+
+TEST_CASE("the zero point is a place like any other") {
+    CHECK((find_touching({{-0.9, -0.9, 1}, {0.9, 0.9, 1}}) == std::vector<Pair>{}));
+    CHECK((find_touching({{-0.6, -0.6, 1}, {0.6, 0.6, 1}}) == std::vector<Pair>{{0, 1}}));
+    CHECK((find_touching({{-2.5, 0, 1}, {-0.6, 0, 1}, {1.3, 0, 1}}) == std::vector<Pair>{{0, 1}, {1, 2}}));
+}
+
+TEST_CASE("different sizes work together") {
+    CHECK((find_touching({{0, 0, 5}, {5.5, 0, 0.5}, {-5.5, 0, 0.4}}) == std::vector<Pair>{{0, 1}}));
+}
+
+TEST_CASE("points without a size are allowed") {
+    CHECK((find_touching({{3, 3, 0}, {3, 3, 0}, {4, 3, 0}}) == std::vector<Pair>{{0, 1}}));
+}
+
+TEST_CASE("the result is the same as comparing everything") {
+    const auto circles = random_circles(1000, 40, 0.1, 1.5);
+    const auto expected = compare_all(circles);
+    const auto found = find_touching(circles);
+    CHECK(found.size() == expected.size());
+    CHECK((found == expected));
+}
+
+TEST_CASE("5000 circles need few checks") {
+    const auto circles = random_circles(5000, 200, 0.5, 1);
+    touch_checks = 0;
+    find_touching(circles);
+    const long used = touch_checks;
+    CHECK_MESSAGE(used < 100'000, "touches() was called ", used, " times. Most of these circles are far apart");
+}
+-- exercises/29_numerics_games/08_tiny_ecs/tiny_ecs.hpp --
+// tiny_ecs: Entities, components, systems
+//
+// In a game, a door can be locked, a chest can burn, and a burning door can be
+// locked too. Class hierarchies break down here. Big games use an ECS instead:
+//
+//     ENTITY      only a number: "thing 17"
+//     COMPONENT   plain data: Position, Health, Burning
+//     SYSTEM      code that runs over all entities with certain components
+//
+// Each kind of component lives in one dense array, so a system runs over memory
+// from left to right, which processors love. A SPARSE SET makes that possible. It
+// has three arrays:
+//
+//     sparse  [ -  0  -  -  1  2 ]    at entity number: where is my data?
+//     owners  [ 1  4  5 ]             at that place: whose data is it?
+//     data    [ A  B  C ]             the components, without holes
+//
+// To remove entity 1, move the LAST component into its place, and correct
+// `sparse` for the entity that has moved.
+//
+// Numbers of dead entities are used again. So an Entity also has a GENERATION. It
+// goes up when the entity dies, and old copies of the handle are recognised.
+//
+// YOUR TASK: complete `SparseSet`, and in `Registry` the functions `create`,
+// `destroy`, `alive` and `each`. The rest of the registry is ready.
+//   - `create` uses the number of a dead entity again, if there is one.
+//   - `destroy` also removes all its components. A dead entity is ignored.
+//   - `each<A, B...>(f)` calls f(Entity, A&, B&...) for each entity that has all of
+//     them. `f` won't add or remove anything.
+//
+// Check it:  ./cppling check tiny_ecs
+// Stuck?     ./cppling hint tiny_ecs
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <typeindex>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+struct Entity {
+    std::uint32_t index = 0;
+    std::uint32_t generation = 0;
+    bool operator==(const Entity&) const = default;
+};
+
+// So that the registry can remove components without knowing their type.
+struct AnySet {
+    virtual ~AnySet() = default;
+    virtual void remove(std::uint32_t entity) = 0;
+};
+
+template <class T>
+class SparseSet : public AnySet {
+public:
+    // Adds the component, or replaces the old one.
+    T& set(std::uint32_t entity, T value) {
+        (void)entity;
+        static T dummy;
+        return dummy = std::move(value);  // TODO
+    }
+
+    // nullptr if the entity has none. The pointer is valid until the next set or
+    // remove.
+    T* get(std::uint32_t entity) {
+        (void)entity;
+        return nullptr;  // TODO
+    }
+
+    void remove(std::uint32_t entity) override {
+        (void)entity;  // TODO
+    }
+
+    std::span<T> data() { return data_; }
+    std::span<const std::uint32_t> owners() const { return owners_; }
+
+private:
+    static constexpr std::uint32_t none = 0xFFFFFFFF;
+    std::vector<std::uint32_t> sparse_;
+    std::vector<std::uint32_t> owners_;
+    std::vector<T> data_;
+};
+
+class Registry {
+public:
+    Entity create() {
+        return {};  // TODO
+    }
+
+    void destroy(Entity e) {
+        (void)e;  // TODO
+    }
+
+    bool alive(Entity e) const {
+        (void)e;
+        return true;  // TODO
+    }
+
+    template <class T>
+    void add(Entity e, T value) {
+        if (alive(e)) set_of<T>().set(e.index, std::move(value));
+    }
+
+    template <class T>
+    T* get(Entity e) {
+        return alive(e) ? set_of<T>().get(e.index) : nullptr;
+    }
+
+    template <class T>
+    void remove(Entity e) {
+        if (alive(e)) set_of<T>().remove(e.index);
+    }
+
+    template <class First, class... Rest, class F>
+    void each(F&& f) {
+        (void)f;  // TODO
+    }
+
+private:
+    template <class T>
+    SparseSet<T>& set_of() {
+        auto& set = sets_[std::type_index(typeid(T))];
+        if (!set) set = std::make_unique<SparseSet<T>>();
+        return static_cast<SparseSet<T>&>(*set);
+    }
+
+    std::unordered_map<std::type_index, std::unique_ptr<AnySet>> sets_;
+    std::vector<std::uint32_t> generations_;  // for each index, the current generation
+    std::vector<std::uint32_t> free_;         // indexes of dead entities
+};
+-- exercises/29_numerics_games/08_tiny_ecs/tiny_ecs_test.cpp --
+#include "tiny_ecs.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+struct Position {
+    double x = 0;
+};
+struct Speed {
+    double x = 0;
+};
+struct Name {
+    std::string text;
+};
+}  // namespace
+
+TEST_CASE("a sparse set finds what was put in") {
+    SparseSet<std::string> set;
+    set.set(7, "seven");
+    set.set(2, "two");
+    REQUIRE(set.get(7) != nullptr);
+    REQUIRE(set.get(2) != nullptr);
+    CHECK(*set.get(7) == "seven");
+    CHECK(*set.get(2) == "two");
+    CHECK(set.get(3) == nullptr);
+    CHECK(set.get(1'000'000) == nullptr);
+}
+
+TEST_CASE("setting a component again replaces it") {
+    SparseSet<int> set;
+    set.set(3, 10);
+    set.set(3, 20) += 1;
+    REQUIRE(set.get(3) != nullptr);
+    CHECK(*set.get(3) == 21);
+    CHECK(set.data().size() == 1);
+}
+
+TEST_CASE("after a removal the data has no holes") {
+    SparseSet<std::vector<int>> set;
+    for (std::uint32_t e : {10u, 20u, 30u, 40u}) set.set(e, {static_cast<int>(e)});
+    set.remove(20);
+    set.remove(40);
+    set.remove(99);
+    CHECK(set.data().size() == 2);
+    CHECK(set.owners().size() == 2);
+    CHECK(set.get(20) == nullptr);
+    CHECK(set.get(40) == nullptr);
+    for (std::uint32_t e : {10u, 30u}) {
+        CAPTURE(e);
+        REQUIRE(set.get(e) != nullptr);
+        CHECK(*set.get(e) == std::vector<int>{static_cast<int>(e)});
+    }
+    set.set(20, {1});
+    REQUIRE(set.get(20) != nullptr);
+    CHECK(*set.get(20) == std::vector<int>{1});
+}
+
+TEST_CASE("entities are different from each other") {
+    Registry world;
+    const Entity a = world.create();
+    const Entity b = world.create();
+    CHECK_FALSE((a == b));
+    CHECK(world.alive(a));
+    CHECK(world.alive(b));
+    CHECK_FALSE(world.alive({1000, 0}));
+}
+
+TEST_CASE("a dead entity stays dead, even if its number is used again") {
+    Registry world;
+    const Entity old = world.create();
+    world.add(old, Name{"old"});
+    world.destroy(old);
+    CHECK_FALSE(world.alive(old));
+
+    const Entity fresh = world.create();
+    CHECK_MESSAGE(fresh.index == old.index, "the number of the dead entity should be used again");
+    CHECK(world.alive(fresh));
+    CHECK_FALSE(world.alive(old));
+    CHECK_MESSAGE(world.get<Name>(fresh) == nullptr, "a new entity must not inherit old components");
+
+    world.add(fresh, Name{"new"});
+    CHECK(world.get<Name>(old) == nullptr);
+    REQUIRE(world.get<Name>(fresh) != nullptr);
+    CHECK(world.get<Name>(fresh)->text == "new");
+}
+
+TEST_CASE("destroying twice is harmless") {
+    Registry world;
+    const Entity a = world.create();
+    world.destroy(a);
+    world.destroy(a);
+    const Entity b = world.create();
+    const Entity c = world.create();
+    CHECK_MESSAGE(b.index != c.index, "two living entities share a number");
+    world.destroy(a);
+    CHECK(world.alive(b));
+}
+
+TEST_CASE("a system visits the entities that have all components") {
+    Registry world;
+    std::vector<Entity> all;
+    for (int i = 0; i < 6; ++i) {
+        const Entity e = world.create();
+        all.push_back(e);
+        world.add(e, Position{static_cast<double>(i)});
+        if (i % 2 == 0) world.add(e, Speed{10});
+        if (i % 3 == 0) world.add(e, Name{"thing"});
+    }
+    int moved = 0;
+    world.each<Position, Speed>([&](Entity, Position& p, Speed& s) {
+        p.x += s.x;
+        ++moved;
+    });
+    CHECK(moved == 3);
+    REQUIRE(world.get<Position>(all[4]) != nullptr);
+    CHECK(world.get<Position>(all[4])->x == 14);
+    CHECK(world.get<Position>(all[5])->x == 5);
+
+    std::set<std::uint32_t> seen;
+    world.each<Speed, Position, Name>([&](Entity e, Speed&, Position&, Name&) {
+        CHECK(world.alive(e));
+        seen.insert(e.index);
+    });
+    CHECK((seen == std::set<std::uint32_t>{all[0].index}));
+}
+
+TEST_CASE("destroyed and changed entities are not visited") {
+    Registry world;
+    const Entity a = world.create();
+    const Entity b = world.create();
+    const Entity c = world.create();
+    for (Entity e : {a, b, c}) world.add(e, Position{1});
+    world.destroy(a);
+    world.remove<Position>(b);
+    int count = 0;
+    world.each<Position>([&](Entity e, Position&) {
+        CHECK((e == c));
+        ++count;
+    });
+    CHECK(count == 1);
+}
+-- exercises/29_numerics_games/09_autodiff/autodiff.hpp --
+// autodiff: The computer does your calculus
+//
+// The DERIVATIVE of a function says how fast it changes at a point: its slope.
+// Neural networks are trained with derivatives, and engineers use them to find the
+// best shape of a wing. You could estimate one with (f(x+h) - f(x)) / h, but that
+// loses about half of the digits. There is a trick that is exact.
+//
+// Calculate with pairs: a value, and how fast this value changes. A pair like that
+// is called a DUAL NUMBER. Every operation follows a rule from school:
+//
+//     (u + v)' = u' + v'                 sin(u)'  =  cos(u) * u'
+//     (u * v)' = u' * v + u * v'         exp(u)'  =  exp(u) * u'
+//     (u / v)' = (u' * v - u * v') / (v * v)
+//
+// Give the operators to C++, and ANY generic function calculates its own
+// derivative while it runs, loops and ifs included:
+//
+//     auto f = [](auto x) { return x * x; };
+//     f(Dual{3, 1})      // value 9, slope 6. The 1 says "x changes as fast as x".
+//
+// A constant such as 2 never changes, so its slope is 0.
+//
+// YOUR TASK: complete the operators and functions for Dual, then
+//   - `derivative(f, x)`: the slope of f at x
+//   - `find_zero(f, start)`: Newton's method. Follow the slope down to zero, again
+//     and again: x = x - f(x) / f'(x). Stop when a step is smaller than 1e-12, or
+//     after 100 steps, and return x.
+//
+// Check it:  ./cppling check autodiff
+// Stuck?     ./cppling hint autodiff
+
+#pragma once
+
+#include <cmath>
+
+struct Dual {
+    double value = 0;
+    double slope = 0;
+
+    constexpr Dual() = default;
+    // Not explicit on purpose: `2 * x` should turn the 2 into a constant.
+    constexpr Dual(double v, double s = 0) : value(v), slope(s) {}
+};
+
+constexpr Dual operator+(Dual a, Dual b) { return {a.value + b.value, 0}; }  // TODO: slope
+constexpr Dual operator-(Dual a, Dual b) { return {a.value - b.value, 0}; }  // TODO: slope
+constexpr Dual operator-(Dual a) { return {-a.value, 0}; }                   // TODO: slope
+constexpr Dual operator*(Dual a, Dual b) { return {a.value * b.value, 0}; }  // TODO: slope
+constexpr Dual operator/(Dual a, Dual b) { return {a.value / b.value, 0}; }  // TODO: slope
+
+inline Dual sin(Dual a) { return {std::sin(a.value), 0}; }    // TODO: slope
+inline Dual cos(Dual a) { return {std::cos(a.value), 0}; }    // TODO: slope
+inline Dual exp(Dual a) { return {std::exp(a.value), 0}; }    // TODO: slope
+inline Dual sqrt(Dual a) { return {std::sqrt(a.value), 0}; }  // TODO: slope
+
+// Comparisons look at the value only: they decide which way the program goes.
+constexpr bool operator<(Dual a, Dual b) { return a.value < b.value; }
+constexpr bool operator>(Dual a, Dual b) { return a.value > b.value; }
+
+template <class F>
+double derivative(F f, double x) {
+    (void)f, (void)x;
+    return 0;  // TODO
+}
+
+template <class F>
+double find_zero(F f, double start) {
+    (void)f;
+    return start;  // TODO
+}
+-- exercises/29_numerics_games/09_autodiff/autodiff_test.cpp --
+#include "autodiff.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+using doctest::Approx;
+
+TEST_CASE("the basic rules") {
+    CHECK(derivative([](auto x) { return x + x; }, 5) == Approx(2));
+    CHECK(derivative([](auto x) { return 3 - x; }, 5) == Approx(-1));
+    CHECK(derivative([](auto x) { return -x; }, 5) == Approx(-1));
+    CHECK(derivative([](auto x) { return x * x; }, 3) == Approx(6));
+    CHECK(derivative([](auto x) { return 1 / x; }, 2) == Approx(-0.25));
+    CHECK(derivative([](auto x) { return x / 4; }, 2) == Approx(0.25));
+}
+
+TEST_CASE("a constant has no slope") {
+    CHECK(derivative([](auto) { return Dual(7); }, 1) == 0);
+    CHECK(derivative([](auto x) { return x * 0 + 7; }, 1) == 0);
+}
+
+TEST_CASE("the values are still right") {
+    const Dual y = [](auto x) { return (x * x - 1) / (x + 2) + sqrt(x); }(Dual{4, 1});
+    CHECK(y.value == Approx(4.5));
+    CHECK(y.slope == Approx((8.0 * 6 - 15) / 36 + 0.25));
+}
+
+TEST_CASE("functions inside functions") {
+    CHECK(derivative([](auto x) { return sin(x); }, 0) == Approx(1));
+    CHECK(derivative([](auto x) { return cos(x); }, 1) == Approx(-std::sin(1.0)));
+    CHECK(derivative([](auto x) { return exp(2 * x); }, 0.5) == Approx(2 * std::exp(1.0)));
+    CHECK(derivative([](auto x) { return sin(x * x); }, 1.5) == Approx(3 * std::cos(2.25)));
+    CHECK(derivative([](auto x) { return sqrt(cos(x)); }, 0.3) ==
+          Approx(-std::sin(0.3) / (2 * std::sqrt(std::cos(0.3)))));
+}
+
+TEST_CASE("loops and ifs are no problem") {
+    const auto power5 = [](auto x) {
+        auto result = x;
+        for (int i = 0; i < 4; ++i) result = result * x;
+        return result;
+    };
+    CHECK(derivative(power5, 2) == Approx(80));
+    const auto absolute = [](auto x) { return x < 0 ? -x : x; };
+    CHECK(derivative(absolute, -3) == Approx(-1));
+    CHECK(derivative(absolute, 3) == Approx(1));
+}
+
+TEST_CASE("the result is exact, not an estimate") {
+    CHECK(std::abs(derivative([](auto x) { return exp(x); }, 1) - std::exp(1.0)) < 1e-14);
+}
+
+TEST_CASE("Newton's method finds square roots and more") {
+    CHECK(find_zero([](auto x) { return x * x - 2; }, 1) == Approx(std::sqrt(2.0)).epsilon(1e-12));
+    CHECK(find_zero([](auto x) { return cos(x) - x; }, 1) == Approx(0.7390851332151607).epsilon(1e-12));
+    CHECK(find_zero([](auto x) { return exp(x) - 5; }, 0) == Approx(std::log(5.0)).epsilon(1e-12));
+}
+
+TEST_CASE("Newton's method gives up if there is no zero") {
+    // x*x + 1 never becomes 0. The search must still end.
+    (void)find_zero([](auto x) { return x * x + 1; }, 0.7);
+}
+-- exercises/29_numerics_games/10_loaded_dice/loaded_dice.hpp --
+// loaded_dice: Bug hunt: the unfair casino
+//
+// Computers can't throw dice. A random number GENERATOR is a formula that makes a
+// long row of numbers that look random. The same start, called the SEED, always
+// gives the same row. That is useful: a simulation, a game level or a failed test
+// can be repeated exactly.
+//
+// `Pcg32` below is a good modern generator. It returns 32 random bits, so any
+// number from 0 to 4294967295. The hard part is what comes next: turning these
+// bits into a dice throw, a shuffled deck, or a prize, so that each result has
+// exactly the chance it should have.
+//
+//     Rng rng(42);  rng() -> 0 ... 4294967295
+//
+// YOUR TASK: `Pcg32` is fine. The four functions behind it are not. An inspector has
+// measured the results, and the tests repeat these measurements. Find out what is
+// unfair and repair it. Always take your random bits from `rng`.
+//
+// Check it:  ./cppling check loaded_dice
+// Stuck?     ./cppling hint loaded_dice
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <utility>
+
+class Pcg32 {
+public:
+    explicit Pcg32(std::uint64_t seed) : state_(seed + increment) { (*this)(); }
+
+    std::uint32_t operator()() {
+        const std::uint64_t old = state_;
+        state_ = old * 6364136223846793005u + increment;
+        const auto mixed = static_cast<std::uint32_t>(((old >> 18) ^ old) >> 27);
+        const auto turn = static_cast<std::uint32_t>(old >> 59);
+        return (mixed >> turn) | (mixed << ((32 - turn) & 31));
+    }
+
+private:
+    static constexpr std::uint64_t increment = 1442695040888963407u;
+    std::uint64_t state_;
+};
+
+// A whole number from 0 to n - 1, each with the same chance. n > 0.
+template <class Rng>
+std::uint32_t below(Rng& rng, std::uint32_t n) {
+    return rng() % n;
+}
+
+// A number from 0 up to 1, where 1 itself never comes up.
+template <class Rng>
+float unit(Rng& rng) {
+    return static_cast<float>(rng()) / 4294967296.0f;
+}
+
+// Puts the elements into a random order. Each order has the same chance.
+template <class T, class Rng>
+void shuffle(std::span<T> items, Rng& rng) {
+    for (std::size_t i = 0; i < items.size(); ++i)
+        std::swap(items[i], items[below(rng, static_cast<std::uint32_t>(items.size()))]);
+}
+
+// Chooses an index. weights {1, 3} means: index 1 is three times as likely as
+// index 0. A weight of 0 is never chosen. At least one weight is not 0.
+template <class Rng>
+std::size_t pick_weighted(Rng& rng, std::span<const std::uint32_t> weights) {
+    std::uint32_t total = 0;
+    for (auto w : weights) total += w;
+    std::uint32_t ticket = below(rng, total);
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        if (ticket <= weights[i]) return i;
+        ticket -= weights[i];
+    }
+    return weights.size() - 1;
+}
+-- exercises/29_numerics_games/10_loaded_dice/loaded_dice_test.cpp --
+#include "loaded_dice.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+// A "generator" that returns prepared numbers.
+struct Fixed {
+    std::vector<std::uint32_t> numbers;
+    std::size_t next = 0;
+    std::uint32_t operator()() { return numbers[next++ % numbers.size()]; }
+};
+}  // namespace
+
+TEST_CASE("the generator can be repeated") {
+    Pcg32 a(42), b(42), c(43);
+    const auto x = a();
+    CHECK(x == b());
+    CHECK(x != c());
+}
+
+TEST_CASE("a dice shows 1 to 6 equally often") {
+    Pcg32 rng(1);
+    std::array<int, 6> count{};
+    for (int i = 0; i < 60'000; ++i) {
+        const auto side = below(rng, 6);
+        REQUIRE(side < 6);
+        ++count[side];
+    }
+    for (int c : count) CHECK((c > 9500 && c < 10'500));
+}
+
+TEST_CASE("a very big dice is fair too") {
+    Pcg32 rng(2);
+    const std::uint32_t n = 3'000'000'000;
+    int low = 0;
+    for (int i = 0; i < 100'000; ++i)
+        if (below(rng, n) < 1'000'000'000) ++low;
+    CHECK_MESSAGE((low > 32'300 && low < 34'300), "the lowest third came up ", low,
+                  " times in 100000 throws, but about 33333 would be fair. Can 2^32 results be shared evenly by n?");
+}
+
+TEST_CASE("below also works for 1 and for powers of two") {
+    Pcg32 rng(3);
+    for (int i = 0; i < 100; ++i) {
+        CHECK(below(rng, 1) == 0);
+        CHECK(below(rng, 0x80000000u) < 0x80000000u);
+    }
+}
+
+TEST_CASE("unit never reaches 1") {
+    Fixed highest{{0xFFFFFFFF}};
+    CHECK_MESSAGE(unit(highest) < 1.0f, "for the biggest random number, unit() is 1");
+    Fixed almost{{0xFFFFFF80}};
+    CHECK(unit(almost) < 1.0f);
+    Fixed lowest{{0}};
+    CHECK(unit(lowest) == 0.0f);
+}
+
+TEST_CASE("unit is spread evenly") {
+    Pcg32 rng(4);
+    double sum = 0;
+    int first_tenth = 0;
+    for (int i = 0; i < 100'000; ++i) {
+        const float u = unit(rng);
+        sum += u;
+        if (u < 0.1f) ++first_tenth;
+    }
+    CHECK(sum / 100'000 == doctest::Approx(0.5).epsilon(0.02));
+    CHECK((first_tenth > 9500 && first_tenth < 10'500));
+}
+
+TEST_CASE("each order of three cards has the same chance") {
+    Pcg32 rng(5);
+    std::map<std::string, int> count;
+    for (int i = 0; i < 60'000; ++i) {
+        std::string cards = "ABC";
+        shuffle(std::span<char>(cards), rng);
+        ++count[cards];
+    }
+    CHECK(count.size() == 6);
+    for (const auto& [order, times] : count)
+        CHECK_MESSAGE((times > 9500 && times < 10'500), "the order ", order, " came up ", times,
+                      " times in 60000 shuffles, but about 10000 would be fair");
+}
+
+TEST_CASE("a shuffle keeps all elements") {
+    Pcg32 rng(6);
+    std::vector<int> v{1, 2, 3, 4, 5, 6, 7, 8};
+    shuffle(std::span<int>(v), rng);
+    std::sort(v.begin(), v.end());
+    CHECK(v == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+    std::vector<int> empty;
+    shuffle(std::span<int>(empty), rng);
+    CHECK(empty.empty());
+}
+
+TEST_CASE("prizes come up as often as their weight says") {
+    Pcg32 rng(7);
+    const std::vector<std::uint32_t> weights{0, 1, 3, 0, 6, 0};
+    std::array<int, 6> count{};
+    for (int i = 0; i < 100'000; ++i) ++count[pick_weighted(rng, weights)];
+    CHECK_MESSAGE(count[0] == 0, "a weight of 0 must never win");
+    CHECK(count[3] == 0);
+    CHECK(count[5] == 0);
+    CHECK_MESSAGE((count[1] > 9500 && count[1] < 10'500), "index 1 won ", count[1], " times, but should win about 10000");
+    CHECK((count[2] > 29'300 && count[2] < 30'700));
+    CHECK((count[4] > 59'300 && count[4] < 60'700));
+}
+-- exercises/29_numerics_games/11_ray_tracer/ray_tracer.cpp --
+// ray_tracer: Checkpoint: paint with light
+//
+// A ray tracer makes pictures by following light backwards. For each pixel, it sends
+// a ray from the camera into the world and asks: what do I hit, and how bright is it
+// there? Animated films are made this way.
+//
+//              sun
+//               \  (is something in the way? then it is shadow)
+//     camera     \
+//       o----|----(  )----> mirror: follow the reflected ray
+//          pixel  sphere
+//
+// YOUR TASK: ray_tracer.hpp and vec3.hpp have the types. Work part by part.
+//
+//   Part 1, `to_ppm`: PPM is the simplest image format, plain text. First the line
+//     "P3", then "width height", then "255", and then each pixel on its own line as
+//     "r g b". A colour from 0 to 1 becomes a whole number from 0 to 255, rounded to
+//     the nearest. Colours outside are cut off first.
+//   Part 2, `camera_ray`: the camera is at (0, 0, 0) and looks along -z. The image is
+//     a window at z = -1. Its height is 2 (y from +1 at the top to -1), its width is
+//     2 * width / height, centred. The ray goes through the CENTRE of the pixel.
+//   Part 3, `closest_hit`: the nearest hit with t > 1e-6, over all spheres.
+//   Part 4, `trace`: the colour that a ray sees.
+//     - Nothing hit: the sky. With k = (direction.y + 1) / 2, mix white and
+//       (0.5, 0.7, 1): (1 - k) * white + k * blue.
+//     - Brightness on a sphere: 0.1, plus 0.9 * dot(normal, to_light) if that is
+//       positive and no other sphere is between the point and the sun.
+//     - own = brightness * color. If the sphere has a mirror value m > 0 and
+//       bounces > 0: (1 - m) * own + m * (what the reflected ray sees, with one
+//       bounce less). Otherwise just own.
+//   Part 5, `render`: trace every pixel, with 5 bounces.
+//
+// Then make your own picture! Write to_ppm(render(scene, 800, 600)) into a file with
+// the ending .ppm. Many image viewers can open it.
+//
+// Check it:  ./cppling check ray_tracer
+// Stuck?     ./cppling hint ray_tracer
+
+#include "ray_tracer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <format>
+#include <iterator>
+#include <optional>
+#include <string>
+
+std::string to_ppm(const Image& image) {
+    (void)image;
+    return "";  // TODO: part 1
+}
+
+Ray camera_ray(int x, int y, int width, int height) {
+    (void)x, (void)y, (void)width, (void)height;
+    return {};  // TODO: part 2
+}
+
+std::optional<Hit> closest_hit(const Scene& scene, const Ray& ray) {
+    (void)scene, (void)ray;
+    return std::nullopt;  // TODO: part 3
+}
+
+Color trace(const Scene& scene, const Ray& ray, int bounces) {
+    (void)scene, (void)ray, (void)bounces;
+    return {};  // TODO: part 4
+}
+
+Image render(const Scene& scene, int width, int height) {
+    (void)scene, (void)width, (void)height;
+    return {};  // TODO: part 5
+}
+-- exercises/29_numerics_games/11_ray_tracer/ray_tracer.hpp --
+#pragma once
+
+#include "vec3.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Ray {
+    Vec3 origin;
+    Vec3 direction;  // has length 1
+};
+
+struct Sphere {
+    Vec3 centre;
+    double radius = 1;
+    Color color{1, 1, 1};
+    double mirror = 0;  // 0: no reflection, 1: a perfect mirror
+};
+
+struct Scene {
+    std::vector<Sphere> spheres;
+    Vec3 to_light{0, 1, 0};  // towards the sun, has length 1
+};
+
+struct Hit {
+    double t = 0;
+    Vec3 point;
+    Vec3 normal;  // has length 1, points out of the sphere
+    const Sphere* sphere = nullptr;
+};
+
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<Color> pixels;  // row by row, the top row first
+
+    const Color& at(int x, int y) const {
+        return pixels.at(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x));
+    }
+};
+
+std::string to_ppm(const Image& image);                             // part 1
+Ray camera_ray(int x, int y, int width, int height);                // part 2
+std::optional<Hit> closest_hit(const Scene& scene, const Ray& ray); // part 3
+Color trace(const Scene& scene, const Ray& ray, int bounces);       // part 4
+Image render(const Scene& scene, int width, int height);            // part 5
+-- exercises/29_numerics_games/11_ray_tracer/ray_tracer_test.cpp --
+#include "ray_tracer.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <ostream>
+#include <string>
+
+std::ostream& operator<<(std::ostream& out, Vec3 v) { return out << '(' << v.x << ", " << v.y << ", " << v.z << ')'; }
+
+namespace {
+void check_near(Vec3 got, Vec3 want) {
+    const Vec3 d = got - want;
+    CHECK_MESSAGE(dot(d, d) < 1e-16, "got ", got, " but expected ", want);
+}
+const Vec3 forward{0, 0, -1};
+}  // namespace
+
+TEST_CASE("part 1: an image becomes text") {
+    const Image image{2, 1, {{1, 0, 0.5}, {0.1, 0.999, 0.2}}};
+    CHECK(to_ppm(image) == "P3\n2 1\n255\n255 0 128\n26 255 51\n");
+}
+
+TEST_CASE("part 1: colours that are too bright or too dark are cut off") {
+    CHECK(to_ppm({1, 1, {{1.7, -0.3, 1}}}) == "P3\n1 1\n255\n255 0 255\n");
+}
+
+TEST_CASE("part 2: the middle pixel looks straight ahead") {
+    const Ray ray = camera_ray(1, 1, 3, 3);
+    check_near(ray.origin, {0, 0, 0});
+    check_near(ray.direction, forward);
+}
+
+TEST_CASE("part 2: rays go through the centres of the pixels") {
+    check_near(camera_ray(0, 0, 2, 2).direction, normalized({-0.5, 0.5, -1}));
+    check_near(camera_ray(1, 1, 2, 2).direction, normalized({0.5, -0.5, -1}));
+    check_near(camera_ray(3, 0, 4, 2).direction, normalized({1.5, 0.5, -1}));
+}
+
+TEST_CASE("part 3: the nearest sphere wins, whatever the order") {
+    Scene scene;
+    scene.spheres = {{{0, 0, -10}, 1}, {{0, 0, -5}, 1}, {{0, 0, -20}, 1}};
+    const auto hit = closest_hit(scene, {{0, 0, 0}, forward});
+    REQUIRE(hit.has_value());
+    CHECK(hit->t == doctest::Approx(4));
+    check_near(hit->point, {0, 0, -4});
+    check_near(hit->normal, {0, 0, 1});
+    CHECK_MESSAGE(hit->sphere == &scene.spheres[1], "`sphere` should point to the sphere in the scene");
+}
+
+TEST_CASE("part 3: spheres behind the camera and missed spheres don't count") {
+    Scene scene;
+    scene.spheres = {{{0, 0, 5}, 1}, {{0, 3, -5}, 1}};
+    CHECK_FALSE(closest_hit(scene, {{0, 0, 0}, forward}).has_value());
+}
+
+TEST_CASE("part 3: from the inside, the far wall is hit") {
+    Scene scene;
+    scene.spheres = {{{0, 0, 0}, 2, {1, 1, 1}, 0}};
+    const auto hit = closest_hit(scene, {{0, 0, 0}, forward});
+    REQUIRE(hit.has_value());
+    CHECK(hit->t == doctest::Approx(2));
+}
+
+TEST_CASE("part 4: the sky goes from white to blue") {
+    const Scene empty;
+    check_near(trace(empty, {{0, 0, 0}, {0, 1, 0}}, 5), {0.5, 0.7, 1});
+    check_near(trace(empty, {{0, 0, 0}, {0, -1, 0}}, 5), {1, 1, 1});
+    check_near(trace(empty, {{0, 0, 0}, forward}, 5), {0.75, 0.85, 1});
+}
+
+TEST_CASE("part 4: a surface that faces the sun is bright") {
+    Scene scene;
+    scene.spheres = {{{0, 0, -5}, 1, {1, 0.5, 0}}};
+    scene.to_light = {0, 0, 1};
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {1, 0.5, 0});
+    scene.to_light = {0, 0.8, 0.6};
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {0.64, 0.32, 0});
+}
+
+TEST_CASE("part 4: a surface that looks away from the sun is dark, not black") {
+    Scene scene;
+    scene.spheres = {{{0, 0, -5}, 1, {1, 0.5, 0}}};
+    scene.to_light = {0, 0, -1};
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {0.1, 0.05, 0});
+}
+
+TEST_CASE("part 4: another sphere throws a shadow") {
+    Scene scene;
+    scene.to_light = {0, 0.8, 0.6};
+    // The second sphere is on the line from the hit point (0, 0, -4) to the sun.
+    scene.spheres = {{{0, 0, -5}, 1, {1, 1, 1}}, {{0, 8, 2}, 1, {1, 1, 1}}};
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {0.1, 0.1, 0.1});
+}
+
+TEST_CASE("part 4: a mirror shows the sky, mixed with its own colour") {
+    Scene scene;
+    scene.to_light = {0, 0, -1};
+    scene.spheres = {{{0, 0, -5}, 1, {1, 0, 0}, 1}};
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {0.75, 0.85, 1});
+    scene.spheres[0].mirror = 0.5;
+    check_near(trace(scene, {{0, 0, 0}, forward}, 5), {0.425, 0.425, 0.5});
+    check_near(trace(scene, {{0, 0, 0}, forward}, 0), {0.1, 0, 0});
+}
+
+TEST_CASE("part 4: two mirrors facing each other come to an end") {
+    Scene scene;
+    scene.to_light = {0, 1, 0};
+    scene.spheres = {{{0, 0, -5}, 1, {1, 1, 1}, 1}, {{0, 0, 5}, 1, {0.5, 0, 0}, 1}};
+    // Bounces 2, 1, 0: the last one is on the first sphere again.
+    check_near(trace(scene, {{0, 0, 0}, forward}, 2), {0.1, 0.1, 0.1});
+    check_near(trace(scene, {{0, 0, 0}, forward}, 1), {0.05, 0, 0});
+}
+
+TEST_CASE("part 5: the whole picture") {
+    Scene scene;
+    scene.to_light = {0, 0, 1};
+    scene.spheres = {{{0, 0, -5}, 1, {1, 0, 0}}};
+    const Image image = render(scene, 30, 20);
+    REQUIRE(image.width == 30);
+    REQUIRE(image.height == 20);
+    REQUIRE(image.pixels.size() == 600);
+    CHECK_MESSAGE(image.at(15, 10).y < 0.01, "the red sphere should be in the middle");
+    CHECK(image.at(15, 10).x > 0.9);
+    CHECK_MESSAGE(image.at(0, 0).z == doctest::Approx(1), "the sky should be in the corner");
+    CHECK_MESSAGE(image.at(0, 0).x < image.at(0, 19).x, "the sky is bluer at the top, so the picture may be upside down");
+}
+-- exercises/29_numerics_games/11_ray_tracer/vec3.hpp --
+#pragma once
+
+#include <cmath>
+
+struct Vec3 {
+    double x = 0, y = 0, z = 0;
+
+    friend constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+    friend constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+    friend constexpr Vec3 operator*(double s, Vec3 v) { return {s * v.x, s * v.y, s * v.z}; }
+};
+
+constexpr double dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec3 normalized(Vec3 v) { return (1 / std::sqrt(dot(v, v))) * v; }
+constexpr Vec3 reflect(Vec3 v, Vec3 normal) { return v - 2 * dot(v, normal) * normal; }
+
+using Color = Vec3;  // red, green, blue, each from 0 to 1

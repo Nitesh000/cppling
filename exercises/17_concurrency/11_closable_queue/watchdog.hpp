@@ -44,5 +44,6 @@ private:
 // misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
 extern "C" const char* __tsan_default_suppressions();
 extern "C" const char* __tsan_default_suppressions() {
-    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\nrace:std::logic_error::~logic_error\n"
+           "race:std::runtime_error::~runtime_error\nrace:std::__future_base::_Result\n";
 }

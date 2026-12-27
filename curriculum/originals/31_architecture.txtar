@@ -1,0 +1,1721 @@
+-- exercises/31_architecture/01_ports_password_reset/ports.hpp --
+// The ports: what the service needs from the world, in its own words. There is
+// no SQL here, no SMTP and no system clock. This file isn't part of the task.
+#pragma once
+
+#include <chrono>
+#include <optional>
+#include <string>
+
+using Seconds = std::chrono::seconds;
+
+struct User {
+    std::string email;
+    std::string password;  // a real system stores only a slow, salted hash
+};
+
+struct Users {
+    virtual ~Users() = default;
+    virtual std::optional<User> find(const std::string& email) const = 0;
+    virtual void save(const User& user) = 0;
+};
+
+struct Mailer {
+    virtual ~Mailer() = default;
+    virtual void send(const std::string& to, const std::string& text) = 0;
+};
+
+struct Clock {
+    virtual ~Clock() = default;
+    virtual Seconds now() const = 0;
+};
+
+struct TokenSource {
+    virtual ~TokenSource() = default;
+    virtual std::string next() = 0;
+};
+-- exercises/31_architecture/01_ports_password_reset/ports_password_reset.hpp --
+// ports_password_reset: A core that knows no database
+//
+// In many programs the rules of the business sit in the middle of SQL, HTTP and
+// mail code. Then you can't test a rule without a database, and you can't change
+// the database without touching the rules.
+//
+// HEXAGONAL ARCHITECTURE ("ports and adapters") turns the arrows around. The core
+// says what it needs as small interfaces, the PORTS. ADAPTERS on the outside
+// implement them. All dependencies point to the inside:
+//
+//     HTTP handler --> [ ResetService ] <-- PostgresUsers   (is a Users)
+//                      [ knows only   ] <-- SmtpMailer      (is a Mailer)
+//                      [ ports.hpp    ] <-- SystemClock     (is a Clock)
+//
+// The tests use other adapters: a map, a list of mails, a clock that stands
+// still until you move it. No server, no waiting.
+//
+// YOUR TASK: open ports.hpp, then write the core and one adapter.
+//   MemoryUsers         a Users that keeps everything in memory. save()
+//                       replaces the user with the same email
+//   request(email)      sends a mail with the text "Your code: <token>". If nobody
+//                       has this email, nothing is sent. The function returns
+//                       nothing, so that a stranger can't find out who has an
+//                       account. A new code makes older codes of this user useless
+//   redeem(token, pw)   sets the new password. A code works once, and for 15
+//                       minutes: at exactly 15:00 it is too late.
+//                       Results: Ok, InvalidCode (unknown, used, replaced or too
+//                       old), WeakPassword (fewer than 8 characters). After
+//                       WeakPassword the code can still be used
+//
+// Check it:  ./cppling check ports_password_reset
+// Stuck?     ./cppling hint ports_password_reset
+
+#pragma once
+
+#include "ports.hpp"
+
+#include <chrono>
+#include <map>
+#include <optional>
+#include <string>
+
+class MemoryUsers : public Users {
+public:
+    std::optional<User> find(const std::string& email) const override {
+        // TODO
+        return std::nullopt;
+    }
+    void save(const User& user) override {
+        // TODO
+    }
+};
+
+enum class ResetResult { Ok, InvalidCode, WeakPassword };
+
+class ResetService {
+public:
+    ResetService(Users& users, Mailer& mailer, const Clock& clock, TokenSource& tokens)
+        : users_(users), mailer_(mailer), clock_(clock), tokens_(tokens) {}
+
+    void request(const std::string& email) {
+        // TODO
+    }
+
+    ResetResult redeem(const std::string& token, const std::string& new_password) {
+        // TODO
+        return ResetResult::Ok;
+    }
+
+private:
+    Users& users_;
+    Mailer& mailer_;
+    const Clock& clock_;
+    TokenSource& tokens_;
+};
+-- exercises/31_architecture/01_ports_password_reset/ports_password_reset_test.cpp --
+#include "ports_password_reset.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+using namespace std::chrono_literals;
+
+namespace {
+
+struct Outbox : Mailer {
+    std::vector<std::string> mails;
+    void send(const std::string& to, const std::string& text) override { mails.push_back(to + ": " + text); }
+};
+struct FakeClock : Clock {
+    Seconds t = 1000s;
+    Seconds now() const override { return t; }
+};
+struct Counter : TokenSource {
+    int n = 0;
+    std::string next() override { return "t" + std::to_string(++n); }
+};
+
+struct World {
+    MemoryUsers users;
+    Outbox mail;
+    FakeClock clock;
+    Counter tokens;
+    ResetService service{users, mail, clock, tokens};
+
+    World() {
+        users.save({"ada@x.org", "old password"});
+        users.save({"bob@x.org", "bobs password"});
+    }
+    std::string password(const std::string& email) {
+        auto u = users.find(email);
+        return u ? u->password : "(no such user)";
+    }
+};
+
+}  // namespace
+
+TEST_CASE("MemoryUsers finds what was saved") {
+    MemoryUsers u;
+    CHECK_FALSE(u.find("ada").has_value());
+    u.save({"ada", "1"});
+    u.save({"ada", "2"});
+    u.save({"bob", "3"});
+    REQUIRE(u.find("ada").has_value());
+    CHECK(u.find("ada")->password == "2");
+    CHECK(u.find("bob")->password == "3");
+}
+
+TEST_CASE("the normal way: ask, get a mail, set a new password") {
+    World w;
+    w.service.request("ada@x.org");
+    REQUIRE(w.mail.mails.size() == 1);
+    CHECK(w.mail.mails[0] == "ada@x.org: Your code: t1");
+    CHECK(w.service.redeem("t1", "a new password") == ResetResult::Ok);
+    CHECK(w.password("ada@x.org") == "a new password");
+    CHECK(w.password("bob@x.org") == "bobs password");
+}
+
+TEST_CASE("nobody gets a mail for an unknown address") {
+    World w;
+    w.service.request("eve@x.org");
+    CHECK(w.mail.mails.empty());
+    CHECK(w.password("eve@x.org") == "(no such user)");
+}
+
+TEST_CASE("a code works only once") {
+    World w;
+    w.service.request("ada@x.org");
+    CHECK(w.service.redeem("t1", "first password") == ResetResult::Ok);
+    CHECK(w.service.redeem("t1", "second password") == ResetResult::InvalidCode);
+    CHECK(w.password("ada@x.org") == "first password");
+}
+
+TEST_CASE("an invented code doesn't work") {
+    World w;
+    CHECK(w.service.redeem("t1", "some password") == ResetResult::InvalidCode);
+    CHECK(w.service.redeem("", "some password") == ResetResult::InvalidCode);
+    CHECK_MESSAGE(w.service.redeem("nope", "short") == ResetResult::InvalidCode, "without a valid code, the password doesn't matter");
+}
+
+TEST_CASE("a code expires after 15 minutes") {
+    World w;
+    w.service.request("ada@x.org");
+    w.service.request("bob@x.org");
+    w.clock.t += 14min + 59s;
+    CHECK(w.service.redeem("t1", "just in time") == ResetResult::Ok);
+    w.clock.t += 1s;
+    CHECK(w.service.redeem("t2", "one second late") == ResetResult::InvalidCode);
+    CHECK(w.password("bob@x.org") == "bobs password");
+}
+
+TEST_CASE("a new code replaces the older one of the same user only") {
+    World w;
+    w.service.request("ada@x.org");
+    w.service.request("bob@x.org");
+    w.service.request("ada@x.org");
+    CHECK(w.service.redeem("t1", "with the old code") == ResetResult::InvalidCode);
+    CHECK(w.service.redeem("t2", "bobs new password") == ResetResult::Ok);
+    CHECK(w.service.redeem("t3", "adas new password") == ResetResult::Ok);
+    CHECK(w.password("ada@x.org") == "adas new password");
+}
+
+TEST_CASE("a weak password doesn't use up the code") {
+    World w;
+    w.service.request("ada@x.org");
+    CHECK(w.service.redeem("t1", "1234567") == ResetResult::WeakPassword);
+    CHECK(w.password("ada@x.org") == "old password");
+    CHECK(w.service.redeem("t1", "12345678") == ResetResult::Ok);
+}
+-- exercises/31_architecture/02_hidden_dependencies/hidden_dependencies.hpp --
+// hidden_dependencies: Say what you need
+//
+// Look at the constructor below: `InvoiceService()`. It claims to need nothing.
+// That is a lie. It reads a global configuration, asks the clock of the
+// computer, and builds its own printer. So nobody can test it: every day it gives
+// a different result, and it always prints on the real printer.
+//
+// DEPENDENCY INJECTION is a big name for a simple thing: whoever creates an
+// object hands over what it needs. No framework is necessary.
+//
+//     class Kettle { Heater heater_; };                     // always the real one
+//
+//     class Kettle {
+//         Heater& heater_;
+//     public:
+//         explicit Kettle(Heater& h) : heater_(h) {}         // you decide
+//     };
+//
+// What to hand over? A VALUE for data that doesn't change (a config), a FUNCTION
+// for a single action (a clock), a REFERENCE to an interface for a service. Only
+// `main` knows all the real parts and puts them together: the "composition root".
+//
+// YOUR TASK: refactor InvoiceService, without changing what it calculates.
+//   - the constructor takes, in this order: a Config, a std::function<long()>
+//     that returns today's day, and a Printer&
+//   - there is no constructor without parameters any more
+//   - the class doesn't use Config::instance(), today() or a Printer of its own
+//   - it works with the Config as it was when it was created
+//   - every invoice asks for the day once. The first draft asks twice: guess what
+//     happens at midnight
+//   - make_real_service() is the composition root. It is the only place that may
+//     use the global things
+//
+// Check it:  ./cppling check hidden_dependencies
+// Stuck?     ./cppling hint hidden_dependencies
+
+#pragma once
+
+#include "world.hpp"
+
+#include <functional>
+#include <string>
+#include <utility>
+
+class InvoiceService {
+public:
+    InvoiceService() = default;
+
+    // Prints an invoice and returns the price with tax, in cents.
+    long invoice(const std::string& customer, long net) {
+        const long tax = net * Config::instance().vat_percent / 100;
+        std::string page = "Invoice " + std::to_string(today()) + "-" + std::to_string(++count_);
+        page += " for " + customer + ": " + std::to_string(net + tax);
+        page += ", pay until day " + std::to_string(today() + Config::instance().days_to_pay);
+        printer_.print(page);
+        return net + tax;
+    }
+
+private:
+    Printer printer_;
+    int count_ = 0;
+};
+
+inline InvoiceService make_real_service(Printer& printer) {
+    (void)printer;
+    return InvoiceService();
+}
+-- exercises/31_architecture/02_hidden_dependencies/hidden_dependencies_test.cpp --
+#include "hidden_dependencies.hpp"
+
+#include <doctest/doctest.h>
+
+#include <functional>
+#include <string>
+#include <type_traits>
+
+using Day = std::function<long()>;
+
+// The tests are templates, so that they compile before the refactoring as well.
+template <class Service, class Test>
+static void with_injection(Test test) {
+    if constexpr (std::is_constructible_v<Service, Config, Day, Printer&>) test.template operator()<Service>();
+    else FAIL("InvoiceService can't be created from (Config, std::function<long()>, Printer&) yet");
+}
+
+TEST_CASE("the constructor says what the service needs") {
+    CHECK_MESSAGE((std::is_constructible_v<InvoiceService, Config, Day, Printer&>), "needed: InvoiceService(Config, std::function<long()>, Printer&)");
+    CHECK_MESSAGE(!std::is_default_constructible_v<InvoiceService>, "InvoiceService() hides what the class needs");
+}
+
+TEST_CASE("the invoice is printed on the printer that was handed over") {
+    with_injection<InvoiceService>([]<class S>() {
+        Printer printer;
+        const int before = Printer::printers_created;
+        S s(Config{.vat_percent = 10, .days_to_pay = 30}, [] { return 500L; }, printer);
+        CHECK(s.invoice("Ada", 1000) == 1100);
+        CHECK(s.invoice("Bob", 99) == 108);
+        REQUIRE(printer.pages.size() == 2);
+        CHECK(printer.pages[0] == "Invoice 500-1 for Ada: 1100, pay until day 530");
+        CHECK(printer.pages[1] == "Invoice 500-2 for Bob: 108, pay until day 530");
+        CHECK_MESSAGE(Printer::printers_created == before, "the service must not create a Printer of its own");
+    });
+}
+
+TEST_CASE("the global configuration has no influence") {
+    with_injection<InvoiceService>([]<class S>() {
+        Printer printer;
+        Config mine{.vat_percent = 7, .days_to_pay = 1};
+        S s(mine, [] { return 1L; }, printer);
+        const Config saved = Config::instance();
+        Config::instance().vat_percent = 50;
+        mine.vat_percent = 80;
+        CHECK(s.invoice("Ada", 100) == 107);
+        Config::instance() = saved;
+    });
+}
+
+TEST_CASE("an invoice at midnight has one date") {
+    with_injection<InvoiceService>([]<class S>() {
+        Printer printer;
+        long day = 100;
+        S s(Config{}, [&] { return day++; }, printer);
+        s.invoice("Ada", 100);
+        REQUIRE(printer.pages.size() == 1);
+        CHECK(printer.pages[0] == "Invoice 100-1 for Ada: 119, pay until day 114");
+        CHECK_MESSAGE(day == 101, "ask for the day once for each invoice");
+    });
+}
+
+TEST_CASE("the composition root connects the real parts") {
+    Printer printer;
+    const Config saved = Config::instance();
+    Config::instance() = Config{.vat_percent = 20, .days_to_pay = 0};
+    auto s = make_real_service(printer);
+    const long before = today();
+    CHECK(s.invoice("Eve", 100) == 120);
+    const long after = today();
+    Config::instance() = saved;
+    REQUIRE_MESSAGE(printer.pages.size() == 1, "make_real_service must use the printer it was given");
+    const bool right_day = printer.pages[0].starts_with("Invoice " + std::to_string(before) + "-1 ") ||
+                           printer.pages[0].starts_with("Invoice " + std::to_string(after) + "-1 ");
+    CAPTURE(printer.pages[0]);
+    CHECK_MESSAGE(right_day, "the real service uses today()");
+}
+-- exercises/31_architecture/02_hidden_dependencies/world.hpp --
+// The outside world: the clock of the computer, one global configuration, and
+// something that writes to a printer. Not part of the task.
+#pragma once
+
+#include <ctime>
+#include <string>
+#include <vector>
+
+struct Config {
+    int vat_percent = 19;
+    int days_to_pay = 14;
+    // The famous singleton: every function can reach it, and every test
+    // disturbs all others with it.
+    static Config& instance() {
+        static Config c;
+        return c;
+    }
+};
+
+struct Printer {
+    static inline int printers_created = 0;
+    Printer() { ++printers_created; }
+    virtual ~Printer() = default;
+    virtual void print(const std::string& page) { pages.push_back(page); }
+    std::vector<std::string> pages;
+};
+
+// Days since 1970-01-01.
+inline long today() { return static_cast<long>(std::time(nullptr) / 86'400); }
+-- exercises/31_architecture/03_typed_event_bus/typed_event_bus.hpp --
+// typed_event_bus: Modules that don't know each other
+//
+// When an order is placed, the warehouse must pack it, a mail must go out and
+// the statistics must count it. If the order module calls all of them, it depends
+// on everything. With an EVENT BUS it only says what happened:
+//
+//     orders --publish(OrderPlaced)--> [ bus ] --> warehouse
+//                                              --> mail
+//                                              --> statistics
+//
+// An event is a plain struct, named in the past tense: it is a fact. The type of
+// the struct decides who gets it. How can one bus store handlers for types it has
+// never heard of? `typeid` gives a key for every type, and `std::type_index`
+// makes it usable in a map:
+//
+//     std::map<std::type_index, std::string> names;
+//     names[typeid(int)] = "a whole number";
+//
+// YOUR TASK:
+//   - on<E>(handler): the handler is called with a const E& for every event of
+//     exactly this type, in the order of registration
+//   - publish(event): calls the handlers. If a handler publishes another event,
+//     that one WAITS until all handlers have seen the current one. So everybody
+//     sees the events in the same order. The outermost publish returns when all
+//     waiting events are done
+//   - a handler that throws a std::exception doesn't stop the others. The bus
+//     collects what() in errors(), and goes on
+//   - a handler may register new handlers. They get events that are delivered
+//     after the current one
+//
+// Threads don't matter here.
+//
+// Check it:  ./cppling check typed_event_bus
+// Stuck?     ./cppling hint typed_event_bus
+
+#pragma once
+
+#include <exception>
+#include <functional>
+#include <map>
+#include <string>
+#include <typeindex>
+#include <typeinfo>
+#include <utility>
+#include <vector>
+
+class EventBus {
+public:
+    template <class E>
+    void on(std::function<void(const E&)> handler) {
+        // TODO
+    }
+
+    template <class E>
+    void publish(E event) {
+        // TODO
+    }
+
+    const std::vector<std::string>& errors() const { return errors_; }
+
+private:
+    std::vector<std::string> errors_;
+};
+-- exercises/31_architecture/03_typed_event_bus/typed_event_bus_test.cpp --
+#include "typed_event_bus.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace {
+struct OrderPlaced { int id; };
+struct StockLow { std::string item; };
+struct Tick { int left; };
+}  // namespace
+
+TEST_CASE("the type of the event decides who hears it") {
+    EventBus bus;
+    std::string log;
+    bus.on<OrderPlaced>([&](const OrderPlaced& e) { log += "mail" + std::to_string(e.id) + " "; });
+    bus.on<StockLow>([&](const StockLow& e) { log += "buy:" + e.item + " "; });
+    bus.on<OrderPlaced>([&](const OrderPlaced& e) { log += "pack" + std::to_string(e.id) + " "; });
+    bus.publish(OrderPlaced{7});
+    bus.publish(StockLow{"tea"});
+    CHECK(log == "mail7 pack7 buy:tea ");
+}
+
+TEST_CASE("an event without handlers is fine") {
+    EventBus bus;
+    bus.publish(OrderPlaced{1});
+    CHECK(bus.errors().empty());
+}
+
+TEST_CASE("events published by a handler wait for their turn") {
+    EventBus bus;
+    std::string log;
+    bus.on<OrderPlaced>([&](const OrderPlaced&) {
+        log += "A1 ";
+        bus.publish(StockLow{"x"});
+        log += "A2 ";
+    });
+    bus.on<OrderPlaced>([&](const OrderPlaced&) { log += "B "; });
+    bus.on<StockLow>([&](const StockLow&) { log += "S "; });
+    bus.publish(OrderPlaced{1});
+    CHECK_MESSAGE(log == "A1 A2 B S ", "all handlers see OrderPlaced before anybody sees StockLow; got ", log);
+}
+
+TEST_CASE("a long chain of events doesn't fill the stack") {
+    EventBus bus;
+    int count = 0;
+    bus.on<Tick>([&](const Tick& t) {
+        ++count;
+        if (t.left > 0) bus.publish(Tick{t.left - 1});
+    });
+    bus.publish(Tick{50'000});
+    CHECK(count == 50'001);
+}
+
+TEST_CASE("one broken handler doesn't stop the others") {
+    EventBus bus;
+    int good = 0;
+    bus.on<OrderPlaced>([](const OrderPlaced&) { throw std::runtime_error("mail server is down"); });
+    bus.on<OrderPlaced>([&](const OrderPlaced&) { ++good; });
+    bus.publish(OrderPlaced{1});
+    bus.publish(OrderPlaced{2});
+    CHECK(good == 2);
+    REQUIRE(bus.errors().size() == 2);
+    CHECK(bus.errors()[0] == "mail server is down");
+}
+
+TEST_CASE("the bus still works after something that isn't a std::exception") {
+    EventBus bus;
+    int ticks = 0;
+    bus.on<OrderPlaced>([](const OrderPlaced&) { throw 42; });
+    bus.on<Tick>([&](const Tick&) { ++ticks; });
+    CHECK_THROWS_AS(bus.publish(OrderPlaced{1}), int);
+    bus.publish(Tick{0});
+    CHECK_MESSAGE(ticks == 1, "the bus must not believe forever that it is still delivering");
+}
+
+TEST_CASE("handlers can be registered while an event is delivered") {
+    EventBus bus;
+    int late = 0;
+    bus.on<Tick>([&](const Tick& t) {
+        if (t.left != 1) return;
+        for (int i = 0; i < 40; ++i) bus.on<Tick>([&](const Tick&) { ++late; });
+        bus.publish(Tick{0});
+    });
+    bus.publish(Tick{1});
+    CHECK_MESSAGE(late == 40, "the new handlers get the second event, but not the current one");
+}
+-- exercises/31_architecture/04_plugin_abi/plugin_abi.h --
+/* The contract between the program and its plug-ins, in plain C. Not part of the
+   task. Old plug-ins exist, compiled years ago, that nobody can compile again. */
+#ifndef PLUGIN_ABI_H
+#define PLUGIN_ABI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define PLUGIN_ABI_MAJOR 1
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct plugin_state plugin_state; /* only the plug-in knows what is inside */
+
+typedef struct plugin_api {
+    uint32_t struct_size; /* sizeof(plugin_api), as the PLUG-IN was compiled */
+    uint32_t abi_major;   /* PLUGIN_ABI_MAJOR, as the plug-in was compiled */
+
+    /* since 1.0 */
+    plugin_state* (*create)(void);     /* NULL if it fails */
+    void (*destroy)(plugin_state*);
+    /* Writes at most `capacity` bytes to `out`, without a 0 at the end. Always
+       stores the full length in *length. Returns 0 if everything went well,
+       1 if the buffer was too small, any other number for an error. */
+    int (*transform)(plugin_state*, const char* in, size_t in_length, char* out, size_t capacity, size_t* length);
+
+    /* since 1.1: the plug-in's name, or NULL. Older plug-ins have a shorter struct. */
+    const char* (*name)(void);
+} plugin_api;
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+-- exercises/31_architecture/04_plugin_abi/plugin_abi.hpp --
+// plugin_abi: Plug-ins from another decade
+//
+// A plug-in is a compiled library that your program loads while it runs. Perhaps
+// it was built by another company, with another compiler. Then nearly everything
+// you love about C++ is dangerous at the border:
+//   - std::string and std::vector have a different layout in every standard library
+//   - a class with one more virtual function has a different table
+//   - memory from one library can't always be freed by another
+//   - an exception that leaves the plug-in may end the whole program
+//
+// What works for decades is a small C interface: functions, plain numbers,
+// pointers to opaque things. That is a stable ABI, an application BINARY
+// interface. Around it, each side writes a comfortable C++ wrapper:
+//
+//     program -- Plugin (C++) --> plugin_api (C) --> make_plugin (C++) -- plug-in
+//
+// A trick for growing: the first field holds the size of the struct. New
+// functions are only added at the END. If a field lies behind that size, the
+// plug-in is older than the field, and it must not even be read.
+//
+//     offsetof(point, y) + sizeof(int) <= p->size      // does it have y?
+//
+// YOUR TASK: read plugin_abi.h, then repair both sides.
+//   Plugin (used by the program)
+//     - the constructor throws std::runtime_error if the pointer is null, the
+//       major version is another one, or create fails
+//     - the plug-in's memory is freed by the plug-in, exactly once
+//     - name() is "unnamed" for old plug-ins and for NULL
+//     - transform works for results of any size, and throws std::runtime_error
+//       if the plug-in reports an error
+//   transform_safely (used by a plug-in)
+//     - calls a normal C++ function and follows the contract of
+//       plugin_api::transform. No exception gets out: they become the number 2
+//
+// Check it:  ./cppling check plugin_abi
+// Stuck?     ./cppling hint plugin_abi
+
+#pragma once
+
+#include "plugin_abi.h"
+
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+class Plugin {
+public:
+    explicit Plugin(const plugin_api* api) : api_(api), state_(api->create()) {}
+    ~Plugin() { std::free(state_); }
+
+    std::string name() const { return api_->name(); }
+
+    std::string transform(const std::string& in) const {
+        char buffer[64];
+        std::size_t length = 0;
+        api_->transform(state_, in.data(), in.size(), buffer, sizeof buffer, &length);
+        return std::string(buffer, length);
+    }
+
+private:
+    const plugin_api* api_;
+    plugin_state* state_;
+};
+
+template <class F>
+int transform_safely(F function, const char* in, std::size_t in_length, char* out, std::size_t capacity, std::size_t* length) {
+    const std::string result = function(std::string(in, in_length));
+    std::memcpy(out, result.data(), result.size());
+    *length = result.size();
+    return 0;
+}
+-- exercises/31_architecture/04_plugin_abi/plugin_abi_test.cpp --
+#include "plugin_abi.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+struct plugin_state { int number; };
+
+namespace {
+
+int created = 0, destroyed = 0;
+
+plugin_state* create() { ++created; return new plugin_state{1}; }
+plugin_state* create_fails() { return nullptr; }
+void destroy(plugin_state* s) { ++destroyed; delete s; }
+
+int twice(plugin_state*, const char* in, std::size_t n, char* out, std::size_t cap, std::size_t* len) {
+    const std::string r = std::string(in, n) + std::string(in, n);
+    *len = r.size();
+    if (!r.empty() && cap) std::memcpy(out, r.data(), std::min(cap, r.size()));
+    return r.size() > cap ? 1 : 0;
+}
+int broken(plugin_state*, const char*, std::size_t, char*, std::size_t, std::size_t* len) { *len = 0; return 7; }
+const char* name() { return "twice"; }
+const char* no_name() { return nullptr; }
+
+plugin_api modern() {
+    return {.struct_size = sizeof(plugin_api), .abi_major = PLUGIN_ABI_MAJOR, .create = create, .destroy = destroy, .transform = twice, .name = name};
+}
+
+// What the plug-in would give us that was compiled before `name` existed. The
+// memory really ends there, so reading any further is an error.
+struct OldApi {
+    void* memory;
+    OldApi() {
+        const std::size_t size = offsetof(plugin_api, name);
+        plugin_api full = modern();
+        full.struct_size = static_cast<std::uint32_t>(size);
+        memory = std::malloc(size);
+        std::memcpy(memory, &full, size);
+    }
+    ~OldApi() { std::free(memory); }
+    const plugin_api* get() const { return static_cast<const plugin_api*>(memory); }
+};
+
+std::string text(std::size_t n) {
+    std::string s;
+    for (std::size_t i = 0; i < n; ++i) s += static_cast<char>('a' + i % 26);
+    return s;
+}
+
+}  // namespace
+
+TEST_CASE("the plug-in frees its own memory, once") {
+    created = destroyed = 0;
+    const auto api = modern();
+    {
+        Plugin p(&api);
+        CHECK(p.transform("ab") == "abab");
+    }
+    CHECK(created == 1);
+    CHECK_MESSAGE(destroyed == 1, "the state must go back through api->destroy");
+}
+
+TEST_CASE("nobody can copy a Plugin and free its state twice") {
+    CHECK_MESSAGE(!std::is_copy_constructible_v<Plugin>, "a copy would own the same state");
+    CHECK_MESSAGE(!std::is_copy_assignable_v<Plugin>, "a copy would own the same state");
+}
+
+TEST_CASE("a plug-in that doesn't fit is refused") {
+    CHECK_THROWS_AS(Plugin(nullptr), std::runtime_error);
+    auto api = modern();
+    api.abi_major = 2;
+    created = 0;
+    CHECK_THROWS_AS((Plugin(&api)), std::runtime_error);
+    CHECK_MESSAGE(created == 0, "with another major version, no function may be called");
+    api = modern();
+    api.create = create_fails;
+    CHECK_THROWS_AS((Plugin(&api)), std::runtime_error);
+}
+
+TEST_CASE("an old plug-in has no name, but it works") {
+    OldApi old;
+    Plugin p(old.get());
+    CHECK(p.name() == "unnamed");
+    CHECK(p.transform("xy") == "xyxy");
+}
+
+TEST_CASE("modern plug-ins have a name, or NULL") {
+    auto api = modern();
+    CHECK(Plugin(&api).name() == "twice");
+    api.name = no_name;
+    CHECK(Plugin(&api).name() == "unnamed");
+}
+
+TEST_CASE("results of any size are fine") {
+    const auto api = modern();
+    Plugin p(&api);
+    for (std::size_t n : {0u, 1u, 31u, 32u, 33u, 500u, 100'000u}) {
+        CAPTURE(n);
+        const auto s = text(n);
+        CHECK((p.transform(s) == s + s));
+    }
+}
+
+TEST_CASE("an error of the plug-in becomes an exception") {
+    auto api = modern();
+    api.transform = broken;
+    Plugin p(&api);
+    CHECK_THROWS_AS(p.transform("x"), std::runtime_error);
+}
+
+TEST_CASE("the plug-in side respects the size of the buffer") {
+    auto shout = [](const std::string& s) { return s + "!"; };
+    std::vector<char> out(3, '.');
+    std::size_t length = 0;
+    CHECK(transform_safely(shout, "ab", 2, out.data(), out.size(), &length) == 0);
+    CHECK(std::string(out.begin(), out.end()) == "ab!");
+    CHECK(length == 3);
+    length = 0;
+    CHECK_MESSAGE(transform_safely(shout, "abcdef", 6, out.data(), out.size(), &length) == 1, "1 says: the buffer is too small");
+    CHECK_MESSAGE(length == 7, "the caller must learn how much space it needs");
+    CHECK(transform_safely(shout, "", 0, nullptr, 0, &length) == 1);
+    CHECK(length == 1);
+}
+
+TEST_CASE("no exception crosses the border") {
+    char out[4];
+    std::size_t length = 0;
+    CHECK(transform_safely([](const std::string&) -> std::string { throw std::runtime_error("no"); }, "a", 1, out, 4, &length) == 2);
+    CHECK(transform_safely([](const std::string&) -> std::string { throw 1; }, "a", 1, out, 4, &length) == 2);
+}
+-- exercises/31_architecture/05_snapshot_sharing/page.hpp --
+// A page that counts how often it is copied. Not part of the task.
+#pragma once
+
+#include <string>
+#include <utility>
+
+struct Page {
+    static inline int copies = 0;
+
+    std::string text;
+
+    explicit Page(std::string t) : text(std::move(t)) {}
+    Page(const Page& o) : text(o.text) { ++copies; }
+    Page& operator=(const Page& o) {
+        text = o.text;
+        ++copies;
+        return *this;
+    }
+    Page(Page&&) noexcept = default;
+    Page& operator=(Page&&) noexcept = default;
+};
+-- exercises/31_architecture/05_snapshot_sharing/snapshot_sharing.hpp --
+// snapshot_sharing: Old versions for free
+//
+// VALUE SEMANTICS means: a copy is independent. Nobody can change your object
+// through theirs. That makes programs easy to understand, especially with threads:
+// what never changes needs no lock.
+//
+// The Document below is IMMUTABLE. `with_page` doesn't change it, it returns a
+// new version:
+//
+//     Document v2 = v1.with_page(3, "new text");     // v1 stays as it is
+//
+// Undo becomes a list of versions, and a background thread can save v1 while the
+// user works on v2. The price: right now each version copies ALL pages. For a
+// book of 1000 pages that is far too slow.
+//
+// But 999 of the 1000 pages are the same. What can't change can be SHARED:
+//
+//     v1: [ * | * | * ]
+//           |   |   |
+//          p1  p2  p3        two versions, four pages in memory
+//           |       |
+//     v2: [ * | * | * ]
+//               |
+//              p2'
+//
+// Git stores your commits like this, and so do React, Clojure and many databases.
+//
+// YOUR TASK: make it fast, and keep it immutable. The tests count copies:
+//   - a new version may not copy a single Page
+//   - copying a whole Document doesn't copy pages either
+//   - pages that weren't changed have the same address in both versions
+// The public functions stay as they are. `const` has to stay honest: no
+// const_cast, and no `mutable`.
+//
+// Check it:  ./cppling check snapshot_sharing
+// Stuck?     ./cppling hint snapshot_sharing
+
+#pragma once
+
+#include "page.hpp"
+
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Document {
+public:
+    Document() = default;
+
+    std::size_t size() const { return pages_.size(); }
+    const Page& page(std::size_t i) const { return pages_.at(i); }
+
+    Document with_page(std::size_t i, std::string text) const {
+        Document next = *this;
+        next.pages_.at(i) = Page(std::move(text));
+        return next;
+    }
+
+    Document with_new_page(std::string text) const {
+        Document next = *this;
+        next.pages_.push_back(Page(std::move(text)));
+        return next;
+    }
+
+    Document without_page(std::size_t i) const {
+        Document next = *this;
+        next.pages_.at(i);
+        next.pages_.erase(next.pages_.begin() + static_cast<std::ptrdiff_t>(i));
+        return next;
+    }
+
+private:
+    std::vector<Page> pages_;
+};
+-- exercises/31_architecture/05_snapshot_sharing/snapshot_sharing_test.cpp --
+#include "snapshot_sharing.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+static Document book(int pages) {
+    Document d;
+    for (int i = 0; i < pages; ++i) d = d.with_new_page("page " + std::to_string(i));
+    return d;
+}
+
+static std::string all(const Document& d) {
+    std::string out;
+    for (std::size_t i = 0; i < d.size(); ++i) out += d.page(i).text + "|";
+    return out;
+}
+
+TEST_CASE("a new version doesn't touch the old one") {
+    const Document v1 = book(3);
+    const Document v2 = v1.with_page(1, "changed");
+    const Document v3 = v2.without_page(0);
+    const Document v4 = v3.with_new_page("end");
+    CHECK(all(v1) == "page 0|page 1|page 2|");
+    CHECK(all(v2) == "page 0|changed|page 2|");
+    CHECK(all(v3) == "changed|page 2|");
+    CHECK(all(v4) == "changed|page 2|end|");
+}
+
+TEST_CASE("a page that doesn't exist throws") {
+    const Document d = book(2);
+    CHECK_THROWS_AS((void)d.page(2), std::out_of_range);
+    CHECK_THROWS_AS((void)d.with_page(2, "x"), std::out_of_range);
+    CHECK_THROWS_AS((void)d.without_page(2), std::out_of_range);
+    CHECK_THROWS_AS((void)Document().page(0), std::out_of_range);
+}
+
+TEST_CASE("a hundred versions of a book don't copy a single page") {
+    Page::copies = 0;
+    Document d = book(200);
+    std::vector<Document> history{d};
+    for (std::size_t i = 0; i < 100; ++i) {
+        d = d.with_page(i, "edited");
+        history.push_back(d);
+    }
+    d = d.without_page(5);
+    CHECK_MESSAGE(Page::copies == 0, "pages that didn't change can be shared");
+    CHECK(history.front().page(0).text == "page 0");
+    CHECK(history.back().page(99).text == "edited");
+    CHECK(d.size() == 199);
+}
+
+TEST_CASE("versions share the pages that are the same") {
+    const Document v1 = book(3);
+    const Document v2 = v1.with_page(1, "changed");
+    CHECK_MESSAGE(&v1.page(0) == &v2.page(0), "page 0 is the same, so it should be in memory once");
+    CHECK(&v1.page(2) == &v2.page(2));
+    CHECK(&v1.page(1) != &v2.page(1));
+    CHECK(&v1.without_page(0).page(0) == &v1.page(1));
+}
+
+TEST_CASE("shared pages live as long as somebody needs them") {
+    Document v2;
+    {
+        const Document v1 = book(3);
+        v2 = v1.with_page(0, "new");
+    }
+    CHECK(all(v2) == "new|page 1|page 2|");
+}
+
+TEST_CASE("nobody can change a page from the outside") {
+    CHECK(std::is_same_v<decltype(std::declval<Document&>().page(0)), const Page&>);
+    CHECK_MESSAGE(std::is_copy_assignable_v<Document>, "a Document is a normal value");
+}
+-- exercises/31_architecture/06_module_boundaries/module_boundaries.hpp --
+// module_boundaries: The guard at the module border
+//
+// A MODULAR MONOLITH is one program, one build, one deployment, but with clear
+// walls inside. For most teams it is a better start than twenty microservices.
+// The walls only survive if a machine guards them. One `#include` in a hurry is
+// enough, and a year later everything depends on everything.
+//
+//     modules/orders/api.hpp              others may include this
+//     modules/orders/internal/tax.hpp     only orders itself may include this
+//
+// Large companies have such a check in their build (Bazel calls it "visibility").
+// You will write a small one. It gets the rules and the files as text:
+//
+//     orders: payments shared        orders may use payments and shared
+//     payments: shared
+//     shared:
+//
+// YOUR TASK: write two functions.
+//
+// check_includes(rules, files) looks at every line of the form
+//     #include "modules/<module>/<rest>"
+// in every file whose path is modules/<module>/<rest>. Spaces are allowed before
+// and after the '#' and before the quote. Everything else is ignored: other
+// lines, <system headers>, other paths. A module may always include itself. The
+// problems, sorted by file and then by line number:
+//     modules/orders/a.cpp:3: orders must not use billing
+//     modules/orders/a.cpp:4: internal/tax.hpp is private to payments
+// If both are true for a line, only the first message is reported.
+//
+// find_cycle(rules) returns a circle in the allowed dependencies, for example
+// {"a", "b", "c", "a"}, or an empty list. In a circle no part can be understood,
+// tested or replaced alone. The circle starts with its alphabetically smallest
+// module. If there are several circles, any of them is fine.
+//
+// Check it:  ./cppling check module_boundaries
+// Stuck?     ./cppling hint module_boundaries
+
+#pragma once
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+using Rules = std::map<std::string, std::set<std::string>>;
+using Files = std::map<std::string, std::string>;  // path -> content
+
+inline std::vector<std::string> check_includes(const Rules& rules, const Files& files) {
+    // TODO
+    return {};
+}
+
+inline std::vector<std::string> find_cycle(const Rules& rules) {
+    // TODO
+    return {"?"};
+}
+-- exercises/31_architecture/06_module_boundaries/module_boundaries_test.cpp --
+#include "module_boundaries.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+static const Rules rules{{"orders", {"payments", "shared"}}, {"payments", {"shared"}}, {"shared", {}}};
+
+static std::string lines(const std::vector<std::string>& v) {
+    std::string out;
+    for (auto& s : v) out += s + "\n";
+    return out;
+}
+
+TEST_CASE("allowed includes are fine") {
+    CHECK(lines(check_includes(rules, {{"modules/orders/order.cpp",
+                                        "#include \"modules/orders/internal/tax.hpp\"\n#include \"modules/payments/api.hpp\"\n"
+                                        "#include <modules/billing/api.hpp>\n#include \"third_party/json.hpp\"\nint x;\n"}})) == "");
+    CHECK(lines(check_includes(rules, {})) == "");
+}
+
+TEST_CASE("a module that isn't in the rules must not be used") {
+    CHECK(lines(check_includes(rules, {{"modules/payments/pay.cpp", "#include <vector>\n\n#include \"modules/orders/api.hpp\""}})) ==
+          "modules/payments/pay.cpp:3: payments must not use orders\n");
+}
+
+TEST_CASE("internal headers are private, also for allowed modules") {
+    CHECK(lines(check_includes(rules, {{"modules/orders/a.cpp", "#include \"modules/payments/internal/iban.hpp\"\n"}})) ==
+          "modules/orders/a.cpp:1: internal/iban.hpp is private to payments\n");
+    CHECK(lines(check_includes(rules, {{"modules/orders/a.cpp", "#include \"modules/payments/internals.hpp\"\n"}})) == "");
+}
+
+TEST_CASE("one message for each line, the more important one") {
+    CHECK(lines(check_includes(rules, {{"modules/shared/a.hpp", "#include \"modules/orders/internal/tax.hpp\"\n"}})) ==
+          "modules/shared/a.hpp:1: shared must not use orders\n");
+}
+
+TEST_CASE("spaces don't fool the guard, and comments don't wake it up") {
+    CHECK(lines(check_includes(rules, {{"modules/shared/a.hpp",
+                                        "  #  include   \"modules/orders/api.hpp\"\n"
+                                        "// #include \"modules/orders/api.hpp\"\n"
+                                        "auto s = \"#include\";\n"
+                                        "#include\"modules/payments/api.hpp\"\n"}})) ==
+          "modules/shared/a.hpp:1: shared must not use orders\nmodules/shared/a.hpp:4: shared must not use payments\n");
+}
+
+TEST_CASE("a module without rules may use nothing but itself") {
+    CHECK(lines(check_includes(rules, {{"modules/new/n.cpp", "#include \"modules/new/n.hpp\"\n#include \"modules/shared/a.hpp\"\n"}})) ==
+          "modules/new/n.cpp:2: new must not use shared\n");
+}
+
+TEST_CASE("files outside of modules are free, main has to see everything") {
+    CHECK(lines(check_includes(rules, {{"src/main.cpp", "#include \"modules/orders/api.hpp\"\n#include \"modules/orders/internal/tax.hpp\"\n"}})) == "");
+}
+
+TEST_CASE("problems are sorted by file, then by line") {
+    std::string many;
+    for (int i = 0; i < 11; ++i) many += "#include \"modules/orders/api.hpp\"\n";
+    auto out = check_includes(rules, {{"modules/shared/b.cpp", "#include \"modules/orders/api.hpp\"\n"}, {"modules/shared/a.cpp", many}});
+    REQUIRE(out.size() == 12);
+    CHECK(out[1] == "modules/shared/a.cpp:2: shared must not use orders");
+    CHECK(out[9] == "modules/shared/a.cpp:10: shared must not use orders");
+    CHECK(out[11] == "modules/shared/b.cpp:1: shared must not use orders");
+}
+
+static void check_real_cycle(const Rules& r) {
+    auto c = find_cycle(r);
+    CAPTURE(lines(c));
+    REQUIRE_MESSAGE(c.size() >= 2, "there is a circle, but it wasn't found");
+    CHECK(c.front() == c.back());
+    for (std::size_t i = 0; i + 1 < c.size(); ++i) {
+        CAPTURE(c[i]);
+        REQUIRE(r.contains(c[i]));
+        CHECK_MESSAGE(r.at(c[i]).contains(c[i + 1]), "each module must be allowed to use the next one");
+    }
+    std::vector<std::string> inner(c.begin(), c.end() - 1);
+    CHECK_MESSAGE(*std::ranges::min_element(inner) == c.front(), "start with the alphabetically smallest module");
+    std::ranges::sort(inner);
+    CHECK_MESSAGE(std::ranges::adjacent_find(inner) == inner.end(), "no module may appear twice inside of the circle");
+}
+
+TEST_CASE("clean rules have no circle") {
+    CHECK(find_cycle(rules).empty());
+    CHECK(find_cycle({}).empty());
+    // Two ways to the same module are a diamond, not a circle.
+    CHECK(find_cycle({{"a", {"b", "c"}}, {"b", {"d"}}, {"c", {"d"}}, {"d", {}}}).empty());
+    CHECK_MESSAGE(find_cycle({{"a", {"zlib"}}}).empty(), "zlib has no rules of its own, that is fine");
+}
+
+TEST_CASE("circles are found") {
+    check_real_cycle({{"a", {"b"}}, {"b", {"a"}}});
+    check_real_cycle({{"a", {"c"}}, {"b", {"a"}}, {"c", {"b"}}});
+    check_real_cycle({{"a", {"x"}}, {"x", {"m"}}, {"m", {"p", "k"}}, {"k", {"x"}}, {"p", {}}});
+    check_real_cycle({{"me", {"me"}}});
+}
+
+TEST_CASE("many ways through the graph don't take forever") {
+    // 40 layers of two modules: more than a million million paths.
+    Rules r;
+    for (int i = 0; i < 40; ++i)
+        for (const char* side : {"l", "r"})
+            r[side + std::to_string(i)] = {"l" + std::to_string(i + 1), "r" + std::to_string(i + 1)};
+    CHECK(find_cycle(r).empty());
+}
+-- exercises/31_architecture/07_error_boundaries/error_boundaries.hpp --
+// error_boundaries: Three kinds of "it didn't work"
+//
+// Good programs have a plan for errors, not a try/catch wherever it hurt last
+// time. A plan that works well asks: WHO can do something about it?
+//
+//   1. expected     "not enough money". Part of the job. The caller decides, so
+//                   it's in the return type:  std::expected<T, Error>
+//   2. environment  "the database is gone". Nobody nearby can help. An exception
+//                   flies to the border, where one place handles it
+//   3. a bug        "index out of range". The code is wrong. Log all details, say
+//                   sorry, and never go on as if nothing had happened
+//
+// At the border to the outside every error is translated ONCE: details go to the
+// log, a clear and harmless message goes to the user. Details in the answer help
+// attackers, and no user can do anything with "syntax error near SELECT".
+//
+//     std::expected<int, Error> r = std::unexpected(Error::TooOld);
+//     if (!r) handle(r.error());  else use(*r);
+//
+// YOUR TASK: the code below swallows errors, shows secrets, and mixes everything.
+// Repair both functions.
+//   withdraw: returns the new balance or a TransferError. Exceptions from the
+//     storage are not its business: they fly through. If anything fails, nothing
+//     is stored. An amount of 0 or less is InvalidAmount
+//   handle_withdraw: the border. It never throws.
+//     success                      200  "balance: 70"
+//     InvalidAmount                400  "the amount must be positive"
+//     UnknownAccount               404  "unknown account"
+//     NotEnoughMoney               409  "not enough money"
+//     DatabaseError, temporary     503  "please try again later"
+//     every other exception        500  "internal error"
+//     Only for the last two: add one line to the log with what() in it. For
+//     something that isn't a std::exception, the log says "unknown exception"
+//
+// Check it:  ./cppling check error_boundaries
+// Stuck?     ./cppling hint error_boundaries
+
+#pragma once
+
+#include "storage.hpp"
+
+#include <exception>
+#include <expected>
+#include <string>
+#include <vector>
+
+enum class TransferError { InvalidAmount, UnknownAccount, NotEnoughMoney };
+
+struct Response {
+    int status = 0;
+    std::string body;
+};
+
+inline std::expected<long, TransferError> withdraw(Accounts& accounts, const std::string& id, long amount) {
+    try {
+        const long balance = accounts.load(id).value_or(0);
+        accounts.store(id, balance - amount);
+        if (balance < amount) return std::unexpected(TransferError::NotEnoughMoney);
+        return balance - amount;
+    } catch (...) {
+        return 0;
+    }
+}
+
+template <class Storage>
+Response handle_withdraw(Storage& accounts, const std::string& id, long amount, std::vector<std::string>& log) {
+    try {
+        auto result = withdraw(accounts, id, amount);
+        if (result) return {200, "balance: " + std::to_string(*result)};
+        return {500, "error number " + std::to_string(static_cast<int>(result.error()))};
+    } catch (std::exception e) {
+        log.push_back(e.what());
+        return {200, e.what()};
+    }
+}
+-- exercises/31_architecture/07_error_boundaries/error_boundaries_test.cpp --
+#include "error_boundaries.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+static Accounts bank() {
+    Accounts a;
+    a.balance["ada"] = 100;
+    return a;
+}
+
+static std::string show(const std::expected<long, TransferError>& r) {
+    if (r) return std::to_string(*r);
+    switch (r.error()) {
+        case TransferError::InvalidAmount: return "InvalidAmount";
+        case TransferError::UnknownAccount: return "UnknownAccount";
+        case TransferError::NotEnoughMoney: return "NotEnoughMoney";
+    }
+    return "?";
+}
+
+TEST_CASE("withdraw returns the new balance") {
+    auto a = bank();
+    CHECK(show(withdraw(a, "ada", 30)) == "70");
+    CHECK(a.balance["ada"] == 70);
+    CHECK_MESSAGE(show(withdraw(a, "ada", 70)) == "0", "taking everything is allowed");
+}
+
+TEST_CASE("expected problems are values, and nothing is stored") {
+    auto a = bank();
+    CHECK(show(withdraw(a, "ada", 101)) == "NotEnoughMoney");
+    CHECK(show(withdraw(a, "eve", 1)) == "UnknownAccount");
+    CHECK_MESSAGE(show(withdraw(a, "ada", 0)) == "InvalidAmount", "0 is not a payment");
+    CHECK_MESSAGE(show(withdraw(a, "ada", -50)) == "InvalidAmount", "otherwise anybody can print money");
+    CHECK(a.writes == 0);
+    CHECK(a.balance["ada"] == 100);
+    CHECK(a.balance.size() == 1);
+}
+
+TEST_CASE("withdraw doesn't hide a broken database") {
+    auto a = bank();
+    a.broken = DatabaseError("disk full", false);
+    CHECK_THROWS_AS((void)withdraw(a, "ada", 1), DatabaseError);
+}
+
+TEST_CASE("every expected result has its answer, and the log stays clean") {
+    auto a = bank();
+    std::vector<std::string> log;
+    struct Row { const char* id; long amount; int status; const char* body; };
+    for (auto [id, amount, status, body] : {Row{"ada", 30, 200, "balance: 70"}, Row{"ada", 0, 400, "the amount must be positive"},
+                                            Row{"eve", 1, 404, "unknown account"}, Row{"ada", 1000, 409, "not enough money"}}) {
+        CAPTURE(id);
+        CAPTURE(amount);
+        auto r = handle_withdraw(a, id, amount, log);
+        CHECK(r.status == status);
+        CHECK(r.body == body);
+    }
+    CHECK_MESSAGE(log.empty(), "a customer without money is no reason to wake up a developer");
+}
+
+TEST_CASE("a temporary problem asks the client to come back") {
+    auto a = bank();
+    std::vector<std::string> log;
+    a.broken = DatabaseError("connection to 10.0.0.5 lost", true);
+    auto r = handle_withdraw(a, "ada", 1, log);
+    CHECK(r.status == 503);
+    CHECK(r.body == "please try again later");
+    REQUIRE(log.size() == 1);
+    CHECK_MESSAGE(log[0].find("connection to 10.0.0.5 lost") != std::string::npos, "the log needs the details; got: ", log[0]);
+}
+
+TEST_CASE("the user never sees internal details") {
+    auto a = bank();
+    std::vector<std::string> log;
+    a.broken = DatabaseError("syntax error near SELECT secret", false);
+    auto r = handle_withdraw(a, "ada", 1, log);
+    CHECK(r.status == 500);
+    CHECK(r.body == "internal error");
+    REQUIRE(log.size() == 1);
+    CHECK_MESSAGE(log[0].find("syntax error near SELECT secret") != std::string::npos, "the log needs the details; got: ", log[0]);
+}
+
+// A storage with a bug. It isn't an Accounts, so the tests bring their own withdraw.
+struct Buggy { bool strange; };
+static std::expected<long, TransferError> withdraw(Buggy& b, const std::string&, long) {
+    if (b.strange) throw "a pointer to some text";
+    throw std::out_of_range("vector::at: 7 >= 3");
+}
+
+TEST_CASE("nothing gets past the border") {
+    std::vector<std::string> log;
+    Buggy bug{false}, strange{true};
+    CHECK(handle_withdraw(bug, "ada", 1, log).status == 500);
+    Response r;
+    CHECK_NOTHROW(r = handle_withdraw(strange, "ada", 1, log));
+    CHECK(r.status == 500);
+    CHECK(r.body == "internal error");
+    REQUIRE(log.size() == 2);
+    CHECK(log[0].find("vector::at: 7 >= 3") != std::string::npos);
+    CHECK(log[1].find("unknown exception") != std::string::npos);
+}
+-- exercises/31_architecture/07_error_boundaries/storage.hpp --
+// The storage layer. Not part of the task.
+#pragma once
+
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+// Thrown when the database itself has a problem.
+struct DatabaseError : std::runtime_error {
+    bool temporary;  // true: it may work if you try again later
+    DatabaseError(const std::string& what, bool t) : std::runtime_error(what), temporary(t) {}
+};
+
+struct Accounts {
+    std::map<std::string, long> balance;  // cents
+    std::optional<DatabaseError> broken;  // set by the tests
+    int writes = 0;
+
+    std::optional<long> load(const std::string& id) const {
+        if (broken) throw *broken;
+        auto it = balance.find(id);
+        if (it == balance.end()) return std::nullopt;
+        return it->second;
+    }
+    void store(const std::string& id, long value) {
+        if (broken) throw *broken;
+        ++writes;
+        balance[id] = value;
+    }
+};
+-- exercises/31_architecture/08_legacy_characterization/legacy_characterization_test.cpp --
+// legacy_characterization: What does it do today?
+//
+// You have to change a function that nobody understands, and it has no tests. If
+// you just start, you will break something, and you won't notice.
+//
+// First write CHARACTERISATION TESTS. They don't say what the code SHOULD do, but
+// what it DOES, including the strange parts: somebody may depend on them. How?
+//   1. write a test with a value that is surely wrong:   CHECK(f(3) == -1);
+//   2. run it, and read the real value in the failure
+//   3. write that value into the test
+// Together the tests are a net. With it you can clean up without fear.
+//
+// The net needs small holes. Look at every `if` in the code, and test both sides
+// right at the edge: for `x < 10` that is 9 and 10. Also combine rules, because
+// their order can matter.
+//
+// YOUR TASK: read legacy_fare.hpp and write tests for `fare`. They must pass for
+// the real code. Then cppling plants bugs into it, one after the other: typical
+// accidents of a clean-up. Your tests must catch every one. Several CHECKs in a
+// table are fine. Don't change legacy_fare.hpp.
+//
+// Check it:  ./cppling check legacy_characterization
+// Stuck?     ./cppling hint legacy_characterization
+
+#include "legacy_fare.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("an adult pays 2.00 for one zone at noon") {
+    CHECK(fare(30, 1, 720, "") == 200);
+}
+
+// TODO: more tests
+-- exercises/31_architecture/08_legacy_characterization/legacy_fare.hpp --
+// Written in 2009 by somebody who left. It is used by the ticket machines, and it
+// can't be asked what it is supposed to do. Don't change it: test it.
+#pragma once
+
+#include <string>
+
+// age in years, zones 1 or more, time in minutes after midnight
+inline int fare(int age, int zones, int time, const std::string& card) {
+    int r = 0;
+    if (age < 6) return 0;
+    r = 200 + (zones - 1) * 90;
+    if (zones > 4) r = 500;
+    if (age < 15 || age >= 65) r = r / 2;
+    bool peak = time >= 420 && time < 540;
+    if (peak && age >= 15) r += 50;
+    if (card == "GOLD") {
+        r = r * 75 / 100;
+    } else if (card == "CITY") {
+        if (zones == 1) r = 0;
+        else r -= 200;
+    }
+    if (r > 0 && r < 100) r = 100;
+    return r - r % 5;
+}
+-- exercises/31_architecture/09_checkpoint_order_service/checkpoint_order_service.hpp --
+// checkpoint_order_service: Checkpoint: an order service that keeps its word
+//
+// The core of a shop, with everything from this chapter: ports, injected
+// dependencies, expected errors as values, unexpected ones at the border, and
+// events. The interesting question is: what if it fails in the MIDDLE?
+//
+//     reserve stock --> charge money --> save order + event
+//          |                 |                  |
+//          |              fails:             fails:
+//          |              release            refund, release
+//
+// Every step that is already done has to be undone in reverse order. This is
+// called COMPENSATION (or a "saga" between services).
+//
+// Then the event "order placed" must reach the other modules. If you save the
+// order and then publish, a crash in between loses the event for ever. So the
+// event is stored in the same transaction as the order: the TRANSACTIONAL OUTBOX.
+// Somebody else delivers it later, again and again until it worked.
+//
+// YOUR TASK:
+//   place(order)
+//     - quantity and price must be positive, otherwise Invalid
+//     - an id that is already stored: if the order is exactly the same, the answer
+//       is Ok, but nothing happens (the client just asked twice). If it's a
+//       different order, the answer is Conflict
+//     - no stock: OutOfStock. Payment refused: PaymentRefused
+//     - an exception from a port: compensate, then the SAME exception goes on to
+//       the caller
+//     - after a failure everything is as before, and nothing was saved
+//     - the text of the event: "order placed: <id>"
+//   relay(store, bus)
+//     - publishes the unsent events, oldest first, and marks each one as sent
+//       AFTER it was published
+//     - if publish throws, it stops: later events must not overtake. No exception
+//       gets out. It returns how many were published
+//
+// Check it:  ./cppling check checkpoint_order_service
+// Stuck?     ./cppling hint checkpoint_order_service
+
+#pragma once
+
+#include "ports.hpp"
+
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+enum class Placed { Ok, Invalid, Conflict, OutOfStock, PaymentRefused };
+
+class OrderService {
+public:
+    OrderService(Stock& stock, Payments& payments, Store& store) : stock_(stock), payments_(payments), store_(store) {}
+
+    Placed place(const Order& order) {
+        // TODO
+        return Placed::Ok;
+    }
+
+private:
+    Stock& stock_;
+    Payments& payments_;
+    Store& store_;
+};
+
+inline int relay(Store& store, Bus& bus) {
+    // TODO
+    return -1;
+}
+-- exercises/31_architecture/09_checkpoint_order_service/checkpoint_order_service_test.cpp --
+#include "checkpoint_order_service.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct World : Stock, Payments, Store, Bus {
+    std::map<std::string, int> items{{"tea", 10}};
+    std::map<std::string, long> money{{"ada", 10'000}};
+    std::map<std::string, Order> orders;
+    std::vector<Event> events;
+    std::map<long, bool> sent;
+    std::string log;                 // every call that changes something
+    std::vector<std::string> heard;  // what arrived on the bus
+    bool payments_down = false, store_down = false;
+    long bus_breaks_at = 0;  // number of the event that can't be published
+
+    bool reserve(const std::string& item, int q) override {
+        log += "reserve ";
+        if (items[item] < q) return false;
+        items[item] -= q;
+        return true;
+    }
+    void release(const std::string& item, int q) override { log += "release "; items[item] += q; }
+    bool charge(const std::string& c, long cents) override {
+        log += "charge ";
+        if (payments_down) throw std::runtime_error("payments are down");
+        if (money[c] < cents) return false;
+        money[c] -= cents;
+        return true;
+    }
+    void refund(const std::string& c, long cents) override { log += "refund "; money[c] += cents; }
+    std::optional<Order> find(const std::string& id) const override {
+        auto it = orders.find(id);
+        return it == orders.end() ? std::nullopt : std::optional(it->second);
+    }
+    void save(const Order& o, const std::string& e) override {
+        log += "save ";
+        if (store_down) throw std::runtime_error("disk full");
+        orders[o.id] = o;
+        events.push_back({static_cast<long>(events.size()) + 1, e});
+    }
+    std::vector<Event> unsent() const override {
+        std::vector<Event> out;
+        for (auto& e : events)
+            if (!sent.contains(e.number)) out.push_back(e);
+        return out;
+    }
+    void mark_sent(long n) override { log += "sent" + std::to_string(n) + " "; sent[n] = true; }
+    void publish(const Event& e) override {
+        log += "publish" + std::to_string(e.number) + " ";
+        if (e.number == bus_breaks_at) throw std::runtime_error("no connection");
+        heard.push_back(e.text);
+    }
+    OrderService service{*this, *this, *this};
+};
+
+const Order tea{"o1", "ada", "tea", 3, 500};
+
+std::string error_of(World& w, const Order& o) {
+    try {
+        (void)w.service.place(o);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    return "(no exception)";
+}
+
+}  // namespace
+
+TEST_CASE("place: a good order takes stock and money, and is saved") {
+    World w;
+    CHECK((w.service.place(tea) == Placed::Ok));
+    CHECK(w.log == "reserve charge save ");
+    CHECK(w.items["tea"] == 7);
+    CHECK_MESSAGE(w.money["ada"] == 8'500, "3 pieces for 5.00 each");
+    CHECK(w.orders.contains("o1"));
+    REQUIRE(w.events.size() == 1);
+    CHECK(w.events[0].text == "order placed: o1");
+}
+
+TEST_CASE("place: big orders don't overflow") {
+    World w;
+    w.items["gold"] = 2'000'000;
+    w.money["ada"] = 9'000'000'000'000;
+    CHECK((w.service.place({"g", "ada", "gold", 1'000'000, 5'000'000}) == Placed::Ok));
+    CHECK(w.money["ada"] == 4'000'000'000'000);
+}
+
+TEST_CASE("place: nonsense is refused before anything happens") {
+    World w;
+    CHECK((w.service.place({"o", "ada", "tea", 0, 500}) == Placed::Invalid));
+    CHECK((w.service.place({"o", "ada", "tea", -1, 500}) == Placed::Invalid));
+    CHECK((w.service.place({"o", "ada", "tea", 1, 0}) == Placed::Invalid));
+    CHECK(w.log == "");
+}
+
+TEST_CASE("place: the same order twice is one order") {
+    World w;
+    w.service.place(tea);
+    w.log.clear();
+    CHECK((w.service.place(tea) == Placed::Ok));
+    CHECK_MESSAGE(w.log == "", "the second request must not reserve, charge or save");
+    Order other = tea;
+    other.quantity = 1;
+    CHECK((w.service.place(other) == Placed::Conflict));
+    CHECK(w.log == "");
+}
+
+TEST_CASE("place: without stock nobody pays") {
+    World w;
+    CHECK((w.service.place({"o", "ada", "tea", 11, 1}) == Placed::OutOfStock));
+    CHECK(w.log == "reserve ");
+    CHECK(w.items["tea"] == 10);
+}
+
+TEST_CASE("place: a refused payment gives the stock back") {
+    World w;
+    CHECK((w.service.place({"o", "ada", "tea", 5, 5'000}) == Placed::PaymentRefused));
+    CHECK(w.log == "reserve charge release ");
+    CHECK(w.items["tea"] == 10);
+    CHECK(w.orders.empty());
+}
+
+TEST_CASE("place: a payment service that is down gives the stock back too") {
+    World w;
+    w.payments_down = true;
+    CHECK(error_of(w, tea) == "payments are down");
+    CHECK_MESSAGE(w.log == "reserve charge release ", "nothing was charged, so nothing is refunded");
+    CHECK(w.items["tea"] == 10);
+}
+
+TEST_CASE("place: if saving fails, everything is undone in reverse order") {
+    World w;
+    w.store_down = true;
+    CHECK(error_of(w, tea) == "disk full");
+    CHECK(w.log == "reserve charge save refund release ");
+    CHECK(w.items["tea"] == 10);
+    CHECK(w.money["ada"] == 10'000);
+}
+
+TEST_CASE("relay: events arrive in order, each once") {
+    World w;
+    for (const char* id : {"a", "b", "c"}) w.service.place({id, "ada", "tea", 1, 1});
+    w.log.clear();
+    CHECK(relay(w, w) == 3);
+    CHECK_MESSAGE(w.log == "publish1 sent1 publish2 sent2 publish3 sent3 ", "mark an event only after it was published");
+    CHECK(relay(w, w) == 0);
+    CHECK(w.heard == std::vector<std::string>{"order placed: a", "order placed: b", "order placed: c"});
+}
+
+TEST_CASE("relay: a problem stops it, and the next run goes on there") {
+    World w;
+    for (const char* id : {"a", "b", "c"}) w.service.place({id, "ada", "tea", 1, 1});
+    w.log.clear();
+    w.bus_breaks_at = 2;
+    int n = -1;
+    CHECK_NOTHROW(n = relay(w, w));
+    CHECK(n == 1);
+    CHECK_MESSAGE(w.log == "publish1 sent1 publish2 ", "event 3 must not overtake event 2");
+    w.bus_breaks_at = 0;
+    CHECK(relay(w, w) == 2);
+    CHECK(w.heard == std::vector<std::string>{"order placed: a", "order placed: b", "order placed: c"});
+}
+-- exercises/31_architecture/09_checkpoint_order_service/ports.hpp --
+// The ports of the order module. Not part of the task.
+#pragma once
+
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+struct Order {
+    std::string id;
+    std::string customer;
+    std::string item;
+    int quantity = 0;
+    long price = 0;  // cents, for one piece
+    bool operator==(const Order&) const = default;
+};
+
+struct Event {
+    long number = 0;  // 1, 2, 3, ... in the order in which things happened
+    std::string text;
+    bool operator==(const Event&) const = default;
+};
+
+struct Stock {
+    virtual ~Stock() = default;
+    virtual bool reserve(const std::string& item, int quantity) = 0;  // false: not enough there
+    virtual void release(const std::string& item, int quantity) = 0;
+};
+
+// Can throw std::runtime_error if the payment service is not reachable.
+struct Payments {
+    virtual ~Payments() = default;
+    virtual bool charge(const std::string& customer, long cents) = 0;  // false: refused
+    virtual void refund(const std::string& customer, long cents) = 0;
+};
+
+struct Store {
+    virtual ~Store() = default;
+    virtual std::optional<Order> find(const std::string& id) const = 0;
+    // Saves both or nothing (one transaction). Can throw std::runtime_error.
+    virtual void save(const Order& order, const std::string& event) = 0;
+    // Events that weren't marked as sent yet, oldest first.
+    virtual std::vector<Event> unsent() const = 0;
+    virtual void mark_sent(long number) = 0;
+};
+
+// Can throw std::runtime_error.
+struct Bus {
+    virtual ~Bus() = default;
+    virtual void publish(const Event& e) = 0;
+};

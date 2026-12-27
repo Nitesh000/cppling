@@ -1,0 +1,2426 @@
+-- exercises/36_capstones/01_json_parser/json.cpp --
+// json_parser: Capstone: a JSON library
+//
+// JSON is everywhere: every web API, every config file. Now you write the
+// library that others would just include. It is a classic because it has all
+// parts of a real parser on a small scale, and because parsers read text from
+// strangers: every input must give a value or a clean error. Never a crash.
+//
+// The technique is called RECURSIVE DESCENT. Every rule of the grammar becomes
+// a function, and the functions call each other like the rules do:
+//
+//     value  = null | true | false | number | string | array | object
+//     array  = "[" ( value ( "," value )* )? "]"
+//     object = "{" ( string ":" value ( "," string ":" value )* )? "}"
+//     number = "-"? ( 0 | 1-9 digits* ) ( "." digits+ )? ( (e|E) (+|-)? digits+ )?
+//
+// All of them share one position in the text. "peek" looks at the next
+// character, "take" moves on. The first character of a value already
+// tells you which kind it is, so you never have to go back.
+//
+// YOUR TASK: write the three functions declared in json.hpp, in stages:
+//
+//   1. parse: null, true, false and numbers, with spaces, tabs and line breaks
+//      around them. Anything after the value is an error.
+//   2. Strings. Escapes: \" \\ \/ \b \f \n \r \t and \u0041. Turn \u into
+//      UTF-8. Characters above FFFF are written as a pair, \uD83D\uDE00; half
+//      a pair is an error. So are raw characters below 0x20 in a string.
+//   3. Arrays and objects. The same key twice in one object is an error.
+//   4. Errors: ParseError with the position of the first character that can't
+//      be right (or one after the end if the text just stops). For a
+//      number out of range, a repeated key, or half a \u pair, that is where the
+//      number, the key's opening quote or the backslash stands. More than
+//      max_depth open brackets are an error at the bracket that is too much.
+//   5. write: compact, or with an indent. Numbers as short as possible, so
+//      that parsing gives exactly the same number. Empty: [] and {}.
+//   6. find: JSON Pointer. "" is the whole document. In a key, ~1 stands for
+//      "/" and ~0 for "~". Array indexes have no leading zeros.
+//   7. The torture test: thousands of damaged texts.
+//
+// The tests stop at the first stage that fails. Work through them in order.
+//
+// Check it:  ./cppling check json_parser
+// Stuck?     ./cppling hint json_parser
+#include "json.hpp"
+
+
+namespace json {
+
+Value parse(std::string_view text, std::size_t max_depth) {
+    // TODO. A class with the text and the position as members is a good start.
+    // It belongs above this function, in an anonymous namespace.
+    return {};
+}
+
+std::string write(const Value& value, int indent) {
+    // TODO
+    return "";
+}
+
+const Value* find(const Value& root, std::string_view pointer) {
+    // TODO
+    return nullptr;
+}
+
+}  // namespace json
+-- exercises/36_capstones/01_json_parser/json.hpp --
+// The public side of the JSON library. You don't edit this file; everything
+// declared here without a body is yours to write in json.cpp.
+#pragma once
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace json {
+
+class Value;
+struct Member;
+using Array = std::vector<Value>;
+using Object = std::vector<Member>;  // keeps the order of the text
+
+class Value {
+public:
+    Value() = default;  // null
+    Value(std::nullptr_t) {}
+    Value(bool b) : data_(b) {}
+    Value(int n) : data_(static_cast<double>(n)) {}
+    Value(double n) : data_(n) {}
+    Value(const char* s) : data_(std::string(s)) {}
+    Value(std::string s) : data_(std::move(s)) {}
+    Value(Array a) : data_(std::move(a)) {}
+    Value(Object o) : data_(std::move(o)) {}
+
+    bool is_null() const { return std::holds_alternative<std::monostate>(data_); }
+    bool is_bool() const { return std::holds_alternative<bool>(data_); }
+    bool is_number() const { return std::holds_alternative<double>(data_); }
+    bool is_string() const { return std::holds_alternative<std::string>(data_); }
+    bool is_array() const { return std::holds_alternative<Array>(data_); }
+    bool is_object() const { return std::holds_alternative<Object>(data_); }
+
+    // These throw std::bad_variant_access if the value has another type.
+    bool as_bool() const { return std::get<bool>(data_); }
+    double as_number() const { return std::get<double>(data_); }
+    const std::string& as_string() const { return std::get<std::string>(data_); }
+    const Array& as_array() const { return std::get<Array>(data_); }
+    const Object& as_object() const { return std::get<Object>(data_); }
+
+    bool operator==(const Value&) const;
+
+private:
+    std::variant<std::monostate, bool, double, std::string, Array, Object> data_;
+};
+
+struct Member {
+    std::string key;
+    Value value;
+    bool operator==(const Member&) const = default;
+};
+
+inline bool Value::operator==(const Value&) const = default;
+
+// Line and column start at 1. The column counts bytes.
+class ParseError : public std::runtime_error {
+public:
+    ParseError(const std::string& what, std::size_t l, std::size_t c)
+        : std::runtime_error("line " + std::to_string(l) + ", column " + std::to_string(c) + ": " + what), line(l), column(c) {}
+    std::size_t line;
+    std::size_t column;
+};
+
+// Reads one JSON document. Throws ParseError if the text is anything else.
+Value parse(std::string_view text, std::size_t max_depth = 100);
+
+// indent 0: everything on one line, without spaces. Otherwise so many spaces per level.
+std::string write(const Value& value, int indent = 0);
+
+// Follows a JSON Pointer such as "/users/0/name". nullptr if it leads nowhere.
+const Value* find(const Value& root, std::string_view pointer);
+
+}  // namespace json
+-- exercises/36_capstones/01_json_parser/json_test.cpp --
+#include "json.hpp"
+
+#include <cstdint>
+#include <cstdlib>
+#include <iterator>
+#include <ostream>
+#include <string>
+#include <vector>
+
+#include "stages.hpp"
+
+using json::Array;
+using json::Member;
+using json::Object;
+using json::parse;
+using json::Value;
+
+namespace json {
+// So that doctest can show values.
+std::ostream& operator<<(std::ostream& out, const Value& v) {
+    if (v.is_null()) return out << "null";
+    if (v.is_bool()) return out << (v.as_bool() ? "true" : "false");
+    if (v.is_number()) return out << v.as_number();
+    if (v.is_string()) return out << '"' << v.as_string() << '"';
+    if (v.is_array()) return out << "an array of " << v.as_array().size();
+    return out << "an object of " << v.as_object().size();
+}
+}  // namespace json
+
+namespace {
+
+// Where is the error? "ok" if there is none.
+std::string error_at(const std::string& text, std::size_t max_depth = 100) {
+    try {
+        parse(text, max_depth);
+        return "ok";
+    } catch (const json::ParseError& e) {
+        return std::to_string(e.line) + ":" + std::to_string(e.column);
+    }
+}
+
+double number(const std::string& text) {
+    const Value v = parse(text);
+    CHECK_MESSAGE(v.is_number(), "this should be a number: " << text);
+    return v.is_number() ? v.as_number() : -12345;
+}
+
+std::string str(const std::string& text) {
+    const Value v = parse(text);
+    CHECK_MESSAGE(v.is_string(), "this should be a string: " << text);
+    return v.is_string() ? v.as_string() : "(not a string)";
+}
+
+}  // namespace
+
+STAGE(1, "null, true, false and numbers") {
+    CHECK(parse("null").is_null());
+    CHECK(parse("true") == Value(true));
+    CHECK(parse("false") == Value(false));
+    CHECK(parse(" \t\r\n true \n ") == Value(true));
+    CHECK(number("0") == 0);
+    CHECK(number("-0") == 0);
+    CHECK(number("42") == 42);
+    CHECK(number("-17.25") == -17.25);
+    CHECK(number("1e3") == 1000);
+    CHECK(number("25E-1") == 2.5);
+    CHECK(number("0.1") == 0.1);
+    CHECK(number("1.7976931348623157e+308") > 1e308);
+}
+
+STAGE(1, "texts that are no values are refused") {
+    for (const std::string text : {"", "   ", "nul", "nulll", "True", "tru e", "01", "-", "+1", ".5", "1.", "1.e3", "1e", "1e+", "0x10", "--1", "inf", "NaN", "1 2", "true,"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse(text), json::ParseError);
+    }
+    CHECK_THROWS_AS(parse(std::string("1\0", 2)), json::ParseError);
+}
+
+STAGE(2, "strings") {
+    CHECK(str(R"("")") == "");
+    CHECK(str(R"("hello, world")") == "hello, world");
+    CHECK(str(R"("[1, 2] // {no}")") == "[1, 2] // {no}");
+    CHECK(str(R"("\" \\ \/ \b \f \n \r \t")") == "\" \\ / \b \f \n \r \t");
+    CHECK_MESSAGE(str("\"gr\xc3\xbc\xc3\x9f\"") == "gr\xc3\xbc\xc3\x9f", "UTF-8 in the text stays as it is");
+}
+
+STAGE(2, "strings with \\u escapes become UTF-8") {
+    CHECK(str(R"("\u0041\u007a")") == "Az");
+    CHECK(str(R"("\u00fc")") == "\xc3\xbc");
+    CHECK(str(R"("\u20AC")") == "\xe2\x82\xac");
+    CHECK_MESSAGE(str(R"("\uD83D\uDE00!")") == "\xf0\x9f\x98\x80!", "two halves make one character of 4 bytes");
+    CHECK(str(R"("a\u0000b")") == std::string("a\0b", 3));
+}
+
+STAGE(2, "broken strings are refused") {
+    for (const std::string text : {R"(")", R"("abc)", R"("\")", R"("\x41")", R"("\u12")", R"("\u12G4")", R"("\uD83D")", R"("\uD83Dx")", R"("\uD83D\n")", R"("\uD83D\u0041")", R"("\uDE00")", "\"a\nb\"", "\"\t\"", "'a'"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse(text), json::ParseError);
+    }
+}
+
+STAGE(3, "arrays and objects") {
+    CHECK(parse("[]") == Value(Array{}));
+    CHECK(parse("{ }") == Value(Object{}));
+    CHECK(parse("[1, [true, null] ,\"x\"]") == Value(Array{1, Array{true, nullptr}, "x"}));
+    CHECK(parse(R"( { "a" : 1 , "b":{"c":[]} } )") == Value(Object{{"a", 1}, {"b", Object{{"c", Array{}}}}}));
+    const Value v = parse(R"({"z":1,"a":2,"m":3})");
+    REQUIRE(v.is_object());
+    REQUIRE(v.as_object().size() == 3);
+    CHECK_MESSAGE(v.as_object()[0].key == "z", "members stay in the order of the text");
+}
+
+STAGE(3, "broken arrays and objects are refused") {
+    for (const std::string text : {"[", "]", "[1", "[1,", "[1,]", "[,1]", "[1 2]", "[1}", "{", "{1:2}", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{\"a\":1 \"b\":2}", "{\"a\" 1}", "{a:1}", "[[]", "{\"a\":1,\"a\":2}"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse(text), json::ParseError);
+    }
+}
+
+STAGE(4, "errors say where") {
+    CHECK(error_at("") == "1:1");
+    CHECK(error_at("[1,\n 2,\n x]") == "3:2");
+    CHECK_MESSAGE(error_at("{\"a\": 1") == "1:8", "the text stops, so the error is right behind it");
+    CHECK_MESSAGE(error_at("[true, falze]") == "1:11", "f, a and l were fine");
+    CHECK(error_at("[1.x]") == "1:4");
+    CHECK(error_at("01") == "1:2");
+    CHECK(error_at("[1 2]") == "1:4");
+    CHECK(error_at("\n\n\"a\\qb\"") == "3:4");
+    CHECK(error_at("\"\\u00z0\"") == "1:6");
+    CHECK_MESSAGE(error_at("\"ab\\uD83D\"") == "1:4", "half a pair: the position of its backslash");
+    CHECK_MESSAGE(error_at("{\"a\":1,\n \"a\":2}") == "2:2", "a repeated key: the position of its opening quote");
+    CHECK_MESSAGE(error_at("[1e999]") == "1:2", "too large for a double: the position of the number");
+}
+
+STAGE(4, "errors for nesting that is too deep") {
+    CHECK(error_at("[[[]]]", 3) == "ok");
+    CHECK(error_at("[[[]]]", 2) == "1:3");
+    CHECK(error_at("[{\"a\":[]}]", 2) == "1:7");
+    CHECK_MESSAGE(error_at("[[],[],[],[]]", 2) == "ok", "these are next to each other, not inside each other");
+    CHECK_MESSAGE(error_at(std::string(1'000'000, '[')) == "1:101", "somebody sends a million brackets");
+}
+
+STAGE(5, "writing on one line") {
+    CHECK(json::write(Value()) == "null");
+    CHECK(json::write(true) == "true");
+    CHECK(json::write(42) == "42");
+    CHECK(json::write(-0.5) == "-0.5");
+    CHECK_MESSAGE(json::write(0.1) == "0.1", "as short as possible");
+    CHECK(json::write(Array{}) == "[]");
+    CHECK(json::write(Object{}) == "{}");
+    CHECK(json::write(Object{{"a", Array{1, "x", nullptr}}, {"b", Object{{"c", false}}}}) == R"({"a":[1,"x",null],"b":{"c":false}})");
+    CHECK(json::write("a\"b\\c/\n\r\t\b\f\x01\x1f") == R"("a\"b\\c/\n\r\t\b\f\u0001\u001f")");
+    CHECK(json::write("\xc3\xbc") == "\"\xc3\xbc\"");
+    CHECK(json::write(Object{{"a\nb", 1}}) == R"({"a\nb":1})");
+}
+
+STAGE(5, "writing with an indent") {
+    const Value v = Object{{"name", "Ada"}, {"tags", Array{1, 2}}, {"none", Array{}}, {"nothing", Object{}}};
+    CHECK(json::write(v, 2) == R"({
+  "name": "Ada",
+  "tags": [
+    1,
+    2
+  ],
+  "none": [],
+  "nothing": {}
+})");
+}
+
+STAGE(5, "writing numbers loses nothing") {
+    for (double d : {0.1 + 0.2, 1.0 / 3, 1e300, 5e-324, 123456789012345680.0, -2.2250738585072014e-308}) CHECK(number(json::write(d)) == d);
+}
+
+STAGE(6, "finding values with a JSON Pointer") {
+    const Value v = parse(R"({"users":[{"name":"Ada"},{"name":"Bob"}],"":1,"a/b":2,"m~n":3,"~1":4,"0":5})");
+    REQUIRE(json::find(v, "") == &v);
+    auto show = [&](const char* pointer) {
+        const Value* found = json::find(v, pointer);
+        return found ? json::write(*found) : "nothing";
+    };
+    CHECK(show("/users/1/name") == "\"Bob\"");
+    CHECK(show("/users/0") == R"({"name":"Ada"})");
+    CHECK(show("/") == "1");
+    CHECK(show("/a~1b") == "2");
+    CHECK(show("/m~0n") == "3");
+    CHECK_MESSAGE(show("/~01") == "4", "~01 is the key \"~1\": first ~0 becomes ~, and the 1 is just a 1");
+    CHECK(show("/0") == "5");
+    for (const char* nowhere : {"users", "/users/2", "/users/00", "/users/-1", "/users/x", "/users/", "/users/1/name/x", "/nobody", "/m~n", "/a~"}) CHECK_MESSAGE(show(nowhere) == "nothing", "the pointer was: " << nowhere);
+}
+
+STAGE(7, "random documents survive writing and parsing") {
+    std::uint64_t state = 1;
+    auto random = [&state](std::uint64_t n) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return (state >> 33) % n;
+    };
+    auto text = [&] {
+        std::string s;
+        for (auto n = random(6); n > 0; --n) s += std::vector<std::string>{"a", "\"", "\\", "\n", "\xc3\xbc", "\x01", "/", "\xf0\x9f\x98\x80"}[random(8)];
+        return s;
+    };
+    auto make = [&](auto& self, int depth) -> Value {
+        switch (random(depth > 4 ? 4 : 6)) {
+            case 0: return nullptr;
+            case 1: return random(2) == 0;
+            case 2: return (static_cast<double>(random(1'000'000)) - 500'000) / static_cast<double>(1 + random(1000));
+            case 3: return text();
+            case 4: {
+                Array a;
+                for (auto n = random(4); n > 0; --n) a.push_back(self(self, depth + 1));
+                return a;
+            }
+            default: {
+                Object o;
+                for (auto n = random(4); n > 0; --n) o.push_back({text() + std::to_string(n), self(self, depth + 1)});
+                return o;
+            }
+        }
+    };
+    for (int i = 0; i < 1000; ++i) {
+        const Value v = make(make, 0);
+        const std::string compact = json::write(v), pretty = json::write(v, 3);
+        CAPTURE(compact);
+        REQUIRE(parse(compact) == v);
+        REQUIRE(parse(pretty) == v);
+    }
+}
+
+STAGE(7, "damaged texts give an error, never a crash") {
+    const std::string good = R"({"id": 17, "ok": [true, false, null], "text": "a\u00fc\uD83D\uDE00\n", "n": [-1.5e-3, {}], "deep": [[[["x"]]]]})";
+    REQUIRE(error_at(good) == "ok");
+    for (std::size_t length = 0; length < good.size(); ++length) {
+        CAPTURE(length);
+        const std::string where = error_at(good.substr(0, length));
+        REQUIRE_MESSAGE(where != "ok", "this text was cut off: " << good.substr(0, length));
+        if (length < 55 || length > 65)  // in between is the pair, where the backslash counts
+            REQUIRE_MESSAGE(where == "1:" + std::to_string(length + 1), "a text that was cut off after " << length << " bytes");
+    }
+    const char raw[] = "\0\x01\x7f\xff \"\\{}[]:,u0-.eE\n";
+    const std::string bytes(raw, sizeof raw - 1);  // it begins with a zero byte
+    int refused = 0;
+    for (std::size_t i = 0; i < good.size(); ++i)
+        for (char c : bytes) {
+            std::string text = good;
+            text[i] = c;
+            refused += error_at(text) != "ok";
+            text = good;
+            text.insert(i, 1, c);
+            refused += error_at(text) != "ok";
+        }
+    CHECK(refused > 2000);
+}
+-- exercises/36_capstones/01_json_parser/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/02_mini_redis/mini_redis.hpp --
+// mini_redis: Capstone: a Redis of your own
+//
+// Redis is a server that keeps data structures in memory. Nearly every large
+// website uses it for caching, counters and queues. It handles 100 000 requests
+// per second in ONE thread, with an event loop: ask the system which sockets have
+// something to do, serve those, repeat. No locks, no races.
+//
+// Clients talk to it in a simple language, RESP. A request is an array of texts,
+// each with its length in front, so they may contain anything:
+//
+//     *2\r\n$3\r\nGET\r\n$4\r\nname\r\n           GET name
+//
+//     +OK\r\n              simple text             -ERR what\r\n   an error
+//     :42\r\n              a number                $3\r\nada\r\n   a text
+//     $-1\r\n              nothing ("nil")         *2\r\n...       an array of replies
+//
+// TCP is a stream: a request may arrive in pieces, or ten at once. If you
+// build this well, the real `redis-cli` can talk to your server.
+//
+// YOUR TASK, in stages. The boring socket parts are in net.hpp.
+//
+//   1. parse_request: take one complete request from the front of `buffer` and
+//      remove it. nullopt if it isn't complete yet (then change nothing).
+//      Throw ProtocolError for anything malformed: wrong first character, a length
+//      that isn't a number, more than max_arguments or max_length, no \r\n where
+//      it belongs. Notice it as early as possible, don't wait for more data.
+//   2. Database::run for PING [text], ECHO, SET, GET, DEL k..., EXISTS k... and
+//      INCR. Command names work in any case. The replies are described there.
+//   3. Expiry: SET k v PX ms, EXPIRE k seconds, TTL k. `now` is a parameter.
+//      An expired key is gone for every command. sweep(now) also frees
+//      keys that nobody asks for. A plain SET removes the expiry; INCR keeps it.
+//   4. Lists: LPUSH, RPUSH, LPOP, LLEN, LRANGE. Negative indexes count
+//      from the end. A list that becomes empty is deleted. Commands for the wrong type
+//      give the WRONGTYPE error and change nothing.
+//   5. Session: MULTI, EXEC and DISCARD. After MULTI, commands are only
+//      queued, and EXEC runs them all, with nobody in between.
+//   6. Server::run: the event loop with poll(). Many clients, requests in pieces,
+//      many requests at once ("pipelining"), answers larger than what the
+//      socket takes at once, clients that vanish. After a ProtocolError send
+//      "-ERR Protocol error\r\n" and close that connection. stop() may be called from
+//      another thread and ends run().
+//
+// Check it:  ./cppling check mini_redis
+// Stuck?     ./cppling hint mini_redis
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "net.hpp"
+
+using Request = std::vector<std::string>;  // {"SET", "name", "ada"}
+using Millis = std::int64_t;
+
+struct ProtocolError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+inline constexpr std::int64_t max_arguments = 1024;
+inline constexpr std::int64_t max_length = 1024 * 1024;
+inline constexpr std::int64_t max_expiry = 1'000'000'000'000;  // for EXPIRE and PX, so that nothing overflows
+
+// Helpers that write replies. All commands return such a text.
+namespace reply {
+inline std::string simple(std::string_view text) { return "+" + std::string(text) + "\r\n"; }
+inline std::string error(std::string_view text) { return "-" + std::string(text) + "\r\n"; }
+inline std::string number(std::int64_t n) { return ":" + std::to_string(n) + "\r\n"; }
+inline std::string bulk(std::string_view text) { return "$" + std::to_string(text.size()) + "\r\n" + std::string(text) + "\r\n"; }
+inline std::string nil() { return "$-1\r\n"; }
+// The items are finished replies.
+inline std::string array(const std::vector<std::string>& items) {
+    std::string out = "*" + std::to_string(items.size()) + "\r\n";
+    for (const auto& item : items) out += item;
+    return out;
+}
+}  // namespace reply
+
+// A whole text as a number, or nothing: "12" and "-3", but not "1x", " 1" or "".
+inline std::optional<std::int64_t> to_number(std::string_view text) {
+    std::int64_t n = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), n);
+    if (error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
+    return n;
+}
+
+inline std::string upper(std::string text) {
+    for (char& c : text)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return text;
+}
+
+inline std::optional<Request> parse_request(std::string& buffer) {
+    // TODO
+    return std::nullopt;
+}
+
+class Database {
+public:
+    // The errors, word for word:
+    //   ERR unknown command 'foo'                       (as the client wrote it)
+    //   ERR wrong number of arguments for 'get' command (in lower case)
+    //   ERR value is not an integer or out of range     (also if INCR would overflow)
+    //   ERR syntax error                                (SET with unknown options)
+    //   ERR invalid expire time                         (PX with a number <= 0, or EXPIRE
+    //                                                    or PX with more than max_expiry)
+    //   WRONGTYPE Operation against a key holding the wrong kind of value
+    //
+    // The replies:
+    //   PING          +PONG, or the given text as bulk
+    //   ECHO t        t as bulk
+    //   SET k v       +OK
+    //   GET k         the value as bulk, or nil
+    //   DEL k...      how many existed        EXISTS k...  how many exist
+    //   INCR k        the new number; a missing key counts as 0
+    //   EXPIRE k s    1, or 0 if there's no such key. s <= 0 deletes it at once
+    //   TTL k         -2: no such key, -1: no expiry, else the seconds, rounded up
+    //   LPUSH k v...  the new length (LPUSH k a b gives b, a)      RPUSH the same
+    //   LPOP k        the first item as bulk, or nil               LLEN k
+    //   LRANGE k a b  an array of the items a to b, both included, cut to what exists
+    std::string run(const Request& request, Millis now) {
+        // TODO: a table from command name to function and number of arguments
+        // is easier to extend than a long chain of ifs.
+        return reply::error("ERR unknown command '" + request.at(0) + "'");
+    }
+
+    // Deletes all expired keys.
+    void sweep(Millis now) {
+        // TODO
+    }
+
+    // How many keys take up memory, including expired ones that weren't freed yet.
+    std::size_t size() const {
+        // TODO
+        return 0;
+    }
+};
+
+// What the server knows about one client.
+class Session {
+public:
+    explicit Session(Database& db) : db_(db) {}
+
+    // MULTI -> +OK, then every command -> +QUEUED. EXEC -> array of all replies.
+    // DISCARD -> +OK and forgets the queue. All three are case-insensitive.
+    // Errors: ERR MULTI calls can not be nested (the queue goes on after it),
+    //         ERR EXEC without MULTI, ERR DISCARD without MULTI
+    std::string run(const Request& request, Millis now) {
+        // TODO
+        return db_.run(request, now);
+    }
+
+private:
+    Database& db_;
+};
+
+class Server {
+public:
+    explicit Server(std::function<Millis()> clock) : clock_(std::move(clock)), listener_(net::listen_local()) {}
+
+    std::uint16_t port() const { return net::local_port(listener_); }
+
+    // Serves clients until stop() is called. Only one thread calls this.
+    void run() {
+        // TODO. Each round: build a vector of pollfd (the wakeup, the listener,
+        // every client), call ::poll without a time limit, then look at `revents`.
+    }
+
+    // May be called from any thread.
+    void stop() {
+        stopped_ = true;
+        wakeup_.notify();
+    }
+
+private:
+    std::function<Millis()> clock_;
+    net::Fd listener_;
+    net::Wakeup wakeup_;
+    std::atomic<bool> stopped_ = false;
+    Database db_;
+};
+-- exercises/36_capstones/02_mini_redis/mini_redis_test.cpp --
+#include "mini_redis.hpp"
+
+#include <sys/time.h>
+
+#include <atomic>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+std::string encode(const Request& request) {
+    std::vector<std::string> items;
+    for (const auto& r : request) items.push_back(reply::bulk(r));
+    return reply::array(items);
+}
+
+Request words(const std::string& line) {
+    std::istringstream in(line);
+    Request out;
+    for (std::string w; in >> w;) out.push_back(w);
+    return out;
+}
+
+// Replies are easier to read with "|" for line breaks.
+std::string show(std::string text) {
+    for (std::size_t at; (at = text.find("\r\n")) != std::string::npos;) text.replace(at, 2, "|");
+    return text;
+}
+
+std::string show(const std::optional<Request>& request) {
+    if (!request) return "incomplete";
+    std::string out;
+    for (const auto& r : *request) out += "[" + show(r) + "]";
+    return out;
+}
+
+struct Db {
+    Database db;
+    Millis now = 1'000'000;
+    std::string operator()(const std::string& line) { return show(db.run(words(line), now)); }
+};
+
+// Runs a server in a thread, and stops it at the end of the test.
+struct Running {
+    std::atomic<Millis> now = 1000;
+    Server server{[this] { return now.load(); }};
+    std::thread thread{[this] { server.run(); }};
+    ~Running() {
+        server.stop();
+        thread.join();
+    }
+};
+
+struct Client {
+    net::Fd socket;
+    explicit Client(const Running& r) : socket(::socket(AF_INET, SOCK_STREAM, 0)) {
+        const timeval limit{3, 0};  // no answer after 3 seconds means there is none
+        ::setsockopt(socket.get(), SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(r.server.port());
+        REQUIRE(::connect(socket.get(), reinterpret_cast<sockaddr*>(&address), sizeof address) == 0);
+    }
+    void send(std::string text) {
+        while (!text.empty())
+            if (net::write_some(socket, text) == net::Io::closed) return;
+    }
+    // Reads exactly so many bytes, or fewer if the server closes or stays silent.
+    std::string receive(std::size_t size) {
+        std::string out;
+        while (out.size() < size) {
+            char chunk[4096];
+            const auto n = ::recv(socket.get(), chunk, std::min(sizeof chunk, size - out.size()), 0);
+            if (n <= 0) break;
+            out.append(chunk, static_cast<std::size_t>(n));
+        }
+        return out;
+    }
+    bool closed_by_server() {
+        char c;
+        return ::recv(socket.get(), &c, 1, 0) == 0;
+    }
+    std::string ask(const std::string& line, const std::string& expected) {
+        send(encode(words(line)));
+        return receive(expected.size());
+    }
+};
+
+}  // namespace
+
+STAGE(1, "requests are read from the stream") {
+    std::string buffer = encode({"SET", "name", "ada"});
+    CHECK(show(parse_request(buffer)) == "[SET][name][ada]");
+    CHECK_MESSAGE(buffer.empty(), "the request should be removed from the buffer");
+    CHECK(show(parse_request(buffer)) == "incomplete");
+    buffer = encode({"PING"}) + encode({"GET", "a"}) + "*1\r\n$4";
+    CHECK(show(parse_request(buffer)) == "[PING]");
+    CHECK(show(parse_request(buffer)) == "[GET][a]");
+    CHECK(show(parse_request(buffer)) == "incomplete");
+    CHECK_MESSAGE(buffer == "*1\r\n$4", "an incomplete request stays in the buffer");
+    buffer = encode({"SET", "", "a\r\nb*$"});
+    CHECK_MESSAGE(show(parse_request(buffer)) == "[SET][][a|b*$]", "texts may be empty or contain line breaks");
+}
+
+STAGE(1, "a request that arrives byte by byte") {
+    const std::string whole = encode({"SET", "key", "some value"});
+    std::string buffer;
+    for (std::size_t i = 0; i < whole.size(); ++i) {
+        CAPTURE(i);
+        CHECK(show(parse_request(buffer)) == "incomplete");
+        CHECK(buffer.size() == i);
+        buffer += whole[i];
+    }
+    CHECK(show(parse_request(buffer)) == "[SET][key][some value]");
+}
+
+STAGE(1, "malformed requests are noticed at once") {
+    for (std::string text : {"GET a\r\n", "*x\r\n", "*0\r\n", "*-1\r\n", "*2000\r\n", "*1\r\nPING", "*1\r\n$x\r\n", "*1\r\n$-1\r\n", "*1\r\n$99999999\r\n", "*1\r\n$4\r\nPINGxx", "*1\r\n$4\r\nPINGx",
+                             "*11111111111111111111111111111111111111111111"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse_request(text), ProtocolError);
+    }
+}
+
+STAGE(2, "the first commands") {
+    Db db;
+    CHECK(db("PING") == "+PONG|");
+    CHECK(db("ping hello") == "$5|hello|");
+    CHECK(db("ECHO x") == "$1|x|");
+    CHECK(db("GET name") == "$-1|");
+    CHECK(db("SET name ada") == "+OK|");
+    CHECK(db("get name") == "$3|ada|");
+    CHECK(db("SeT name grace") == "+OK|");
+    CHECK(db("GET name") == "$5|grace|");
+    CHECK_MESSAGE(db("GET NAME") == "$-1|", "keys are case-sensitive, only commands aren't");
+    CHECK(db("SET other 1") == "+OK|");
+    CHECK(db("EXISTS name other nobody name") == ":3|");
+    CHECK(db("DEL name nobody other name") == ":2|");
+    CHECK(db("EXISTS name") == ":0|");
+}
+
+STAGE(2, "counting") {
+    Db db;
+    CHECK(db("INCR n") == ":1|");
+    CHECK(db("INCR n") == ":2|");
+    CHECK(db("GET n") == "$1|2|");
+    db("SET n -5");
+    CHECK(db("INCR n") == ":-4|");
+    db("SET n 9223372036854775807");
+    CHECK(db("INCR n") == "-ERR value is not an integer or out of range|");
+    CHECK(db("GET n") == "$19|9223372036854775807|");
+    db("SET n 12x");
+    CHECK(db("INCR n") == "-ERR value is not an integer or out of range|");
+}
+
+STAGE(2, "mistakes of the client") {
+    Db db;
+    CHECK(db("Fly away") == "-ERR unknown command 'Fly'|");
+    CHECK(db("GET") == "-ERR wrong number of arguments for 'get' command|");
+    CHECK(db("Get a b") == "-ERR wrong number of arguments for 'get' command|");
+    CHECK(db("SET a") == "-ERR wrong number of arguments for 'set' command|");
+    CHECK(db("DEL") == "-ERR wrong number of arguments for 'del' command|");
+    CHECK(db("PING a b") == "-ERR wrong number of arguments for 'ping' command|");
+    CHECK(db("SET a b c") == "-ERR syntax error|");
+    CHECK(db("GET a") == "$-1|");
+}
+
+STAGE(3, "keys that expire") {
+    Db db;
+    CHECK(db("TTL k") == ":-2|");
+    db("SET k v");
+    CHECK(db("TTL k") == ":-1|");
+    CHECK(db("EXPIRE k 10") == ":1|");
+    CHECK(db("TTL k") == ":10|");
+    db.now += 1;
+    CHECK_MESSAGE(db("TTL k") == ":10|", "9.999 seconds are rounded up");
+    db.now += 9998;
+    CHECK(db("GET k") == "$1|v|");
+    CHECK(db("TTL k") == ":1|");
+    db.now += 1;
+    CHECK_MESSAGE(db("GET k") == "$-1|", "exactly 10 seconds are over");
+    CHECK(db("TTL k") == ":-2|");
+    CHECK(db("EXPIRE k 10") == ":0|");
+    db("SET k v");
+    CHECK(db("EXPIRE k 0") == ":1|");
+    CHECK(db("EXISTS k") == ":0|");
+    db("SET k v");
+    CHECK_MESSAGE(db("EXPIRE k 9223372036854775807") == "-ERR invalid expire time|", "more than max_expiry");
+    CHECK(db("EXPIRE k x") == "-ERR value is not an integer or out of range|");
+}
+
+STAGE(3, "SET with an expiry") {
+    Db db;
+    CHECK(db("SET k 5 px 1500") == "+OK|");
+    CHECK(db("TTL k") == ":2|");
+    CHECK(db("INCR k") == ":6|");
+    CHECK_MESSAGE(db("TTL k") == ":2|", "INCR changes the value, not the expiry");
+    db.now += 1500;
+    CHECK(db("EXISTS k") == ":0|");
+    CHECK_MESSAGE(db("DEL k") == ":0|", "an expired key can't be deleted, it's gone");
+    CHECK(db("INCR k") == ":1|");
+    CHECK_MESSAGE(db("TTL k") == ":-1|", "this is a new key, it has no expiry");
+    db("SET k v PX 100");
+    db("SET k w");
+    CHECK_MESSAGE(db("TTL k") == ":-1|", "a plain SET removes the expiry");
+    CHECK(db("SET k v PX 0") == "-ERR invalid expire time|");
+    CHECK(db("SET k v PX 9223372036854775807") == "-ERR invalid expire time|");
+    CHECK(db("SET k v PX abc") == "-ERR value is not an integer or out of range|");
+    CHECK(db("SET k v PX") == "-ERR syntax error|");
+    CHECK(db("SET k v XX 10") == "-ERR syntax error|");
+    CHECK(db("GET k") == "$1|w|");
+}
+
+STAGE(3, "sweeping frees memory") {
+    Db db;
+    for (int i = 0; i < 100; ++i) db("SET k" + std::to_string(i) + " v PX " + std::to_string(i + 1));
+    db("SET forever v");
+    CHECK(db.db.size() == 101);
+    db.db.sweep(db.now + 60);
+    CHECK_MESSAGE(db.db.size() == 41, "60 keys have expired");
+}
+
+STAGE(4, "lists") {
+    Db db;
+    CHECK(db("RPUSH l a b") == ":2|");
+    CHECK(db("LPUSH l c d") == ":4|");
+    CHECK(db("LRANGE l 0 -1") == "*4|$1|d|$1|c|$1|a|$1|b|");
+    CHECK(db("LRANGE l 1 2") == "*2|$1|c|$1|a|");
+    CHECK(db("LRANGE l -2 100") == "*2|$1|a|$1|b|");
+    CHECK(db("LRANGE l -100 0") == "*1|$1|d|");
+    CHECK(db("LRANGE l 3 1") == "*0|");
+    CHECK(db("LRANGE l 0 -100") == "*0|");
+    CHECK(db("LRANGE nobody 0 -1") == "*0|");
+    CHECK(db("LRANGE l x 1") == "-ERR value is not an integer or out of range|");
+    CHECK(db("LLEN l") == ":4|");
+    CHECK(db("LLEN nobody") == ":0|");
+    CHECK(db("LPOP l") == "$1|d|");
+    for (int i = 0; i < 3; ++i) db("LPOP l");
+    CHECK(db("LPOP l") == "$-1|");
+    CHECK_MESSAGE(db("EXISTS l") == ":0|", "a list without items is deleted");
+    CHECK(db("EXISTS nobody") == ":0|");
+}
+
+STAGE(4, "a key has one type") {
+    Db db;
+    const std::string wrong = "-WRONGTYPE Operation against a key holding the wrong kind of value|";
+    db("SET s x");
+    db("RPUSH l x");
+    for (const std::string line : {"GET l", "INCR l", "RPUSH s a", "LPOP s", "LLEN s", "LRANGE s 0 1"}) CHECK_MESSAGE(db(line) == wrong, "the command was " << line);
+    CHECK(db("GET s") == "$1|x|");
+    CHECK_MESSAGE(db("SET l now-a-string") == "+OK|", "SET replaces anything");
+    CHECK(db("DEL l") == ":1|");
+    db("RPUSH l x");
+    CHECK(db("EXPIRE l 1") == ":1|");
+    db.now += 1000;
+    CHECK(db("RPUSH l y") == ":1|");
+}
+
+STAGE(5, "transactions") {
+    Database db;
+    Session a(db), b(db);
+    auto on = [](Session& s, const std::string& line) { return show(s.run(words(line), 0)); };
+    CHECK(on(a, "EXEC") == "-ERR EXEC without MULTI|");
+    CHECK(on(a, "DISCARD") == "-ERR DISCARD without MULTI|");
+    CHECK(on(a, "SET n 1") == "+OK|");
+    CHECK(on(a, "multi") == "+OK|");
+    CHECK(on(a, "INCR n") == "+QUEUED|");
+    CHECK(on(a, "MULTI") == "-ERR MULTI calls can not be nested|");
+    CHECK(on(a, "LPOP n") == "+QUEUED|");
+    CHECK(on(a, "INCR n") == "+QUEUED|");
+    CHECK_MESSAGE(on(b, "GET n") == "$1|1|", "nothing has happened yet, and the other client isn't in the transaction");
+    CHECK_MESSAGE(on(a, "exec") == "*3|:2|-WRONGTYPE Operation against a key holding the wrong kind of value|:3|", "a failed command doesn't stop the others");
+    CHECK(on(a, "GET n") == "$1|3|");
+    on(a, "MULTI");
+    on(a, "SET n 100");
+    CHECK(on(a, "DISCARD") == "+OK|");
+    CHECK(on(a, "GET n") == "$1|3|");
+    on(a, "MULTI");
+    CHECK(on(a, "EXEC") == "*0|");
+}
+
+STAGE(6, "the server answers over TCP") {
+    Running r;
+    Client a(r), b(r);
+    CHECK(a.ask("PING", "+PONG\r\n") == "+PONG\r\n");
+    CHECK(a.ask("SET k v PX 500", "+OK\r\n") == "+OK\r\n");
+    CHECK_MESSAGE(b.ask("GET k", "$1\r\nv\r\n") == "$1\r\nv\r\n", "all clients share the same data");
+    r.now += 500;
+    CHECK_MESSAGE(b.ask("GET k", "$-1\r\n") == "$-1\r\n", "the server should use the clock it was given");
+    CHECK(a.ask("MULTI", "+OK\r\n") == "+OK\r\n");
+    CHECK_MESSAGE(b.ask("PING", "+PONG\r\n") == "+PONG\r\n", "client a is in a transaction, client b isn't");
+}
+
+STAGE(6, "requests come in pieces, or many at once") {
+    Running r;
+    Client slow(r), fast(r);
+    const std::string request = encode({"ECHO", "hello"});
+    slow.send(request.substr(0, 9));
+    CHECK_MESSAGE(fast.ask("PING", "+PONG\r\n") == "+PONG\r\n", "one client that is slow must not block the others");
+    slow.send(request.substr(9));
+    CHECK(slow.receive(11) == "$5\r\nhello\r\n");
+    std::string many, expected;
+    for (int i = 1; i <= 1000; ++i) {
+        many += encode({"INCR", "n"});
+        expected += reply::number(i);
+    }
+    fast.send(many);
+    CHECK_MESSAGE((fast.receive(expected.size()) == expected), "1000 requests in one go should give 1000 answers in the right order");
+}
+
+STAGE(6, "answers that are larger than the socket's buffer") {
+    Running r;
+    Client a(r), b(r);
+    const std::string big(1'000'000, 'x');
+    a.send(encode({"SET", "big", big}));
+    CHECK(a.receive(5) == "+OK\r\n");
+    std::string requests;
+    for (int i = 0; i < 20; ++i) requests += encode({"GET", "big"});
+    a.send(requests);  // 20 MB of answers, which nobody reads yet
+    CHECK_MESSAGE(b.ask("PING", "+PONG\r\n") == "+PONG\r\n", "a client that doesn't read its answers must not block the others");
+    const std::string answer = reply::bulk(big);
+    bool good = true;
+    for (int i = 0; i < 20 && good; ++i) good = a.receive(answer.size()) == answer;
+    CHECK_MESSAGE(good, "all 20 answers should arrive completely");
+}
+
+STAGE(6, "clients that leave or talk nonsense") {
+    Running r;
+    Client good(r);
+    {
+        Client vanishes(r);
+        vanishes.send("*2\r\n$3\r\nGE");
+    }
+    Client nonsense(r);
+    nonsense.send(encode({"PING"}) + "GET / HTTP/1.1\r\n\r\n");
+    CHECK(nonsense.receive(28) == "+PONG\r\n-ERR Protocol error\r\n");
+    CHECK_MESSAGE(nonsense.closed_by_server(), "after a protocol error the server should close the connection");
+    CHECK(good.ask("PING", "+PONG\r\n") == "+PONG\r\n");
+}
+
+STAGE(6, "50 clients count together") {
+    Running r;
+    std::vector<std::thread> threads;
+    std::atomic<int> answers = 0;
+    std::vector<Client> clients;
+    for (int i = 0; i < 50; ++i) clients.emplace_back(r);
+    for (auto& client : clients)
+        threads.emplace_back([&] {
+            for (int n = 0; n < 20; ++n) {
+                client.send(encode({"INCR", "total"}));
+                std::string line;
+                while (!line.ends_with("\r\n")) {
+                    const std::string c = client.receive(1);
+                    if (c.empty()) return;
+                    line += c;
+                }
+                ++answers;
+            }
+        });
+    for (auto& t : threads) t.join();
+    CHECK(answers == 1000);
+    CHECK(clients[0].ask("GET total", "$4\r\n1000\r\n") == "$4\r\n1000\r\n");
+}
+-- exercises/36_capstones/02_mini_redis/net.hpp --
+// The boring parts of sockets. You don't edit this file, but do read it.
+#pragma once
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace net {
+
+[[noreturn]] inline void fail(const char* what) { throw std::system_error(errno, std::generic_category(), what); }
+
+// Owns a file descriptor and closes it.
+class Fd {
+public:
+    Fd() = default;
+    explicit Fd(int fd) : fd_(fd) {}
+    Fd(Fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+    Fd& operator=(Fd&& other) noexcept {
+        std::swap(fd_, other.fd_);
+        return *this;
+    }
+    ~Fd() {
+        if (fd_ >= 0) ::close(fd_);
+    }
+    int get() const { return fd_; }
+
+private:
+    int fd_ = -1;
+};
+
+// Never wait: if there's nothing to do, the calls below return at once.
+inline void set_nonblocking(int fd) {
+    if (::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK) < 0) fail("fcntl");
+    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+}
+
+// Listens on 127.0.0.1 on a free port. local_port tells which one.
+inline Fd listen_local() {
+    Fd fd(::socket(AF_INET, SOCK_STREAM, 0));
+    if (fd.get() < 0) fail("socket");
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof address) < 0) fail("bind");
+    if (::listen(fd.get(), 128) < 0) fail("listen");
+    set_nonblocking(fd.get());
+    return fd;
+}
+
+inline std::uint16_t local_port(const Fd& fd) {
+    sockaddr_in address{};
+    socklen_t size = sizeof address;
+    if (::getsockname(fd.get(), reinterpret_cast<sockaddr*>(&address), &size) < 0) fail("getsockname");
+    return ntohs(address.sin_port);
+}
+
+// The next waiting client, or nothing.
+inline std::optional<Fd> accept_one(const Fd& listener) {
+    const int fd = ::accept(listener.get(), nullptr, nullptr);
+    if (fd < 0) return std::nullopt;
+    set_nonblocking(fd);
+    return Fd(fd);
+}
+
+enum class Io { ok, again, closed };  // again: nothing possible right now
+
+// Appends what has arrived (at most 16 KB) to `buffer`.
+inline Io read_some(const Fd& fd, std::string& buffer) {
+    char chunk[16384];
+    const auto n = ::recv(fd.get(), chunk, sizeof chunk, 0);
+    if (n > 0) return buffer.append(chunk, static_cast<std::size_t>(n)), Io::ok;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return Io::again;
+    return Io::closed;
+}
+
+// Sends the beginning of `buffer`, as much as fits now, and removes that part.
+inline Io write_some(const Fd& fd, std::string& buffer) {
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_NOSIGNAL;  // no signal if the other side has gone
+#else
+    constexpr int flags = 0;
+#endif
+    if (buffer.empty()) return Io::ok;
+    const auto n = ::send(fd.get(), buffer.data(), buffer.size(), flags);
+    if (n >= 0) return buffer.erase(0, static_cast<std::size_t>(n)), Io::ok;
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return Io::again;
+    return Io::closed;
+}
+
+// Wakes a poll() from another thread: poll on fd() for reading.
+class Wakeup {
+public:
+    Wakeup() {
+        int fds[2];
+        if (::pipe(fds) < 0) fail("pipe");
+        read_ = Fd(fds[0]);
+        write_ = Fd(fds[1]);
+        set_nonblocking(fds[0]);
+        set_nonblocking(fds[1]);
+    }
+    int fd() const { return read_.get(); }
+    void notify() const {
+        [[maybe_unused]] auto n = ::write(write_.get(), "x", 1);
+    }
+
+private:
+    Fd read_, write_;
+};
+
+}  // namespace net
+-- exercises/36_capstones/02_mini_redis/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/03_lsm_store/disk.hpp --
+// A real disk, and a simulated one that can lose power. You don't edit this file.
+#pragma once
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// Files with simple names in one folder. Reading a missing file gives "".
+class Disk {
+public:
+    virtual ~Disk() = default;
+    virtual std::vector<std::string> list() const = 0;  // sorted by name
+    virtual std::size_t size(const std::string& file) const = 0;
+    virtual std::string read(const std::string& file, std::size_t offset, std::size_t length) const = 0;
+    std::string read_all(const std::string& file) const { return read(file, 0, size(file)); }
+
+    // Creates the file if necessary. Fast, but NOT safe: the data waits in the
+    // memory of the operating system. After a power cut all of it, a part of
+    // it, or nothing is there.
+    virtual void append(const std::string& file, std::string_view data) = 0;
+    // Slow. After it returns, everything appended so far is safe.
+    virtual void sync(const std::string& file) = 0;
+    // These happen completely or not at all, and are safe at once.
+    virtual void truncate(const std::string& file, std::size_t size) = 0;
+    virtual void rename(const std::string& from, const std::string& to) = 0;  // replaces `to`
+    virtual void remove(const std::string& file) = 0;                         // missing is fine
+};
+
+struct PowerCut {};  // thrown by SimDisk
+
+class SimDisk : public Disk {
+public:
+    int operations = 0;                  // changes to the disk so far
+    int cut_at = -1;                     // lose power before the operation with this number
+    mutable std::size_t bytes_read = 0;
+
+    std::vector<std::string> list() const override {
+        std::vector<std::string> out;
+        for (const auto& [name, file] : files_) out.push_back(name);
+        return out;
+    }
+    std::size_t size(const std::string& file) const override {
+        auto it = files_.find(file);
+        return it == files_.end() ? 0 : it->second.data.size();
+    }
+    std::string read(const std::string& file, std::size_t offset, std::size_t length) const override {
+        auto it = files_.find(file);
+        if (it == files_.end() || offset > it->second.data.size()) return "";
+        auto out = it->second.data.substr(offset, length);
+        bytes_read += out.size();
+        return out;
+    }
+    void append(const std::string& file, std::string_view data) override {
+        step();
+        files_[file].data += data;
+    }
+    void sync(const std::string& file) override {
+        step();
+        files_[file].safe = files_[file].data.size();
+    }
+    void truncate(const std::string& file, std::size_t size) override {
+        step();
+        auto& f = files_[file];
+        f.data.resize(std::min(size, f.data.size()));
+        f.safe = std::min(f.safe, f.data.size());
+    }
+    void rename(const std::string& from, const std::string& to) override {
+        step();
+        if (!files_.contains(from)) throw std::runtime_error("rename: there is no file " + from);
+        files_[to] = std::exchange(files_[from], {});
+        files_.erase(from);
+    }
+    void remove(const std::string& file) override {
+        step();
+        files_.erase(file);
+    }
+
+    // What is on the disk after the power comes back. Of the data that wasn't
+    // synced, a part survives: keep = 0 nothing, 100 everything.
+    void power_cut(std::size_t keep) {
+        for (auto& [name, file] : files_) {
+            file.data.resize(file.safe + (file.data.size() - file.safe) * keep / 100);
+            file.safe = file.data.size();
+        }
+        cut_at = -1;
+    }
+
+private:
+    struct File {
+        std::string data;
+        std::size_t safe = 0;
+    };
+    std::map<std::string, File> files_;
+
+    void step() {
+        if (operations == cut_at) throw PowerCut{};
+        ++operations;
+    }
+};
+
+class RealDisk : public Disk {
+public:
+    explicit RealDisk(std::filesystem::path folder) : folder_(std::move(folder)) { std::filesystem::create_directories(folder_); }
+
+    std::vector<std::string> list() const override {
+        std::vector<std::string> out;
+        for (const auto& entry : std::filesystem::directory_iterator(folder_)) out.push_back(entry.path().filename().string());
+        std::ranges::sort(out);
+        return out;
+    }
+    std::size_t size(const std::string& file) const override {
+        std::error_code missing;
+        const auto n = std::filesystem::file_size(folder_ / file, missing);
+        return missing ? 0 : static_cast<std::size_t>(n);
+    }
+    std::string read(const std::string& file, std::size_t offset, std::size_t length) const override {
+        std::ifstream in(folder_ / file, std::ios::binary);
+        std::string out(length, '\0');
+        in.seekg(static_cast<std::streamoff>(offset));
+        in.read(out.data(), static_cast<std::streamsize>(length));
+        out.resize(static_cast<std::size_t>(std::max<std::streamsize>(in.gcount(), 0)));
+        return out;
+    }
+    void append(const std::string& file, std::string_view data) override {
+        std::ofstream out(folder_ / file, std::ios::binary | std::ios::app);
+        out << data;
+        if (!out.flush()) throw std::runtime_error("cannot write " + file);
+    }
+    void sync(const std::string& file) override { sync_path(folder_ / file); }
+    void truncate(const std::string& file, std::size_t size) override {
+        std::filesystem::resize_file(folder_ / file, size);
+        sync(file);
+    }
+    void rename(const std::string& from, const std::string& to) override {
+        std::filesystem::rename(folder_ / from, folder_ / to);
+        sync_path(folder_);  // the names in a folder must be synced as well
+    }
+    void remove(const std::string& file) override {
+        std::filesystem::remove(folder_ / file);
+        sync_path(folder_);
+    }
+
+private:
+    std::filesystem::path folder_;
+
+    static void sync_path(const std::filesystem::path& path) {
+        const int fd = ::open(path.c_str(), O_RDONLY);
+        if (fd < 0) return;  // no such file: nothing to make safe
+        const int result = ::fsync(fd);
+        ::close(fd);
+        if (result != 0) throw std::runtime_error("fsync failed for " + path.string());
+    }
+};
+-- exercises/36_capstones/03_lsm_store/lsm_store.hpp --
+// lsm_store: Capstone: a database engine that survives power cuts
+//
+// RocksDB, Cassandra and LevelDB store data in a LOG-STRUCTURED MERGE TREE. The
+// idea: never change a file in place, only write new ones, front to back.
+//
+//     put(k, v) --1--> "wal"  (write-ahead log: append and sync, then it's safe)
+//               --2--> memtable: a sorted map in memory
+//                          |  too large? flush
+//                          v
+//                      table-000003   newest   sorted files that
+//                      table-000002            never change
+//                      table-000001   oldest
+//                          |  too many? compact: merge all into one
+//                          v
+//                      table-000004
+//
+// Reading looks into the memtable, then into the tables from new to old, and takes
+// the first thing it finds. So a deletion must be stored too, as a TOMBSTONE.
+// Otherwise an older table would still show the value.
+//
+// The disk is simulated (disk.hpp): the tests pull the plug before every
+// single operation, and look at what is left. A real disk works as well.
+//
+// YOUR TASK, in stages:
+//
+//   1. encode and decode for records. The format is described there.
+//   2. put, erase and get with the log. When put returns, the data is safe. The
+//      constructor reads the log. A power cut can leave half a record at its
+//      end: cut it off with truncate, or the next record is glued to it.
+//   3. flush: write the memtable as the next table, then remove the log.
+//      Write to "tmp", sync, rename: a table is complete or not there at all.
+//      put and erase flush when the keys and values in the memtable have
+//      memtable_limit bytes or more. An empty memtable makes no table.
+//   4. Large tables: get may not read a whole file. Put an index at the end of
+//      each table: the key and position of every 16th record. Keep only the
+//      index in memory. The format of tables is up to you.
+//   5. compact: merge all tables into one, without old values and without
+//      tombstones, then remove the old ones. Runs after a flush if there are
+//      max_tables or more.
+//   6. scan(from, to): all pairs with from <= key < to, sorted.
+//   7. A power cut at any moment: everything confirmed is there, nothing deleted
+//      comes back. Think about the ORDER in which compact removes files.
+//
+// Check it:  ./cppling check lsm_store
+// Stuck?     ./cppling hint lsm_store
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "disk.hpp"
+
+// A checksum: a changed or missing byte gives another number.
+inline std::uint32_t crc32(std::string_view data) {
+    std::uint32_t crc = 0xFFFFFFFF;
+    for (unsigned char byte : data) {
+        crc ^= byte;
+        for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ (crc & 1 ? 0xEDB88320 : 0);
+    }
+    return ~crc;
+}
+
+// Numbers are stored with 4 bytes, the lowest first.
+inline void put_u32(std::string& out, std::uint32_t n) {
+    for (int i = 0; i < 4; ++i) out += static_cast<char>(n >> (8 * i) & 0xFF);
+}
+inline std::uint32_t get_u32(std::string_view data, std::size_t at) {
+    std::uint32_t n = 0;
+    for (std::size_t i = 0; i < 4; ++i) n |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + i])) << (8 * i);
+    return n;
+}
+
+struct Record {
+    std::string key;
+    std::optional<std::string> value;  // empty: a tombstone
+    bool operator==(const Record&) const = default;
+};
+
+// | crc32 of all that follows | key size | value size | key | value |
+//   4 bytes                     4          4
+// The value size of a tombstone is 0xFFFFFFFF, and it has no value.
+inline std::string encode(const Record& record) {
+    // TODO
+    return "";
+}
+
+// Reads the record at `pos` and moves `pos` behind it. If it is incomplete or
+// damaged: returns nothing and leaves `pos` alone.
+inline std::optional<Record> decode(std::string_view data, std::size_t& pos) {
+    // TODO
+    return std::nullopt;
+}
+
+struct Options {
+    std::size_t memtable_limit = 64 * 1024;  // bytes
+    std::size_t max_tables = 4;
+};
+
+class Store {
+public:
+    // Opens what is on the disk, or starts empty.
+    Store(Disk& disk, Options options) : disk_(disk), options_(options) {
+        // TODO
+    }
+
+    void put(const std::string& key, const std::string& value) {
+        // TODO
+    }
+
+    void erase(const std::string& key) {
+        // TODO
+    }
+
+    std::optional<std::string> get(const std::string& key) const {
+        // TODO
+        return std::nullopt;
+    }
+
+    std::vector<std::pair<std::string, std::string>> scan(const std::string& from, const std::string& to) const {
+        // TODO
+        return {};
+    }
+
+    void flush() {
+        // TODO
+    }
+
+    void compact() {
+        // TODO
+    }
+
+private:
+    Disk& disk_;
+    Options options_;
+};
+-- exercises/36_capstones/03_lsm_store/lsm_store_test.cpp --
+#include "lsm_store.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+constexpr Options huge{.memtable_limit = 1 << 30, .max_tables = 1000};
+
+std::string get(const Store& store, const std::string& key) { return store.get(key).value_or("(nothing)"); }
+
+int tables(const Disk& disk) {
+    return static_cast<int>(std::ranges::count_if(disk.list(), [](const std::string& f) { return f.starts_with("table-"); }));
+}
+
+std::string key(int i) {
+    const std::string n = std::to_string(i);
+    return "key" + std::string(5 - n.size(), '0') + n;
+}
+
+std::string scan(const Store& store, const std::string& from, const std::string& to) {
+    std::string out;
+    for (const auto& [k, v] : store.scan(from, to)) out += k + "=" + v + " ";
+    return out;
+}
+
+}  // namespace
+
+STAGE(1, "records are written and read") {
+    const std::vector<Record> records{{"name", "ada"}, {"", ""}, {"gone", std::nullopt}, {"b\n\0x", std::string("\0\xff", 2)}};
+    std::string data;
+    for (const auto& r : records) data += encode(r);
+    CHECK_MESSAGE(encode({"name", "ada"}).size() == 12 + 4 + 3, "12 bytes in front, then key and value");
+    CHECK(encode({"name", std::nullopt}).size() == 12 + 4);
+    std::size_t pos = 0;
+    for (const auto& r : records) {
+        const auto back = decode(data, pos);
+        REQUIRE_MESSAGE(back.has_value(), "the record with the key '" << r.key << "' can't be read");
+        CHECK(back->key == r.key);
+        CHECK_MESSAGE((back->value == r.value), "an empty value isn't the same as a tombstone");
+    }
+    CHECK(pos == data.size());
+    CHECK_FALSE(decode(data, pos).has_value());
+}
+
+STAGE(1, "damaged records are noticed") {
+    const std::string good = encode({"key", "value"});
+    for (std::size_t n = 0; n < good.size(); ++n) {
+        CAPTURE(n);
+        std::size_t pos = 0;
+        CHECK_FALSE_MESSAGE(decode(good.substr(0, n), pos).has_value(), "only the first bytes are there");
+        for (char bit : {'\x01', '\x80'}) {
+            std::string bad = good;
+            bad[n] = static_cast<char>(bad[n] ^ bit);
+            CHECK_FALSE_MESSAGE(decode(bad, pos).has_value(), "one bit of this byte is wrong");
+        }
+        CHECK_MESSAGE(pos == 0, "the position should stay where it was");
+    }
+}
+
+STAGE(2, "a store that remembers") {
+    SimDisk disk;
+    {
+        Store store(disk, huge);
+        CHECK(get(store, "a") == "(nothing)");
+        store.put("a", "1");
+        store.put("b", "2");
+        store.put("a", "3");
+        store.put("empty", "");
+        store.erase("b");
+        store.erase("never there");
+        CHECK(get(store, "a") == "3");
+        CHECK(get(store, "b") == "(nothing)");
+        CHECK(get(store, "empty") == "");
+    }
+    Store store(disk, huge);
+    CHECK_MESSAGE(get(store, "a") == "3", "after opening it again");
+    CHECK(get(store, "b") == "(nothing)");
+    CHECK(get(store, "empty") == "");
+}
+
+STAGE(2, "what is confirmed survives a power cut") {
+    SimDisk disk;
+    {
+        Store store(disk, huge);
+        store.put("a", "1");
+        store.erase("a");
+        store.put("b", "2");
+    }
+    disk.power_cut(0);
+    Store store(disk, huge);
+    CHECK_MESSAGE(get(store, "b") == "2", "put had returned. Was the log synced?");
+    CHECK(get(store, "a") == "(nothing)");
+}
+
+STAGE(2, "half a record at the end of the log is cut off") {
+    for (std::size_t keep : {10, 50, 90}) {
+        CAPTURE(keep);
+        SimDisk disk;
+        {
+            Store store(disk, huge);
+            store.put("a", "1");
+            disk.cut_at = disk.operations + 1;  // after the append, before the sync
+            CHECK_THROWS_AS(store.put("b", "a value that gets torn into pieces"), PowerCut);
+        }
+        disk.power_cut(keep);
+        {
+            Store store(disk, huge);
+            CHECK(get(store, "a") == "1");
+            CHECK(get(store, "b") == "(nothing)");
+            store.put("c", "3");
+        }
+        Store store(disk, huge);
+        CHECK(get(store, "a") == "1");
+        CHECK_MESSAGE(get(store, "c") == "3", "is it hidden behind the rest of the torn record?");
+    }
+}
+
+STAGE(3, "flushing writes a table") {
+    SimDisk disk;
+    Store store(disk, huge);
+    store.flush();
+    CHECK_MESSAGE(tables(disk) == 0, "there was nothing to write");
+    store.put("b", "old");
+    store.put("a", "1");
+    store.put("c", "3");
+    store.flush();
+    CHECK(tables(disk) == 1);
+    CHECK_MESSAGE(disk.size("wal") == 0, "everything in the log is in the table now");
+    CHECK(get(store, "a") == "1");
+    CHECK(get(store, "bb") == "(nothing)");
+    CHECK(get(store, "") == "(nothing)");
+    CHECK(get(store, "z") == "(nothing)");
+    store.put("b", "new");
+    store.erase("c");
+    CHECK_MESSAGE(get(store, "b") == "new", "the memtable is newer than the table");
+    CHECK(get(store, "c") == "(nothing)");
+    store.flush();
+    CHECK(tables(disk) == 2);
+    CHECK_MESSAGE(get(store, "b") == "new", "the second table is newer than the first");
+    CHECK_MESSAGE(get(store, "c") == "(nothing)", "the first table still has c. The second must say that it's deleted");
+    disk.power_cut(0);
+    Store again(disk, huge);
+    CHECK(get(again, "a") == "1");
+    CHECK(get(again, "b") == "new");
+    CHECK(get(again, "c") == "(nothing)");
+    again.put("b", "newest");
+    again.flush();
+    CHECK_MESSAGE(tables(disk) == 3, "after a restart the numbers should go on, not begin again");
+    CHECK(get(again, "b") == "newest");
+}
+
+STAGE(3, "a full memtable is flushed") {
+    SimDisk disk;
+    Store store(disk, {.memtable_limit = 1000, .max_tables = 1000});
+    for (int i = 0; i < 12; ++i) store.put(key(i), std::string(92, 'x'));  // 8 + 92 = 100 bytes each
+    CHECK_MESSAGE(tables(disk) == 1, "after 10 of the 12 the limit is reached");
+    CHECK(disk.size("wal") > 0);
+    for (int i = 0; i < 12; ++i) CHECK(get(store, key(i)).size() == 92);
+}
+
+STAGE(4, "reading one key reads only a small part of the file") {
+    SimDisk disk;
+    {
+        Store store(disk, huge);
+        for (int i = 0; i < 2000; ++i) store.put(key(i * 2), "value " + std::to_string(i));
+        store.flush();
+    }
+    const auto size = disk.size(disk.list().front());
+    disk.bytes_read = 0;
+    Store store(disk, huge);
+    CHECK_MESSAGE(disk.bytes_read < size / 5, "opening should read only the index, but it read " << disk.bytes_read << " of " << size << " bytes");
+    disk.bytes_read = 0;
+    for (int i = 0; i < 2000; i += 100) CHECK(get(store, key(i * 2)) == "value " + std::to_string(i));
+    CHECK(get(store, key(3999)) == "(nothing)");
+    CHECK(get(store, key(1001)) == "(nothing)");
+    CHECK(get(store, key(3998)) == "value 1999");
+    CHECK(get(store, "a") == "(nothing)");
+    CHECK_MESSAGE(disk.bytes_read / 24 < size / 50, "one read should need about 16 records, but took " << disk.bytes_read / 24 << " of " << size << " bytes");
+}
+
+STAGE(5, "compacting merges all tables") {
+    SimDisk disk;
+    Store store(disk, huge);
+    store.compact();
+    CHECK(tables(disk) == 0);
+    for (int round = 0; round < 10; ++round) {
+        for (int i = 0; i < 50; ++i) store.put(key(i), "round " + std::to_string(round));
+        store.flush();
+    }
+    for (int i = 0; i < 50; i += 2) store.erase(key(i));
+    store.flush();
+    store.put(key(1), "only in the memtable");
+    std::size_t before = 0;
+    for (const auto& f : disk.list()) before += disk.size(f);
+    store.compact();
+    CHECK(tables(disk) == 1);
+    std::size_t after = 0;
+    for (const auto& f : disk.list()) after += disk.size(f);
+    CHECK_MESSAGE(after < before / 10, "25 of 525 records are still needed, but the files shrank only from " << before << " to " << after << " bytes");
+    const Store reopened(disk, huge);
+    for (const Store* s : {&std::as_const(store), &reopened}) {
+        CHECK(get(*s, key(0)) == "(nothing)");
+        CHECK(get(*s, key(1)) == "only in the memtable");
+        CHECK(get(*s, key(3)) == "round 9");
+    }
+    store.put(key(3), "later");
+    store.flush();
+    CHECK_MESSAGE(get(store, key(3)) == "later", "a table written after compacting is newer than the merged one");
+    CHECK(get(Store(disk, huge), key(3)) == "later");
+}
+
+STAGE(5, "if everything is deleted, nothing is left") {
+    SimDisk disk;
+    Store store(disk, huge);
+    for (int i = 0; i < 100; ++i) store.put(key(i), "v");
+    store.flush();
+    for (int i = 0; i < 100; ++i) store.erase(key(i));
+    store.flush();
+    store.compact();
+    std::size_t bytes = 0;
+    for (const auto& f : disk.list()) bytes += disk.size(f);
+    CHECK_MESSAGE(bytes < 50, "there are still " << bytes << " bytes");
+    CHECK(get(store, key(1)) == "(nothing)");
+}
+
+STAGE(5, "compacting happens by itself") {
+    SimDisk disk;
+    Store store(disk, {.memtable_limit = 500, .max_tables = 4});
+    for (int i = 0; i < 2000; ++i) {
+        store.put(key(i % 100), std::to_string(i));
+        REQUIRE_MESSAGE(tables(disk) < 4, "with max_tables = 4, there should be at most 3 after each write");
+    }
+    for (int i = 0; i < 100; ++i) CHECK(get(store, key(i)) == std::to_string(1900 + i));
+}
+
+STAGE(6, "scanning a range") {
+    SimDisk disk;
+    Store store(disk, huge);
+    CHECK(scan(store, "", "z") == "");
+    for (const auto* k : {"a", "c", "e", "g"}) store.put(k, "1");
+    store.flush();
+    store.put("b", "2");
+    store.put("c", "2");
+    store.erase("e");
+    store.flush();
+    store.put("d", "3");
+    store.erase("a");
+    CHECK(scan(store, "", "z") == "b=2 c=2 d=3 g=1 ");
+    CHECK_MESSAGE(scan(store, "b", "d") == "b=2 c=2 ", "the start belongs to it, the end doesn't");
+    CHECK(scan(store, "bb", "cc") == "c=2 ");
+    CHECK(scan(store, "d", "d") == "");
+    CHECK(scan(store, "z", "a") == "");
+    CHECK(scan(store, "g", "zzz") == "g=1 ");
+}
+
+STAGE(6, "scanning a large store") {
+    SimDisk disk;
+    Store store(disk, {.memtable_limit = 3000, .max_tables = 5});
+    std::map<std::string, std::string> model;
+    std::mt19937 random(3);
+    for (int i = 0; i < 3000; ++i) {
+        const auto k = key(static_cast<int>(random() % 500));
+        if (random() % 4 == 0) {
+            store.erase(k);
+            model.erase(k);
+        } else {
+            store.put(k, std::to_string(i));
+            model[k] = std::to_string(i);
+        }
+    }
+    for (int i = 0; i < 50; ++i) {
+        const auto from = key(static_cast<int>(random() % 500)), to = key(static_cast<int>(random() % 500));
+        std::string expected;
+        for (const auto& [k, v] : model)
+            if (k >= from && k < to) expected += k + "=" + v + " ";
+        REQUIRE(scan(store, from, to) == expected);
+    }
+}
+
+STAGE(7, "a power cut at any moment loses nothing and brings nothing back") {
+    // The same work every time, but the power fails at another operation.
+    for (std::size_t keep : {0, 60, 100}) {
+        for (int cut = 0;; ++cut) {
+            CAPTURE(cut);
+            CAPTURE(keep);
+            SimDisk disk;
+            disk.cut_at = cut;
+            const Options options{.memtable_limit = 60, .max_tables = 3};
+            std::map<std::string, std::string> confirmed;
+            std::string open_key;                     // the write that was interrupted
+            std::optional<std::string> open_value;
+            bool was_cut = false;
+            try {
+                Store store(disk, options);
+                for (int i = 0; i < 60; ++i) {
+                    open_key = key(i * 7 % 10);
+                    open_value = i % 3 == 0 ? std::nullopt : std::optional("v" + std::to_string(i));
+                    open_value ? store.put(open_key, *open_value) : store.erase(open_key);
+                    if (open_value) confirmed[open_key] = *open_value;
+                    else confirmed.erase(open_key);
+                }
+            } catch (const PowerCut&) {
+                was_cut = true;
+            }
+            disk.power_cut(keep);
+            // The power may fail during the recovery as well.
+            for (int second = 0; second < 3; ++second) {
+                disk.cut_at = disk.operations + second;
+                try {
+                    Store store(disk, options);
+                } catch (const PowerCut&) {
+                }
+                disk.power_cut(keep);
+            }
+            Store store(disk, options);
+            for (int i = 0; i < 10; ++i) {
+                const auto k = key(i);
+                const auto found = store.get(k);
+                const auto expected = confirmed.contains(k) ? std::optional(confirmed[k]) : std::nullopt;
+                const bool interrupted = was_cut && k == open_key && found == open_value;
+                REQUIRE_MESSAGE((found == expected || interrupted), k << " should be " << expected.value_or("(nothing)") << ", but is " << found.value_or("(nothing)")
+                                                                      << ". Which file was written, renamed or removed right before the cut?");
+            }
+            store.put("after", "x");
+            REQUIRE(get(Store(disk, options), "after") == "x");
+            if (!was_cut) break;
+        }
+    }
+}
+
+STAGE(7, "it works on a real disk too") {
+    const auto folder = std::filesystem::temp_directory_path() / ("cppling-lsm-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(folder);
+    {
+        RealDisk disk(folder);
+        Store store(disk, {.memtable_limit = 300, .max_tables = 3});
+        for (int i = 0; i < 100; ++i) store.put(key(i), std::to_string(i));
+        store.erase(key(5));
+    }
+    {
+        RealDisk disk(folder);
+        Store store(disk, {.memtable_limit = 300, .max_tables = 3});
+        CHECK(get(store, key(99)) == "99");
+        CHECK(get(store, key(5)) == "(nothing)");
+        CHECK(store.scan("", "z").size() == 99);
+    }
+    std::filesystem::remove_all(folder);
+}
+-- exercises/36_capstones/03_lsm_store/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)
+-- exercises/36_capstones/04_job_system/job_system.hpp --
+// job_system: Capstone: a work-stealing job system
+//
+// A game has 16 ms to compute a frame and wants to use all cores for it. A
+// simple thread pool has one queue with one lock, and with many small jobs all
+// threads stand in line at that lock. Modern schedulers (oneTBB, Taskflow, Go,
+// Tokio) give every worker its OWN queue:
+//
+//     worker 0:  steal -> [ a | b | c | d ] <- push, pop      the owner works at
+//     worker 1:  steal -> [ ] <- push, pop                    the "bottom", thieves
+//                                                             take from the "top"
+//
+// A worker with nothing to do steals from a random other one. The owner takes
+// the newest job, whose data is still in its cache. Thieves take the oldest,
+// which is usually the largest piece of work. And they rarely meet.
+//
+// YOUR TASK, in stages. The check runs with the thread sanitizer.
+//
+//   1. StealQueue for one thread: push, pop (newest first), steal (oldest
+//      first). A ring buffer whose indexes only grow. push returns false if it's full.
+//   2. StealQueue with thieves: only the owner calls push and pop, anybody
+//      calls steal, and every item is handed out exactly once. No mutex: use
+//      the atomics that are there. The delicate case is the LAST item, which
+//      owner and thief want at the same time. compare_exchange decides who gets it.
+//   3. submit and wait. Submitted by a worker, a job goes to its own
+//      queue; submitted from outside, or if that queue is full, to a shared
+//      queue with a lock. The destructor finishes ALL jobs, also those that jobs
+//      submit in the meantime. Workers without work must sleep, not spin.
+//   4. Exceptions: a job may throw. wait throws it again, every time.
+//   5. Dependencies: a job starts only after all jobs in `after` are done. If one
+//      of them failed, it doesn't run and fails with the same exception.
+//   6. Waiting inside a job. If every worker waits, nobody works. So a
+//      thread in wait runs other jobs until the one it needs is done.
+//   7. parallel_for: calls f(i) for each i from begin to end - 1, in jobs of at most
+//      `grain` numbers. Returns when all are done, also if one of them threw. Then
+//      it throws the exception.
+//
+// Check it:  ./cppling check job_system
+// Stuck?     ./cppling hint job_system
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+
+// Holds pointers, but doesn't own what they point to.
+template <class T>
+class StealQueue {
+public:
+    // The capacity must be a power of two, so `index & (capacity - 1)` is the slot.
+    explicit StealQueue(std::size_t capacity) : slots_(capacity) {}
+
+    // Only the owner.
+    bool push(T* item) {
+        // TODO
+        return false;
+    }
+
+    // Only the owner. The newest item, or nullptr.
+    T* pop() {
+        // TODO
+        return nullptr;
+    }
+
+    // Anybody. The oldest item, or nullptr if there is none or somebody was faster.
+    T* steal() {
+        // TODO
+        return nullptr;
+    }
+
+private:
+    std::vector<std::atomic<T*>> slots_;
+    // On separate cache lines: thieves write one, the owner writes the other.
+    alignas(64) std::atomic<std::int64_t> top_ = 0;     // the oldest item
+    alignas(64) std::atomic<std::int64_t> bottom_ = 0;  // one behind the newest item
+};
+
+class JobSystem {
+    struct Job;
+
+public:
+    // Refers to a submitted job. May be copied, and may outlive the system.
+    using Handle = std::shared_ptr<Job>;
+
+    explicit JobSystem(unsigned workers) {
+        // TODO
+    }
+
+    ~JobSystem() {
+        // TODO
+    }
+
+    JobSystem(const JobSystem&) = delete;
+    JobSystem& operator=(const JobSystem&) = delete;
+
+    Handle submit(std::function<void()> work, const std::vector<Handle>& after = {}) {
+        // TODO
+        return nullptr;
+    }
+
+    void wait(const Handle& job) {
+        // TODO
+    }
+
+    template <class F>
+    void parallel_for(std::size_t begin, std::size_t end, std::size_t grain, F f) {
+        // TODO
+    }
+
+private:
+    struct Job {
+        std::function<void()> work;
+        // TODO
+    };
+};
+-- exercises/36_capstones/04_job_system/job_system_test.cpp --
+#include "job_system.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <ctime>
+#include <latch>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "stages.hpp"
+
+namespace {
+
+std::string message(JobSystem& jobs, const JobSystem::Handle& handle) {
+    try {
+        jobs.wait(handle);
+        return "no exception";
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+}
+
+}  // namespace
+
+STAGE(1, "a queue with two ends") {
+    std::vector<int> n(20);
+    std::iota(n.begin(), n.end(), 0);
+    auto show = [](int* p) { return p ? *p : -1; };
+    StealQueue<int> q(4);
+    CHECK(q.pop() == nullptr);
+    CHECK(q.steal() == nullptr);
+    for (int i = 1; i <= 4; ++i) CHECK(q.push(&n[static_cast<std::size_t>(i)]));
+    CHECK_FALSE_MESSAGE(q.push(&n[5]), "the capacity is 4");
+    CHECK_MESSAGE(show(q.pop()) == 4, "pop takes the newest");
+    CHECK_MESSAGE(show(q.steal()) == 1, "steal takes the oldest");
+    CHECK(show(q.steal()) == 2);
+    CHECK(show(q.pop()) == 3);
+    CHECK(q.pop() == nullptr);
+    CHECK(q.steal() == nullptr);
+    for (std::size_t i = 0; i < 18; ++i) {
+        CAPTURE(i);
+        CHECK(q.push(&n[i]));
+        CHECK(q.push(&n[i + 1]));
+        CHECK(show(q.steal()) == static_cast<int>(i));
+        CHECK(show(i % 2 ? q.steal() : q.pop()) == static_cast<int>(i) + 1);
+    }
+    CHECK(q.pop() == nullptr);
+}
+
+STAGE(2, "every item is handed out exactly once") {
+    constexpr int count = 20'000;
+    std::vector<int> items(count);
+    std::iota(items.begin(), items.end(), 0);
+    std::vector<std::atomic<int>> taken(count);
+    StealQueue<int> q(64);
+    std::atomic<bool> finished = false;
+    std::latch ready(4);
+    std::vector<std::thread> thieves;
+    for (int t = 0; t < 3; ++t)
+        thieves.emplace_back([&] {
+            ready.arrive_and_wait();
+            while (!finished)
+                if (int* p = q.steal()) ++taken[static_cast<std::size_t>(*p)];
+        });
+    ready.arrive_and_wait();
+    for (int i = 0; i < count; ++i) {
+        while (!q.push(&items[static_cast<std::size_t>(i)]))
+            if (int* p = q.pop()) ++taken[static_cast<std::size_t>(*p)];
+        if (i % 3 != 0)  // keeps the queue nearly empty, where the last item is fought for
+            if (int* p = q.pop()) ++taken[static_cast<std::size_t>(*p)];
+    }
+    while (int* p = q.pop()) ++taken[static_cast<std::size_t>(*p)];
+    finished = true;
+    for (auto& t : thieves) t.join();
+    int lost = 0, twice = 0;
+    for (auto& t : taken) {
+        lost += t == 0;
+        twice += t > 1;
+    }
+    CHECK_MESSAGE(lost == 0, lost << " items got lost");
+    CHECK_MESSAGE(twice == 0, twice << " items were handed out more than once");
+}
+
+STAGE(3, "jobs run, and wait waits") {
+    JobSystem jobs(4);
+    std::atomic<int> sum = 0;
+    std::vector<JobSystem::Handle> handles;
+    for (int i = 1; i <= 1000; ++i) handles.push_back(jobs.submit([&sum, i] { sum += i; }));
+    REQUIRE_MESSAGE(handles[0] != nullptr, "submit should return a handle");
+    for (const auto& h : handles) jobs.wait(h);
+    CHECK(sum == 500'500);
+    jobs.wait(handles[0]);
+    CHECK_MESSAGE(sum == 500'500, "waiting for a finished job does nothing");
+}
+
+STAGE(3, "the destructor finishes all jobs, also those that come late") {
+    std::atomic<int> count = 0;
+    {
+        JobSystem jobs(2);
+        for (int i = 0; i < 50; ++i)
+            jobs.submit([&] {
+                ++count;
+                for (int k = 0; k < 40; ++k)
+                    jobs.submit([&] {
+                        ++count;
+                        jobs.submit([&] { ++count; });
+                    });
+            });
+    }
+    CHECK(count == 50 + 50 * 40 * 2);
+}
+
+STAGE(3, "one job can submit more than a queue holds") {
+    std::atomic<int> count = 0;
+    {
+        JobSystem jobs(1);
+        jobs.submit([&] {
+            for (int i = 0; i < 5000; ++i) jobs.submit([&] { ++count; });
+        });
+    }
+    CHECK(count == 5000);
+}
+
+STAGE(3, "jobs run at the same time") {
+    JobSystem jobs(3);
+    std::latch all_here(3);
+    std::vector<JobSystem::Handle> handles;
+    for (int i = 0; i < 3; ++i) handles.push_back(jobs.submit([&] { all_here.arrive_and_wait(); }));
+    all_here.wait();  // hangs if fewer than 3 jobs can run side by side
+    for (const auto& h : handles) jobs.wait(h);
+    CHECK(all_here.try_wait());
+}
+
+STAGE(3, "workers without work sleep") {
+    JobSystem jobs(4);
+    jobs.wait(jobs.submit([] {}));
+    const auto before = std::clock();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const double used = 1000.0 * static_cast<double>(std::clock() - before) / CLOCKS_PER_SEC;
+    CHECK_MESSAGE(used < 150, "4 workers had nothing to do for 300 ms, but used " << used << " ms of processor time");
+}
+
+STAGE(4, "exceptions reach whoever waits") {
+    JobSystem jobs(2);
+    const auto bad = jobs.submit([] { throw std::runtime_error("disk full"); });
+    const auto good = jobs.submit([] {});
+    CHECK(message(jobs, bad) == "disk full");
+    CHECK_MESSAGE(message(jobs, bad) == "disk full", "waiting for it a second time");
+    CHECK(message(jobs, good) == "no exception");
+    for (int i = 0; i < 20; ++i) jobs.submit([] { throw 1; });  // nobody waits for these
+}
+
+STAGE(4, "a finished job releases what it captured") {
+    JobSystem jobs(2);
+    auto data = std::make_shared<int>(1);
+    const auto handle = jobs.submit([data] {});
+    jobs.wait(handle);
+    CHECK_MESSAGE(data.use_count() == 1, "the job is done, but its function (and all it captured) is still alive");
+}
+
+STAGE(5, "jobs wait for the jobs they depend on") {
+    JobSystem jobs(4);
+    for (int round = 0; round < 200; ++round) {
+        //  a -> b, c -> d
+        int a = 0, b = 0, c = 0, d = 0;
+        const auto ja = jobs.submit([&] { a = 1; });
+        const auto jb = jobs.submit([&] { b = a + 1; }, {ja});
+        const auto jc = jobs.submit([&] { c = a + 2; }, {ja});
+        const auto jd = jobs.submit([&] { d = b + c; }, {jb, jc});
+        jobs.wait(jd);
+        REQUIRE(d == 5);
+        int e = 0;
+        jobs.wait(jobs.submit([&] { e = d; }, {ja, jd, jd}));
+        REQUIRE_MESSAGE(e == 5, "these dependencies were already done when the job was submitted");
+    }
+}
+
+STAGE(5, "a long chain keeps its order") {
+    std::vector<int> order;
+    {
+        JobSystem jobs(4);
+        JobSystem::Handle last = jobs.submit([] {});
+        for (int i = 0; i < 2000; ++i) last = jobs.submit([&order, i] { order.push_back(i); }, {last});
+        jobs.wait(last);
+    }
+    REQUIRE(order.size() == 2000);
+    CHECK(std::ranges::is_sorted(order));
+}
+
+STAGE(5, "if a dependency fails, the job doesn't run") {
+    JobSystem jobs(3);
+    std::atomic<bool> ran = false;
+    std::latch go(1);
+    const auto bad = jobs.submit([&] {
+        go.wait();
+        throw std::runtime_error("no network");
+    });
+    const auto fine = jobs.submit([] {});
+    const auto next = jobs.submit([&] { ran = true; }, {fine, bad});
+    const auto after_next = jobs.submit([&] { ran = true; }, {next});
+    go.count_down();
+    CHECK(message(jobs, after_next) == "no network");
+    CHECK(message(jobs, next) == "no network");
+    CHECK(message(jobs, jobs.submit([&] { ran = true; }, {bad})) == "no network");
+    CHECK_FALSE(ran);
+}
+
+STAGE(6, "jobs may wait for jobs, even with a single worker") {
+    JobSystem jobs(1);
+    std::function<int(int)> fibonacci = [&](int n) {
+        if (n < 2) return n;
+        int a = 0;
+        const auto handle = jobs.submit([&] { a = fibonacci(n - 1); });
+        const int b = fibonacci(n - 2);
+        jobs.wait(handle);  // the only worker is right here. Who runs the job?
+        return a + b;
+    };
+    int result = 0;
+    jobs.wait(jobs.submit([&] { result = fibonacci(14); }));
+    CHECK(result == 377);
+}
+
+STAGE(6, "workers steal from a busy one") {
+    JobSystem jobs(4);
+    std::mutex m;
+    std::set<std::thread::id> threads;
+    std::latch children(3);
+    jobs.wait(jobs.submit([&] {
+        // These go to the queue of this worker. It is busy until all three run,
+        // so other workers have to take them.
+        for (int i = 0; i < 3; ++i)
+            jobs.submit([&] {
+                {
+                    std::scoped_lock lock(m);
+                    threads.insert(std::this_thread::get_id());
+                }
+                children.arrive_and_wait();
+            });
+        children.wait();
+    }));
+    std::scoped_lock lock(m);
+    CHECK(threads.size() == 3);
+}
+
+STAGE(7, "parallel_for visits every index once") {
+    JobSystem jobs(4);
+    for (std::size_t grain : {std::size_t{1}, std::size_t{7}, std::size_t{100}, std::size_t{100'000}}) {
+        CAPTURE(grain);
+        std::vector<int> visits(1000);
+        jobs.parallel_for(0, visits.size(), grain, [&](std::size_t i) { ++visits[i]; });
+        CHECK(std::ranges::count(visits, 1) == 1000);
+    }
+    int calls = 0;
+    jobs.parallel_for(5, 5, 10, [&](std::size_t) { ++calls; });
+    CHECK(calls == 0);
+    std::atomic<std::size_t> sum = 0;
+    jobs.parallel_for(10, 13, SIZE_MAX, [&](std::size_t i) { sum += i; });
+    CHECK(sum == 33);
+}
+
+STAGE(7, "parallel_for inside parallel_for") {
+    JobSystem jobs(3);
+    std::atomic<int> count = 0;
+    jobs.parallel_for(0, 20, 1, [&](std::size_t) { jobs.parallel_for(0, 50, 5, [&](std::size_t) { ++count; }); });
+    CHECK(count == 1000);
+}
+
+STAGE(7, "parallel_for reports an exception, but only when all is done") {
+    JobSystem jobs(4);
+    std::atomic<int> count = 0;
+    CHECK_THROWS_AS(jobs.parallel_for(0, 100, 1,
+                                      [&](std::size_t i) {
+                                          if (i == 0) throw std::runtime_error("first");
+                                          std::this_thread::yield();
+                                          ++count;
+                                      }),
+                    std::runtime_error);
+    CHECK_MESSAGE(count == 99, "the other jobs still use f, so parallel_for may not return before them");
+}
+-- exercises/36_capstones/04_job_system/stages.hpp --
+// Runs the tests stage by stage. You don't edit this file.
+//
+// STAGE(2, "strings") { ... } is a test that belongs to stage 2. It only runs
+// if all earlier stages pass, so you always see the problems of the stage you
+// are working on, and nothing else. At the end there is a list of all stages.
+#pragma once
+
+#include <doctest/doctest.h>
+
+#include <cstdlib>
+#include <map>
+#include <ostream>
+#include <string>
+
+namespace stages {
+
+inline int failed = 0;  // the first stage with a failed test, 0: none so far
+inline bool open(int stage) { return failed == 0 || stage <= failed; }
+
+struct Progress : doctest::IReporter {
+    std::ostream& out;
+    std::map<int, std::string> names;  // stage -> name of its first test
+    int current = 0;
+
+    explicit Progress(const doctest::ContextOptions& options) : out(*options.cout) {}
+
+    void test_case_start(const doctest::TestCaseData& test) override {
+        const std::string name = test.m_name;  // "stage 2: strings"
+        current = std::atoi(name.c_str() + 6);
+        names.emplace(current, name.substr(name.find(':') + 2));
+    }
+    void test_case_end(const doctest::CurrentTestCaseStats& stats) override {
+        if (stats.failure_flags != 0 && failed == 0) failed = current;
+    }
+    void test_run_end(const doctest::TestRunStats&) override {
+        if (failed == 0) return;
+        out << "\n  Your progress:\n";
+        for (const auto& [stage, name] : names)
+            out << "    stage " << stage << "  " << (stage < failed ? "done     " : stage == failed ? "NOW      " : "waiting  ") << name << "\n";
+    }
+
+    void report_query(const doctest::QueryData&) override {}
+    void test_run_start() override {}
+    void test_case_reenter(const doctest::TestCaseData&) override {}
+    void test_case_exception(const doctest::TestCaseException&) override {}
+    void subcase_start(const doctest::SubcaseSignature&) override {}
+    void subcase_end() override {}
+    void log_assert(const doctest::AssertData&) override {}
+    void log_message(const doctest::MessageData&) override {}
+    void test_case_skipped(const doctest::TestCaseData&) override {}
+};
+
+}  // namespace stages
+
+DOCTEST_REGISTER_LISTENER("stages", 1, stages::Progress);
+
+#define STAGE_IMPL(function, number, name)          \
+    static void function();                         \
+    TEST_CASE("stage " #number ": " name) {         \
+        if (stages::open(number)) function();       \
+    }                                               \
+    static void function()
+#define STAGE(number, name) STAGE_IMPL(DOCTEST_ANONYMOUS(stage_test_), number, name)

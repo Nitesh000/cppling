@@ -1,0 +1,1376 @@
+-- exercises/13_ranges_algorithms/01_algorithm_words/algorithm_words.hpp --
+// algorithm_words: Say what, not how
+//
+// A hand-written loop says *how* something is done. The reader has to work out
+// *what* it does. The standard library has a name for more than 100 common loops:
+//
+//     std::ranges::count_if(ages, is_adult)       how many?
+//     std::ranges::find_if(ages, is_adult)        where is the first? (an iterator)
+//     std::ranges::any_of(ages, is_adult)         is there one?  (also all_of, none_of)
+//     std::ranges::max_element(ages)              where is the biggest? (an iterator)
+//     std::accumulate(ages.begin(), ages.end(), 0)    add everything, starting at 0
+//
+// Two things to remember. "Nothing found" is reported as the end iterator, which
+// you must not dereference. And accumulate calculates in the type of its
+// starting value: 0 is an int, 0.0 is a double, 0LL is a long long.
+// accumulate lives in <numeric>, the others in <algorithm>.
+//
+// YOUR TASK: write the five functions with algorithms. No for, no while.
+//
+// Check it:  ./cppling check algorithm_words
+// Stuck?     ./cppling hint algorithm_words
+
+#pragma once
+
+#include <algorithm>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Order {
+    std::string customer;
+    long long cents = 0;
+    bool paid = false;
+};
+
+// How many orders aren't paid yet?
+inline int count_unpaid(const std::vector<Order>& orders) {
+    return -1;  // TODO
+}
+
+// True when every order is paid. No orders at all? Then nothing is open: true.
+inline bool all_paid(const std::vector<Order>& orders) {
+    return false;  // TODO
+}
+
+// The sum of all orders, in cents. It may be more than an int can hold.
+inline long long total_cents(const std::vector<Order>& orders) {
+    return -1;  // TODO
+}
+
+// The first order of this customer, or nothing.
+inline std::optional<Order> first_order_of(const std::vector<Order>& orders, const std::string& customer) {
+    return std::nullopt;  // TODO
+}
+
+// The customer with the most expensive single order. The first one wins a tie.
+// Without orders: an empty string.
+inline std::string biggest_spender(const std::vector<Order>& orders) {
+    return "?";  // TODO
+}
+-- exercises/13_ranges_algorithms/01_algorithm_words/algorithm_words_test.cpp --
+#include "algorithm_words.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+const std::vector<Order> orders{
+    {"Ada", 1999, true}, {"Ben", 500, false}, {"Cleo", 7000, true}, {"Ben", 7000, false}, {"Ada", 1, false},
+};
+const std::vector<Order> none;
+}  // namespace
+
+TEST_CASE("unpaid orders are counted") {
+    CHECK(count_unpaid(orders) == 3);
+    CHECK_MESSAGE(count_unpaid(none) == 0, "no orders, so none of them is unpaid");
+}
+
+TEST_CASE("one open order is enough for all_paid to say no") {
+    CHECK_FALSE(all_paid(orders));
+    CHECK(all_paid({{"Ada", 5, true}, {"Ben", 6, true}}));
+    CHECK_FALSE(all_paid({{"Ada", 5, true}, {"Ben", 6, false}}));
+    CHECK_MESSAGE(all_paid(none), "without orders nothing is open");
+}
+
+TEST_CASE("all orders are added up") {
+    CHECK(total_cents(orders) == 16500);
+    CHECK(total_cents(none) == 0);
+}
+
+TEST_CASE("the total may be bigger than an int") {
+    const std::vector<Order> ships{{"Navy", 2'000'000'000, true}, {"Navy", 2'000'000'000, true}};
+    CHECK_MESSAGE(total_cents(ships) == 4'000'000'000, "in which type does your sum calculate?");
+}
+
+TEST_CASE("the first order of a customer is found") {
+    const auto ben = first_order_of(orders, "Ben");
+    REQUIRE_MESSAGE(ben.has_value(), "Ben has two orders");
+    CHECK_MESSAGE(ben->cents == 500, "Ben's first order was the one for 500 cents");
+}
+
+TEST_CASE("a customer without orders gives an empty optional") {
+    CHECK_FALSE(first_order_of(orders, "Zoe").has_value());
+    CHECK_FALSE(first_order_of(none, "Ada").has_value());
+}
+
+TEST_CASE("the biggest spender has the most expensive single order") {
+    CHECK_MESSAGE(biggest_spender(orders) == "Cleo", "Cleo and Ben both have an order of 7000, and Cleo's came first");
+    CHECK_MESSAGE(biggest_spender(none) == "", "without orders there is no spender, and nothing to dereference");
+}
+-- exercises/13_ranges_algorithms/02_erase_remove_hunt/erase_remove_hunt.hpp --
+// erase_remove_hunt: Bug hunt: The guests who wouldn't leave
+//
+// Algorithms work on iterators. An iterator can read and write elements, but it
+// knows nothing about the container behind it, so an algorithm can never make a
+// container smaller. This surprises everybody once:
+//
+//     std::vector<int> v{1, 0, 2, 0};
+//     auto new_end = std::remove(v.begin(), v.end(), 0);   // v: 1 2 ? ?
+//
+// `remove` only moves the elements that stay to the front, and returns where they
+// end. Behind that place there is rubbish. Really erasing is the job of the
+// container. `std::unique` works in the same way.
+//
+// YOUR TASK: the guest list of a party has four functions, and none of them
+// works properly. Run the check, read what goes wrong, and repair them. Don't
+// change what the functions promise in their comments.
+//
+// Check it:  ./cppling check erase_remove_hunt
+// Stuck?     ./cppling hint erase_remove_hunt
+
+#pragma once
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+
+// Takes every guest with this name off the list. The others keep their order.
+inline void cancel(std::vector<std::string>& guests, const std::string& name) {
+    std::remove(guests.begin(), guests.end(), name);
+}
+
+// Takes everybody younger than 18 off the list. The others keep their order.
+inline void adults_only(std::vector<int>& ages) {
+    for (std::size_t i = 0; i < ages.size(); ++i) {
+        if (ages[i] < 18) ages.erase(ages.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+// Every name once, in alphabetical order.
+inline std::vector<std::string> name_tags(std::vector<std::string> guests) {
+    guests.erase(std::unique(guests.begin(), guests.end()), guests.end());
+    std::ranges::sort(guests);
+    return guests;
+}
+
+// Removes everybody who brings nothing (0 dishes) from the buffet plan.
+inline void remove_empty_handed(std::map<std::string, int>& dishes) {
+    for (auto it = dishes.begin(); it != dishes.end(); ++it) {
+        if (it->second == 0) dishes.erase(it);
+    }
+}
+-- exercises/13_ranges_algorithms/02_erase_remove_hunt/erase_remove_hunt_test.cpp --
+#include "erase_remove_hunt.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+std::string text(const std::vector<std::string>& v) {
+    std::string out;
+    for (const auto& s : v) out += "[" + s + "]";
+    return out;
+}
+std::string text(const std::vector<int>& v) {
+    std::string out;
+    for (int n : v) out += "[" + std::to_string(n) + "]";
+    return out;
+}
+}  // namespace
+
+TEST_CASE("a guest who cancels is gone") {
+    std::vector<std::string> guests{"Ada", "Ben", "Cleo", "Ben", "Dora"};
+    cancel(guests, "Ben");
+    CHECK_MESSAGE(guests.size() == 3, "two of the five guests are called Ben");
+    CHECK(text(guests) == "[Ada][Cleo][Dora]");
+}
+
+TEST_CASE("cancelling somebody who isn't invited changes nothing") {
+    std::vector<std::string> guests{"Ada", "Ben"};
+    cancel(guests, "Zoe");
+    CHECK(text(guests) == "[Ada][Ben]");
+}
+
+TEST_CASE("the last guest can cancel too") {
+    std::vector<std::string> guests{"Ben", "Ben"};
+    cancel(guests, "Ben");
+    CHECK(text(guests) == "");
+}
+
+TEST_CASE("children are removed, even when two stand next to each other") {
+    std::vector<int> ages{30, 5, 7, 18, 17, 60, 3, 2, 1};
+    adults_only(ages);
+    CHECK(text(ages) == "[30][18][60]");
+}
+
+TEST_CASE("every name gets one tag, wherever it stands on the list") {
+    CHECK(text(name_tags({"Cleo", "Ada", "Cleo", "Ben", "Ada", "Ada"})) == "[Ada][Ben][Cleo]");
+    CHECK(text(name_tags({})) == "");
+}
+
+TEST_CASE("guests without a dish leave the buffet plan") {
+    std::map<std::string, int> dishes{{"Ada", 2}, {"Ben", 0}, {"Cleo", 0}, {"Dora", 1}, {"Emil", 0}};
+    remove_empty_handed(dishes);
+    CHECK(dishes == std::map<std::string, int>{{"Ada", 2}, {"Dora", 1}});
+}
+-- exercises/13_ranges_algorithms/03_projections/projections.hpp --
+// projections: Sort by what?
+//
+// Often you don't want to compare whole objects, but one part of them. A
+// projection is a function that is applied to each element before the algorithm
+// looks at it. Pointers to members work too:
+//
+//     std::ranges::sort(cities, {}, &City::population);                 // small to big
+//     std::ranges::sort(cities, std::ranges::greater{}, &City::population);  // big to small
+//                               ^ how to compare        ^ what to compare
+//
+// `{}` stands for the default, std::ranges::less. Only the comparison sees the
+// projected value; what gets moved around is still the whole City.
+//
+// `sort` may mix up elements that are equal. `stable_sort` keeps their order.
+// To compare several things at once, project to a std::pair or std::tuple of them:
+// tuples compare their first parts, and look at the next only if those are equal.
+//
+// YOUR TASK: write the functions for this music player.
+//
+// Check it:  ./cppling check projections
+// Stuck?     ./cppling hint projections
+
+#pragma once
+
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <tuple>
+#include <vector>
+
+struct Song {
+    std::string title;
+    std::string artist;
+    int seconds = 0;
+    int plays = 0;
+};
+
+// Longest song first. Songs of equal length keep the order they had.
+inline void longest_first(std::vector<Song>& songs) {
+    // TODO
+}
+
+// By artist (A to Z). Songs of the same artist: most plays first. If that is
+// equal too: by title (A to Z).
+inline void by_artist_then_plays(std::vector<Song>& songs) {
+    // TODO
+}
+
+// Just the titles, in the order of the songs. Look at std::ranges::transform
+// and std::back_inserter.
+inline std::vector<std::string> titles(const std::vector<Song>& songs) {
+    return {};  // TODO
+}
+
+// `songs` is sorted by title already. Is there a song with this title? Use the
+// order: std::ranges::binary_search needs about 20 comparisons for a million songs.
+inline bool has_title(const std::vector<Song>& songs, const std::string& title) {
+    return false;  // TODO
+}
+-- exercises/13_ranges_algorithms/03_projections/projections_test.cpp --
+#include "projections.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+std::vector<Song> library() {
+    return {
+        {"Rain", "Mira", 200, 5},  {"Sun", "Alto", 180, 9}, {"Fog", "Mira", 200, 50},
+        {"Ice", "Alto", 300, 9},   {"Dew", "Mira", 200, 7}, {"Hail", "Zed", 60, 1000},
+        {"Breeze", "Alto", 90, 12},
+    };
+}
+std::string order_of(const std::vector<Song>& songs) {
+    std::string out;
+    for (const auto& s : songs) out += (out.empty() ? "" : " ") + s.title;
+    return out;
+}
+std::string join(const std::vector<std::string>& words) {
+    std::string out;
+    for (const auto& w : words) out += (out.empty() ? "" : " ") + w;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("the longest song comes first") {
+    auto songs = library();
+    longest_first(songs);
+    REQUIRE(songs.size() == 7);
+    CHECK(songs.front().title == "Ice");
+    CHECK(songs.back().title == "Hail");
+}
+
+TEST_CASE("songs of equal length keep their order") {
+    auto songs = library();
+    longest_first(songs);
+    CHECK_MESSAGE(order_of(songs) == "Ice Rain Fog Dew Sun Breeze Hail", "Rain, Fog and Dew all last 200 seconds");
+
+    std::vector<Song> many;
+    for (int i = 0; i < 200; ++i) many.push_back({std::to_string(1000 + i), "Robot", i % 2 ? 100 : 200, 0});
+    longest_first(many);
+    bool kept = true;
+    for (std::size_t i = 1; i < many.size(); ++i)
+        if (many[i - 1].seconds == many[i].seconds) kept = kept && many[i - 1].title < many[i].title;
+    CHECK_MESSAGE(kept, "with 200 songs, some songs of equal length changed places");
+}
+
+TEST_CASE("artists are sorted, and their most played songs come first") {
+    auto songs = library();
+    by_artist_then_plays(songs);
+    CHECK_MESSAGE(order_of(songs) == "Breeze Ice Sun Fog Dew Rain Hail",
+                  "Alto: Breeze (12 plays), then Ice and Sun (9 each, so by title). Mira: Fog, Dew, Rain. Then Zed");
+}
+
+TEST_CASE("titles come out in the order of the songs") {
+    CHECK(join(titles(library())) == "Rain Sun Fog Ice Dew Hail Breeze");
+    CHECK(titles({}).empty());
+}
+
+TEST_CASE("titles can be looked up in a sorted library") {
+    std::vector<Song> sorted{{"Dew", "a", 1, 1}, {"Fog", "b", 1, 1}, {"Ice", "c", 1, 1}};
+    CHECK(has_title(sorted, "Dew"));
+    CHECK(has_title(sorted, "Fog"));
+    CHECK(has_title(sorted, "Ice"));
+    CHECK_FALSE(has_title(sorted, "Eel"));
+    CHECK_FALSE(has_title(sorted, "Zoo"));
+    CHECK_FALSE(has_title({}, "Dew"));
+}
+-- exercises/13_ranges_algorithms/04_views_pipeline/views_pipeline.hpp --
+// views_pipeline: Pipelines
+//
+// Algorithms do their work at once and need a place for the result. A *view*
+// is different: a small object that knows how to walk over somebody else's data.
+// Views are connected with `|`, read from left to right:
+//
+//     std::vector<int> ages{15, 40, 22, 70, 31};
+//     auto v = ages | std::views::filter(is_adult)      // only some elements
+//                   | std::views::transform(half)       // changed elements
+//                   | std::views::take(2);              // at most two
+//     for (int n : v) ...                               // 20 11
+//
+// Nothing is copied, and nothing is calculated before the loop asks for it. So a
+// view can even be endless: std::views::iota(1) counts 1, 2, 3, ... for ever.
+// More of them: drop, take_while, drop_while, reverse, keys, values, join, split.
+//
+// A view doesn't own its data. To keep the results, copy them into a container:
+//
+//     std::vector<int> kept;
+//     std::ranges::copy(v, std::back_inserter(kept));
+//
+// (C++23 also has std::ranges::to<std::vector>(), but GCC 13 doesn't know it.)
+//
+// YOUR TASK: write the four functions as pipelines, without loops that calculate.
+//
+// Check it:  ./cppling check views_pipeline
+// Stuck?     ./cppling hint views_pipeline
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <ranges>
+#include <string>
+#include <vector>
+
+// The squares of the first `count` numbers (starting at 1) that `wanted` accepts.
+// Three wanted even numbers give 4 16 36. Nobody knows how far you need to
+// count, but don't ask `wanted` about thousands of numbers that you don't need.
+inline std::vector<int> first_squares(std::size_t count, const std::function<bool(int)>& wanted) {
+    return {};  // TODO
+}
+
+// The names of all products that cost at most `limit`, in the order of the map.
+inline std::vector<std::string> affordable(const std::map<std::string, int>& prices, int limit) {
+    return {};  // TODO
+}
+
+// The newest `count` messages, newest first. New messages are at the end of `log`.
+inline std::vector<std::string> newest(const std::vector<std::string>& log, std::size_t count) {
+    return {};  // TODO
+}
+
+// The text between "BEGIN" and "END". Lines outside, and the two marks
+// themselves, are left out. Without BEGIN the result is empty; without END it
+// goes on until the last line.
+inline std::vector<std::string> between_marks(const std::vector<std::string>& lines) {
+    return {};  // TODO
+}
+-- exercises/13_ranges_algorithms/04_views_pipeline/views_pipeline_test.cpp --
+#include "views_pipeline.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+std::string text(const std::vector<int>& v) {
+    std::string out;
+    for (int n : v) out += (out.empty() ? "" : " ") + std::to_string(n);
+    return out;
+}
+std::string text(const std::vector<std::string>& v) {
+    std::string out;
+    for (const auto& s : v) out += (out.empty() ? "" : " ") + s;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("the first squares of wanted numbers") {
+    CHECK(text(first_squares(3, [](int n) { return n % 2 == 0; })) == "4 16 36");
+    CHECK(text(first_squares(4, [](int) { return true; })) == "1 4 9 16");
+    CHECK(text(first_squares(0, [](int) { return true; })) == "");
+}
+
+TEST_CASE("it finds numbers that are far away") {
+    CHECK(text(first_squares(2, [](int n) { return n % 10'000 == 0; })) == "100000000 400000000");
+}
+
+TEST_CASE("it stops asking soon after it has enough") {
+    int asked = 0;
+    const auto result = first_squares(5, [&](int) { return ++asked, true; });
+    CAPTURE(asked);
+    CHECK(result.size() == 5);
+    CHECK_MESSAGE(asked <= 15, "five numbers were needed and all of them were fine. Why look at so many?");
+}
+
+TEST_CASE("products under the limit") {
+    const std::map<std::string, int> prices{{"tea", 3}, {"cake", 5}, {"wine", 20}, {"bread", 4}};
+    CHECK_MESSAGE(text(affordable(prices, 5)) == "bread cake tea", "a price equal to the limit is still fine");
+    CHECK(text(affordable(prices, 2)) == "");
+    CHECK(text(affordable({}, 100)) == "");
+}
+
+TEST_CASE("the newest messages come first") {
+    const std::vector<std::string> log{"one", "two", "three", "four"};
+    CHECK(text(newest(log, 2)) == "four three");
+    CHECK_MESSAGE(text(newest(log, 10)) == "four three two one", "asking for more than there are is allowed");
+    CHECK(text(newest(log, 0)) == "");
+}
+
+TEST_CASE("only the text between the marks") {
+    CHECK(text(between_marks({"intro", "BEGIN", "a", "b", "END", "outro"})) == "a b");
+    CHECK_MESSAGE(text(between_marks({"BEGIN", "a", "b"})) == "a b", "without END it goes on until the last line");
+    CHECK_MESSAGE(text(between_marks({"a", "END", "b"})) == "", "there is no BEGIN");
+    CHECK(text(between_marks({"BEGIN", "END", "x"})) == "");
+    CHECK_MESSAGE(text(between_marks({"END", "BEGIN", "a", "END"})) == "a", "an END before BEGIN means nothing");
+    CHECK(text(between_marks({"x", "BEGIN"})) == "");
+    CHECK(text(between_marks({})) == "");
+}
+-- exercises/13_ranges_algorithms/05_lazy_views_quiz/lazy_views_quiz.hpp --
+// lazy_views_quiz: Quiz: Who calls my function?
+//
+// Views are lazy: they do their work when somebody reads an element, and they
+// don't remember results. Mostly you don't notice. But if the function in your
+// pipeline is slow, prints something, or counts, you should know how often it
+// is called.
+//
+// An imagined loop helps. `for (int x : view)` does this:
+//
+//     it = view.begin();            // a filter searches its first match here
+//     while (it != view.end()) {
+//         x = *it;                  // a transform calls its function here
+//         ++it;                     // a filter searches its next match here
+//     }
+//
+// YOUR TASK: read each question, think, and replace the -1 with your answer.
+// The tests run the real code and compare. Changing one answer at a time and
+// explaining the result to yourself teaches the most.
+//
+// Check it:  ./cppling check lazy_views_quiz
+// Stuck?     ./cppling hint lazy_views_quiz
+
+#pragma once
+
+// All questions start with
+//     std::vector<int> v{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+// `square` returns n * n and `even` returns n % 2 == 0. Both count their calls.
+
+// 1.  auto view = v | std::views::transform(square);
+//     (nothing else happens)
+//     How often was `square` called?
+inline constexpr int answer1 = -1;
+
+// 2.  auto view = v | std::views::transform(square);
+//     for (int x : view) sum += x;
+//     for (int x : view) sum += x;
+//     How often was `square` called?
+inline constexpr int answer2 = -1;
+
+// 3.  auto view = v | std::views::transform(square);
+//     v[0] = 7;
+//     What is *view.begin()?
+inline constexpr int answer3 = -1;
+
+// 4.  for (int x : v | std::views::transform(square) | std::views::filter(even)) sum += x;
+//     How often was `square` called? (The filter has to look at a value to judge
+//     it. Then your loop wants the value too.)
+inline constexpr int answer4 = -1;
+
+// 5.  for (int x : v | std::views::filter(even) | std::views::transform(square)) sum += x;
+//     How often was `square` called?
+inline constexpr int answer5 = -1;
+
+// 6.  for (int x : v | std::views::filter(even) | std::views::take(2)) sum += x;
+//     How often was `even` called? (Follow the imagined loop until the very end.)
+inline constexpr int answer6 = -1;
+
+// 7.  auto view = v | std::views::take(3) | std::views::reverse;
+//     What is *view.begin()?
+inline constexpr int answer7 = -1;
+-- exercises/13_ranges_algorithms/05_lazy_views_quiz/lazy_views_quiz_test.cpp --
+#include "lazy_views_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <ranges>
+#include <vector>
+
+namespace {
+int calls = 0;
+auto square = [](int n) { return ++calls, n * n; };
+auto even = [](int n) { return ++calls, n % 2 == 0; };
+std::vector<int> numbers() {
+    calls = 0;
+    return {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+}
+int sum = 0;
+}  // namespace
+
+TEST_CASE("question 1: building a view") {
+    auto v = numbers();
+    [[maybe_unused]] auto view = v | std::views::transform(square);
+    const bool right = answer1 == calls;
+    CHECK_MESSAGE(right, "question 1: not yet. Did anybody read an element?");
+}
+
+TEST_CASE("question 2: two loops over a transform") {
+    auto v = numbers();
+    auto view = v | std::views::transform(square);
+    for (int x : view) sum += x;
+    for (int x : view) sum += x;
+    const bool right = answer2 == calls;
+    CHECK_MESSAGE(right, "question 2: not yet. Does a view store what it calculated?");
+}
+
+TEST_CASE("question 3: changing the data after building the view") {
+    auto v = numbers();
+    auto view = v | std::views::transform(square);
+    v[0] = 7;
+    const bool right = answer3 == *view.begin();
+    CHECK_MESSAGE(right, "question 3: not yet. Does the view have its own copy of the numbers, and when does it calculate?");
+}
+
+TEST_CASE("question 4: transform, then filter") {
+    auto v = numbers();
+    for (int x : v | std::views::transform(square) | std::views::filter(even)) sum += x;
+    // Only the calls of `square` count: `even` runs once per element.
+    const bool right = answer4 == calls - static_cast<int>(v.size());
+    CHECK_MESSAGE(right, "question 4: not yet. Which elements are read once, and which are read again?");
+}
+
+TEST_CASE("question 5: filter, then transform") {
+    auto v = numbers();
+    for (int x : v | std::views::filter(even) | std::views::transform(square)) sum += x;
+    const bool right = answer5 == calls - static_cast<int>(v.size());
+    CHECK_MESSAGE(right, "question 5: not yet. Which numbers get as far as `square`?");
+}
+
+TEST_CASE("question 6: filter, then take") {
+    auto v = numbers();
+    for (int x : v | std::views::filter(even) | std::views::take(2)) sum += x;
+    const bool right = answer6 == calls;
+    CHECK_MESSAGE(right, "question 6: not yet. What does ++it do after the second element was used?");
+}
+
+TEST_CASE("question 7: the order of the pipeline") {
+    auto v = numbers();
+    auto view = v | std::views::take(3) | std::views::reverse;
+    const bool right = answer7 == *view.begin();
+    CHECK_MESSAGE(right, "question 7: not yet. Read the pipeline from left to right");
+}
+-- exercises/13_ranges_algorithms/06_top_k/top_k.hpp --
+// top_k: Don't sort what nobody reads
+//
+// A game shows its ten best players. The code below gives the right answer, but
+// it sorts all 100 000 players to show ten of them. Sorting n elements needs about
+// n * log2(n) comparisons. If you need less than a fully sorted list, ask for less:
+//
+//     std::ranges::partial_sort(v, v.begin() + 3);   // the 3 smallest, sorted, in front
+//     std::ranges::nth_element(v, v.begin() + 3);    // only v[3] is in its right place,
+//                                                    // smaller ones before, bigger ones after
+//
+// And if the elements arrive one by one, keep a *heap* of the best k. A heap is a
+// vector ordered just enough to find one extreme at once and replace it in about
+// log2(k) steps:
+//
+//            [ worst of the best k ]      <- the only one a newcomer must beat
+//              /               \.
+//         [better]           [better]     std::priority_queue, or push_heap/pop_heap
+//
+// YOUR TASK: make the three parts faster, without changing their results. The
+// tests count comparisons, so all comparisons must go through `better`. Leave
+// Player and `better` as they are.
+//
+// Check it:  ./cppling check top_k
+// Stuck?     ./cppling hint top_k
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <queue>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Player {
+    std::string name;
+    int score = 0;
+};
+
+inline long comparisons = 0;
+
+// Is a better than b? A higher score wins; with equal scores the name decides.
+inline bool better(const Player& a, const Player& b) {
+    ++comparisons;
+    return a.score != b.score ? a.score > b.score : a.name < b.name;
+}
+
+// The best k players, best first. All players if there are fewer than k.
+inline std::vector<Player> best(std::vector<Player> players, std::size_t k) {
+    std::ranges::sort(players, better);
+    if (players.size() > k) players.resize(k);
+    return players;
+}
+
+// The player in the middle of the ranking: position size / 2, best first.
+// Throws std::invalid_argument when there are no players.
+inline Player median(std::vector<Player> players) {
+    if (players.empty()) throw std::invalid_argument("median of no players");
+    std::ranges::sort(players, better);
+    return players[players.size() / 2];
+}
+
+// Players arrive one at a time. At any moment we can ask for the best k so far.
+class Leaderboard {
+public:
+    explicit Leaderboard(std::size_t k) : k_(k) {}
+
+    void add(Player player) {
+        players_.push_back(std::move(player));
+        std::ranges::sort(players_, better);
+        if (players_.size() > k_) players_.resize(k_);
+    }
+
+    // Best first.
+    std::vector<Player> ranking() const { return players_; }
+
+private:
+    std::size_t k_;
+    std::vector<Player> players_;
+};
+-- exercises/13_ranges_algorithms/06_top_k/top_k_test.cpp --
+#include "top_k.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+std::vector<Player> crowd(int n) {
+    std::mt19937 gen(42);
+    std::vector<Player> out;
+    for (int i = 0; i < n; ++i) out.push_back({"p" + std::to_string(i), static_cast<int>(gen() % 50'000)});
+    return out;
+}
+std::string names(const std::vector<Player>& players) {
+    std::string out;
+    for (const auto& p : players) out += (out.empty() ? "" : " ") + p.name;
+    return out;
+}
+std::vector<Player> sorted(std::vector<Player> players) {
+    std::ranges::sort(players, better);
+    return players;
+}
+const std::vector<Player> small{{"Ada", 5}, {"Ben", 9}, {"Cleo", 7}, {"Dora", 9}, {"Emil", 1}};
+}  // namespace
+
+TEST_CASE("the best players, best first") {
+    CHECK(names(best(small, 3)) == "Ben Dora Cleo");
+    CHECK(names(best(small, 5)) == "Ben Dora Cleo Ada Emil");
+    CHECK_MESSAGE(names(best(small, 99)) == "Ben Dora Cleo Ada Emil", "there are fewer than 99 players");
+    CHECK(names(best(small, 0)) == "");
+    CHECK(names(best({}, 3)) == "");
+}
+
+TEST_CASE("the median player") {
+    CHECK(median(small).name == "Cleo");
+    CHECK(median({{"Solo", 1}}).name == "Solo");
+    CHECK_MESSAGE(median({{"Ada", 1}, {"Ben", 2}}).name == "Ada", "position 2 / 2 = 1, counted from 0, best first");
+    CHECK_THROWS_AS(median({}), std::invalid_argument);
+}
+
+TEST_CASE("the leaderboard always knows the best so far") {
+    Leaderboard board(2);
+    CHECK(names(board.ranking()) == "");
+    board.add({"Ada", 5});
+    CHECK(names(board.ranking()) == "Ada");
+    board.add({"Ben", 9});
+    CHECK(names(board.ranking()) == "Ben Ada");
+    board.add({"Emil", 1});
+    CHECK(names(board.ranking()) == "Ben Ada");
+    board.add({"Cleo", 7});
+    CHECK(names(board.ranking()) == "Ben Cleo");
+    CHECK_MESSAGE(names(board.ranking()) == "Ben Cleo", "asking twice must give the same answer");
+}
+
+TEST_CASE("a leaderboard with zero places stays empty") {
+    Leaderboard board(0);
+    board.add({"Ada", 5});
+    board.add({"Ben", 6});
+    CHECK(board.ranking().empty());
+}
+
+TEST_CASE("ten out of 100 000 needs few comparisons") {
+    const auto players = crowd(100'000);
+    auto expected = sorted(players);
+    expected.resize(10);
+    comparisons = 0;
+    const auto result = best(players, 10);
+    const long used = comparisons;
+    CHECK(names(result) == names(expected));
+    CAPTURE(used);
+    CHECK_MESSAGE(used < 200'000, "looking at each player once or twice is enough");
+}
+
+TEST_CASE("the median doesn't need a sorted list") {
+    const auto players = crowd(100'000);
+    const auto expected = sorted(players)[50'000];
+    comparisons = 0;
+    const auto result = median(players);
+    const long used = comparisons;
+    CHECK(result.name == expected.name);
+    CAPTURE(used);
+    CHECK_MESSAGE(used < 1'000'000, "a full sort needs far more than a million comparisons here");
+}
+
+TEST_CASE("most newcomers are turned away at the door") {
+    const auto players = crowd(20'000);
+    auto expected = sorted(players);
+    expected.resize(100);
+    Leaderboard board(100);
+    comparisons = 0;
+    for (const auto& p : players) board.add(p);
+    const long used = comparisons;
+    CHECK(names(board.ranking()) == names(expected));
+    CAPTURE(used);
+    CHECK_MESSAGE(used < 100'000, "20 000 players arrived. For most of them, one comparison can decide");
+}
+-- exercises/13_ranges_algorithms/07_custom_iterator/history.hpp --
+// custom_iterator: Your own iterator
+//
+// Range-for, algorithms and views don't know your container. They only know
+// iterators. So if your class has begin() and end() that return an iterator, it
+// works with all of them. `for (T& x : c) body` is only short for
+//
+//     for (auto it = c.begin(), last = c.end(); it != last; ++it) { T& x = *it; body }
+//
+// An iterator is a small object that behaves like a pointer: *it, it->, ++it, ==.
+// Every iterator also names two types: `value_type`, and `difference_type` for
+// distances. The compiler checks the whole package with concepts such as
+// std::forward_iterator. A forward iterator has it++ as well, which returns the
+// position *before* the step, and can be created without arguments.
+//
+// History keeps the last N elements in a ring: when it is full, a new element
+// replaces the oldest. With N = 4, after pushing A B C D E F:
+//
+//     slots_:   [ E ][ F ][ C ][ D ]       oldest to newest: C D E F
+//                          ^ oldest_ = 2
+//
+// YOUR TASK: finish Iterator, begin() and end(), so that a loop visits the
+// elements from the oldest to the newest. A position counts from 0 (oldest) to
+// size(); slot() turns it into a place in the ring.
+//
+// Check it:  ./cppling check custom_iterator
+// Stuck?     ./cppling hint custom_iterator
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <utility>
+
+template <class T, std::size_t N>
+class History {
+public:
+    class Iterator {
+    public:
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+
+        Iterator() = default;
+        Iterator(const History* history, std::size_t position) : history_(history), position_(position) {}
+
+        const T& operator*() const {
+            return history_->slot(0);  // TODO
+        }
+
+        const T* operator->() const {
+            return &history_->slot(0);  // TODO
+        }
+
+        // ++it: go to the next element, return this iterator.
+        Iterator& operator++() {
+            return *this;  // TODO
+        }
+
+        // it++: go to the next element, return the old position.
+        Iterator operator++(int) {
+            return *this;  // TODO
+        }
+
+        bool operator==(const Iterator& other) const {
+            return true;  // TODO
+        }
+
+    private:
+        const History* history_ = nullptr;
+        std::size_t position_ = 0;
+    };
+
+    void push(T value) {
+        if (size_ < N) {
+            slots_[(oldest_ + size_) % N] = std::move(value);
+            ++size_;
+        } else {
+            slots_[oldest_] = std::move(value);
+            oldest_ = (oldest_ + 1) % N;
+        }
+    }
+
+    std::size_t size() const { return size_; }
+
+    Iterator begin() const {
+        return {};  // TODO
+    }
+
+    Iterator end() const {
+        return {};  // TODO
+    }
+
+private:
+    const T& slot(std::size_t position) const { return slots_[(oldest_ + position) % N]; }
+
+    std::array<T, N> slots_{};
+    std::size_t oldest_ = 0;
+    std::size_t size_ = 0;
+};
+-- exercises/13_ranges_algorithms/07_custom_iterator/history_test.cpp --
+#include "history.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <iterator>
+#include <ranges>
+#include <string>
+
+namespace {
+template <class H>
+std::string visit(const H& history) {
+    std::string out;
+    int steps = 0;
+    for (const auto& x : history) {
+        if (++steps > 100) return out + " ... (this loop never ends)";
+        out += x;
+    }
+    return out;
+}
+template <std::size_t N>
+History<std::string, N> filled(const std::string& letters) {
+    History<std::string, N> h;
+    for (char c : letters) h.push(std::string(1, c));
+    return h;
+}
+}  // namespace
+
+TEST_CASE("an empty history has nothing to visit") {
+    CHECK(visit(History<std::string, 4>{}) == "");
+}
+
+TEST_CASE("a history that isn't full yet is visited in order") {
+    CHECK(visit(filled<4>("ABC")) == "ABC");
+}
+
+TEST_CASE("a full history is visited completely") {
+    CHECK_MESSAGE(visit(filled<4>("ABCD")) == "ABCD", "begin and end must differ, although they point to the same slot");
+}
+
+TEST_CASE("the loop goes around the corner of the ring") {
+    CHECK(visit(filled<4>("ABCDEF")) == "CDEF");
+    CHECK(visit(filled<4>("ABCDEFGHI")) == "FGHI");
+    CHECK(visit(filled<1>("ABC")) == "C");
+}
+
+TEST_CASE("the arrow reaches members") {
+    const auto h = filled<3>("XYZ");
+    REQUIRE(h.begin() != h.end());
+    auto it = h.begin();
+    ++it;
+    CHECK(*it == "Y");
+    CHECK(it->size() == 1);
+    CHECK(it->front() == 'Y');
+}
+
+TEST_CASE("it++ returns the old position, ++it the new one") {
+    const auto h = filled<3>("XYZ");
+    REQUIRE(h.begin() != h.end());
+    auto it = h.begin();
+    CHECK_MESSAGE(*it++ == "X", "it++ must return a copy from before the step");
+    CHECK(*it == "Y");
+    CHECK(*++it == "Z");
+}
+
+TEST_CASE("equal positions are equal, others aren't") {
+    const auto h = filled<3>("XYZ");
+    CHECK(h.begin() == h.begin());
+    CHECK(h.begin() != h.end());
+    auto it = h.begin();
+    ++it;
+    CHECK(it != h.begin());
+    ++it, ++it;
+    CHECK(it == h.end());
+}
+
+TEST_CASE("iterators of two histories are different") {
+    const auto a = filled<3>("XYZ");
+    const auto b = filled<3>("XYZ");
+    CHECK_MESSAGE(a.begin() != b.begin(), "the same position, but in another history");
+}
+
+TEST_CASE("it is a real forward iterator, so algorithms and views work") {
+    using H = History<std::string, 4>;
+    CHECK(std::forward_iterator<H::Iterator>);
+    CHECK(std::ranges::forward_range<const H>);
+    const auto h = filled<4>("ABCDEF");
+    REQUIRE(h.begin() != h.end());
+    CHECK(std::ranges::distance(h) == 4);
+    CHECK(std::ranges::find(h, "E") != h.end());
+    CHECK(std::ranges::find(h, "A") == h.end());
+    std::string backwards;
+    for (const auto& s : h | std::views::transform([](const std::string& s) { return s + s; })) backwards = s + backwards;
+    CHECK(backwards == "FFEEDDCC");
+}
+-- exercises/13_ranges_algorithms/08_custom_view/every_nth.hpp --
+// custom_view: A view of your own
+//
+// The standard views don't cover everything, but you can add yours, and it fits
+// into any pipeline. We build `every_nth(n)`, which shows elements 0, n, 2n, ...
+// A chart with 1000 pixels doesn't need a million measurements.
+//
+//     measurements | every_nth(1000) | std::views::transform(to_pixel)
+//
+// Three pieces are needed:
+//
+//   1. an iterator that wraps the iterator of the range below it
+//   2. a view class. It is small, cheap to copy, and doesn't own elements. Deriving
+//      from std::ranges::view_interface adds empty(), front() and more for free
+//   3. an adaptor: the object that every_nth(3) returns. It remembers the 3 until
+//      operator| brings the range
+//
+//          range  |  every_nth(3)   ->   EveryNthView{all(range), 3}
+//
+// The end is a *sentinel*: any type that the iterator can be compared with. Here it
+// is std::default_sentinel, an empty object that only means "are you finished?".
+// The iterator knows the answer, because it knows where the range below ends.
+//
+// YOUR TASK: fill in the four TODOs. Never step over the end of the range below:
+// moving an iterator behind the end is undefined behaviour, even without reading.
+// std::ranges::advance has a version with a border.
+//
+// Check it:  ./cppling check custom_view
+// Stuck?     ./cppling hint custom_view
+
+#pragma once
+
+#include <cstddef>
+#include <iterator>
+#include <ranges>
+#include <stdexcept>
+#include <utility>
+
+template <std::ranges::view V>
+    requires std::ranges::forward_range<V>
+class EveryNthView : public std::ranges::view_interface<EveryNthView<V>> {
+public:
+    using Distance = std::ranges::range_difference_t<V>;
+
+    class Iterator {
+    public:
+        using value_type = std::ranges::range_value_t<V>;
+        using difference_type = Distance;
+
+        Iterator() = default;
+        Iterator(std::ranges::iterator_t<V> current, std::ranges::sentinel_t<V> end, Distance n)
+            : current_(std::move(current)), end_(std::move(end)), n_(n) {}
+
+        std::ranges::range_reference_t<V> operator*() const { return *current_; }
+
+        Iterator& operator++() {
+            // TODO: n_ steps forward, but not over end_
+            return *this;
+        }
+
+        Iterator operator++(int) {
+            Iterator old = *this;
+            ++*this;
+            return old;
+        }
+
+        bool operator==(const Iterator& other) const { return current_ == other.current_; }
+
+        bool operator==(std::default_sentinel_t) const {
+            return true;  // TODO: is this iterator finished?
+        }
+
+    private:
+        std::ranges::iterator_t<V> current_{};
+        std::ranges::sentinel_t<V> end_{};
+        Distance n_ = 1;
+    };
+
+    // TODO: an n below 1 makes no sense. Throw std::invalid_argument.
+    EveryNthView(V base, Distance n) : base_(std::move(base)), n_(n) {}
+
+    // Not const, because some views (filter, for example) can't begin() when const.
+    Iterator begin() { return {std::ranges::begin(base_), std::ranges::end(base_), n_}; }
+    std::default_sentinel_t end() { return std::default_sentinel; }
+
+private:
+    V base_;
+    Distance n_;
+};
+
+struct EveryNth {
+    std::ptrdiff_t n;
+
+    // views::all turns any range into a view: a container becomes a reference to
+    // it, and a view stays what it is.
+    template <std::ranges::viewable_range R>
+    friend auto operator|(R&& range, EveryNth adaptor) {
+        using V = std::views::all_t<R>;
+        return EveryNthView<V>(std::views::all(std::forward<R>(range)), 1);  // TODO: 1 isn't what was asked for
+    }
+};
+
+inline EveryNth every_nth(std::ptrdiff_t n) { return {n}; }
+-- exercises/13_ranges_algorithms/08_custom_view/every_nth_test.cpp --
+#include "every_nth.hpp"
+
+#include <doctest/doctest.h>
+
+#include <forward_list>
+#include <iterator>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+std::string text(auto&& range) {
+    std::string out;
+    int steps = 0;
+    for (int n : range) {
+        if (++steps > 100) return out + " ... (this loop never ends)";
+        out += (out.empty() ? "" : " ") + std::to_string(n);
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("every third element") {
+    std::vector<int> v{0, 1, 2, 3, 4, 5, 6, 7};
+    CHECK(text(v | every_nth(3)) == "0 3 6");
+}
+
+TEST_CASE("the last step may end before, on or behind the end") {
+    std::vector<int> v{0, 1, 2, 3, 4, 5};
+    CHECK(text(v | every_nth(1)) == "0 1 2 3 4 5");
+    CHECK(text(v | every_nth(2)) == "0 2 4");
+    CHECK(text(v | every_nth(4)) == "0 4");
+    CHECK(text(v | every_nth(5)) == "0 5");
+    CHECK(text(v | every_nth(6)) == "0");
+    CHECK(text(v | every_nth(1'000'000)) == "0");
+}
+
+TEST_CASE("an empty range stays empty") {
+    std::vector<int> v;
+    CHECK(text(v | every_nth(3)) == "");
+    CHECK((v | every_nth(3)).empty());
+}
+
+TEST_CASE("steps below one are refused") {
+    std::vector<int> v{1, 2, 3};
+    CHECK_THROWS_AS(v | every_nth(0), std::invalid_argument);
+    CHECK_THROWS_AS(v | every_nth(-2), std::invalid_argument);
+}
+
+TEST_CASE("the view shows the original elements, not copies") {
+    std::vector<int> v{1, 1, 1, 1, 1};
+    int steps = 0;
+    for (int& n : v | every_nth(2)) {
+        if (++steps > 10) break;
+        n = 9;
+    }
+    CHECK(text(v) == "9 1 9 1 9");
+}
+
+TEST_CASE("it works on a list, which can only step forward") {
+    std::forward_list<int> list{10, 11, 12, 13, 14};
+    CHECK(text(list | every_nth(2)) == "10 12 14");
+}
+
+TEST_CASE("it fits between other views") {
+    std::vector<int> v{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    auto even = std::views::filter([](int n) { return n % 2 == 0; });
+    auto negative = std::views::transform([](int n) { return -n; });
+    CHECK(text(v | even | every_nth(2) | negative) == "-2 -6 -10");
+    CHECK(text(v | every_nth(2) | every_nth(2)) == "1 5 9");
+}
+
+TEST_CASE("it is lazy, so an endless range is no problem") {
+    CHECK(text(std::views::iota(0) | every_nth(100) | std::views::take(4)) == "0 100 200 300");
+}
+
+TEST_CASE("the concepts agree that it is a view") {
+    using View = EveryNthView<std::views::all_t<std::vector<int>&>>;
+    CHECK(std::ranges::view<View>);
+    CHECK(std::ranges::forward_range<View>);
+}
+-- exercises/13_ranges_algorithms/09_checkpoint_ranges/log_detective.hpp --
+// checkpoint_ranges: Checkpoint: The log detective
+//
+// The web shop was slow last night. All we have is its log, one request per line:
+//
+//     GET /cart 200 35
+//     ^method   ^status
+//         ^path     ^milliseconds
+//
+// Questions like "which pages are slowest?" are what algorithms and views are made
+// for. Everything in this task was in the chapter, except the percentile: "p95 is
+// 300 ms" means that 95 % of the requests needed 300 ms or less. Averages hide the
+// unlucky users, so operations teams look at p95 and p99. We use the *nearest rank*:
+// sort the n times and take number ceil(p * n / 100), counted from 1. In whole
+// numbers that is (p * n + 99) / 100.
+//
+// YOUR TASK: write the six functions. Prefer algorithms to loops where one fits.
+// A line is valid when it has exactly four parts, separated by single spaces, and
+// the last two are whole numbers without a sign. Each has 1 to 6 digits.
+//
+// Check it:  ./cppling check checkpoint_ranges
+// Stuck?     ./cppling hint checkpoint_ranges
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+struct Request {
+    std::string method;
+    std::string path;
+    int status = 0;
+    int millis = 0;
+
+    bool operator==(const Request&) const = default;
+};
+
+// One line, or nothing if it isn't valid.
+inline std::optional<Request> parse_line(std::string_view line) {
+    return std::nullopt;  // TODO
+}
+
+// All valid lines of the text, in order. Other lines are skipped.
+inline std::vector<Request> parse_log(std::string_view text) {
+    return {};  // TODO
+}
+
+// A *lazy view* of the requests with a status of 500 or more. It must not copy
+// requests, and must see changes made to `log` later.
+inline auto server_errors(const std::vector<Request>& log) {
+    return log | std::views::filter([](const Request&) { return false; });  // TODO
+}
+
+// The k slowest requests, slowest first. Equally slow ones keep the log's order.
+inline std::vector<Request> slowest(std::vector<Request> log, std::size_t k) {
+    return {};  // TODO
+}
+
+// How often each path was requested: most requested first, and for equal numbers
+// the paths from A to Z.
+inline std::vector<std::pair<std::string, int>> popular_paths(const std::vector<Request>& log) {
+    return {};  // TODO
+}
+
+// The percentile p (1 to 100) of all times. Throws std::invalid_argument if the log
+// is empty or p is out of range.
+inline int percentile(const std::vector<Request>& log, int p) {
+    return -1;  // TODO
+}
+-- exercises/13_ranges_algorithms/09_checkpoint_ranges/log_detective_test.cpp --
+#include "log_detective.hpp"
+
+#include <doctest/doctest.h>
+
+#include <random>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+const std::string night =
+    "GET /home 200 12\n"
+    "GET /cart 200 35\n"
+    "POST /pay 500 900\n"
+    "-- log rotated --\n"
+    "GET /home 304 3\n"
+    "GET /cart 503 900\n"
+    "GET /home 200 14\n"
+    "GET /about 404 35\n";
+
+std::string paths(auto&& requests) {
+    std::string out;
+    for (const Request& r : requests) out += (out.empty() ? "" : " ") + r.path + ":" + std::to_string(r.millis);
+    return out;
+}
+std::string text(const std::vector<std::pair<std::string, int>>& v) {
+    std::string out;
+    for (const auto& [path, n] : v) out += (out.empty() ? "" : " ") + path + "=" + std::to_string(n);
+    return out;
+}
+Request took(int millis) { return {"GET", "/", 200, millis}; }
+
+const std::vector<Request> requests{
+    {"GET", "/home", 200, 12},  {"GET", "/cart", 200, 35}, {"POST", "/pay", 500, 900},   {"GET", "/home", 304, 3},
+    {"GET", "/cart", 503, 900}, {"GET", "/home", 200, 14}, {"GET", "/about", 404, 35},
+};
+}  // namespace
+
+TEST_CASE("a valid line is taken apart") {
+    const auto r = parse_line("GET /cart 200 35");
+    REQUIRE(r.has_value());
+    CHECK(r->method == "GET");
+    CHECK(r->path == "/cart");
+    CHECK(r->status == 200);
+    CHECK(r->millis == 35);
+}
+
+TEST_CASE("lines that aren't valid give nothing") {
+    for (const std::string line : {"", "GET", "GET /cart 200", "GET /cart 200 35 extra", "GET /cart 200 35 ", "GET /cart OK 35",
+                             "GET /cart 200 35ms", "GET /cart 200 -5", "GET /cart +200 5", "GET  /cart 200", " GET /cart 200",
+                             "GET /cart 200 ", "GET /cart  35", "GET /cart 200 99999999999", "GET /cart 0000200 35"}) {
+        CAPTURE(line);
+        CHECK_FALSE(parse_line(line).has_value());
+    }
+}
+
+TEST_CASE("a log is read line by line, and strange lines are skipped") {
+    CHECK(paths(parse_log(night)) == "/home:12 /cart:35 /pay:900 /home:3 /cart:900 /home:14 /about:35");
+    CHECK(parse_log("").empty());
+    CHECK_MESSAGE(parse_log("GET /a 200 1").size() == 1, "the last line may end without a line break");
+    CHECK_MESSAGE(parse_log("\n\nGET /a 200 1\n\n").size() == 1, "empty lines are skipped");
+}
+
+TEST_CASE("server errors have a status of 500 or more") {
+    CHECK(paths(server_errors(requests)) == "/pay:900 /cart:900");
+}
+
+TEST_CASE("server errors are a view: no copies, and later changes are visible") {
+    std::vector<Request> log{{"GET", "/a", 200, 1}, {"GET", "/b", 500, 2}, {"GET", "/c", 200, 3}};
+    auto errors = server_errors(log);
+    log[0].status = 502;
+    CHECK(paths(errors) == "/a:1 /b:2");
+    REQUIRE(errors.begin() != errors.end());
+    CHECK_MESSAGE(&*errors.begin() == &log[0], "the view must show the requests of the log itself");
+}
+
+TEST_CASE("the slowest requests come first, and ties keep the log's order") {
+    CHECK(paths(slowest(requests, 3)) == "/pay:900 /cart:900 /cart:35");
+    CHECK(paths(slowest(requests, 4)) == "/pay:900 /cart:900 /cart:35 /about:35");
+    CHECK(slowest(requests, 0).empty());
+    CHECK(slowest(requests, 100).size() == 7);
+}
+
+TEST_CASE("ties keep their order in a long log too") {
+    std::vector<Request> log;
+    for (int i = 0; i < 300; ++i) log.push_back({"GET", "/" + std::to_string(1000 + i), 200, i % 3});
+    const auto top = slowest(log, 100);
+    REQUIRE(top.size() == 100);
+    bool ordered = true;
+    for (std::size_t i = 1; i < top.size(); ++i) ordered = ordered && top[i - 1].path < top[i].path;
+    CHECK_MESSAGE(ordered, "100 requests are equally slow, but they came out in another order than in the log");
+}
+
+TEST_CASE("popular paths are ranked") {
+    CHECK(text(popular_paths(requests)) == "/home=3 /cart=2 /about=1 /pay=1");
+    CHECK(popular_paths({}).empty());
+}
+
+TEST_CASE("percentiles use the nearest rank") {
+    std::vector<Request> log;
+    for (int i = 1; i <= 100; ++i) log.push_back(took(i * 10));
+    std::ranges::shuffle(log, std::mt19937(7));
+    CHECK(percentile(log, 50) == 500);
+    CHECK(percentile(log, 95) == 950);
+    CHECK(percentile(log, 100) == 1000);
+    CHECK(percentile(log, 1) == 10);
+    const std::vector<Request> three{took(30), took(10), took(20)};
+    CHECK_MESSAGE(percentile(three, 50) == 20, "50 % of 3 is 1.5, rounded up to number 2");
+    CHECK_MESSAGE(percentile(three, 34) == 20, "34 % of 3 is 1.02, rounded up to number 2");
+    CHECK(percentile(three, 33) == 10);
+    CHECK(percentile({took(42)}, 1) == 42);
+}
+
+TEST_CASE("percentiles refuse impossible questions") {
+    CHECK_THROWS_AS(percentile({}, 50), std::invalid_argument);
+    CHECK_THROWS_AS(percentile({took(1)}, 0), std::invalid_argument);
+    CHECK_THROWS_AS(percentile({took(1)}, 101), std::invalid_argument);
+}

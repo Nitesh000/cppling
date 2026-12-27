@@ -61,3 +61,104 @@ hints = [
   'compact: read the tables from old to new into one map, so newer records replace older ones. Then drop the tombstones, write the result as the newest table, and only then remove the old files.',
   'Table 1 says k = v, table 2 says k is deleted. The merged table knows nothing of k. What does get find if the power fails when only one of the two old files is removed? Try both orders.',
 ]
+
+[[exercise]]
+id = "job_system"
+dir = "04_job_system"
+title = "Capstone: a work-stealing job system"
+kind = "project"
+mode = "test"
+level = 5
+sanitize = "thread"
+timeout = 40
+edit = ["job_system.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["work stealing", "Chase-Lev deque", "dependency graph", "helping while waiting"]
+docs = ["https://en.wikipedia.org/wiki/Work_stealing", "https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange", "https://en.cppreference.com/w/cpp/thread/condition_variable"]
+hints = [
+  'StealQueue::pop: first store bottom - 1, then load top. If top is larger, it was empty: restore bottom. If they are equal, this is the last item: win it with compare_exchange on top, then restore bottom.',
+  'A job needs: its function, a done flag, the exception, a counter of missing dependencies, and a list of jobs that wait for it. A mutex per job for the list, the flag and the exception is fine.',
+  'Sleeping without missing anything: keep a counter that grows (under the mutex) whenever something was scheduled or finished. Read the counter, search for work, and if there is none, wait until the counter differs from what you read.',
+  'Start the counter of missing dependencies one too high, and take the extra one away after the loop over `after`. Otherwise the job could start while you are still registering it.',
+  'Know your worker number with a thread_local variable. wait is then the same loop as the one of a worker: find a job and run it, or sleep, until the job you want is done.',
+]
+
+[[exercise]]
+id = "load_balancer"
+dir = "05_load_balancer"
+title = "Capstone: a load balancer"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 40
+edit = ["load_balancer.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["load balancing", "outlier ejection", "TCP proxy", "backpressure", "graceful shutdown"]
+docs = ["https://en.wikipedia.org/wiki/Load_balancing_(computing)", "https://man7.org/linux/man-pages/man2/poll.2.html", "https://man7.org/linux/man-pages/man2/shutdown.2.html"]
+hints = [
+  'Give Pool a vector of structs: the settings of a backend plus its state (active, score, failures, ejected until, ...). One function "is this a candidate right now?" collects all reasons against it, stage after stage.',
+  'Ejection: keep the end time set even after it has passed, until a trial works. pick marks "trial running" if it chooses such a backend. connected clears everything; failed starts the next, longer ejection.',
+  'Proxy: write a function transfer(from, to, pipe) for one direction: read if the buffer has room, write what is there, and if the sender has ended and the buffer is empty, call shutdown_write(to) once. Call it twice per connection.',
+  'Ask poll for POLLIN only while the buffer has room, and for POLLOUT only while there is something to write. If you want neither, use fd -1, or poll reports the hang-up for ever.',
+  'A connection is over when both directions have been passed on, or when one of them reports an error. While connecting, wait for POLLOUT, then ask connect_worked.',
+]
+
+[[exercise]]
+id = "tiny_language"
+dir = "06_tiny_language"
+title = "Capstone: a programming language"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 40
+edit = ["tiny.cpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["lexer", "Pratt parser", "bytecode", "virtual machine", "stack frames"]
+docs = ["https://craftinginterpreters.com/contents.html", "https://en.wikipedia.org/wiki/Operator-precedence_parser", "https://en.cppreference.com/w/cpp/utility/variant"]
+hints = [
+  'Compiler: keep the tokens and a position, with helpers peek, take, match(kind) and expect(kind). An emit(op, line, arg) appends to the code. Every statement must leave the stack as high as it was.',
+  'Expressions: binary(level) reads an operand, then loops while the next operator has a level >= the wanted one: take it, call binary(its level + 1), emit it. Assignment is handled where a name is read: if "=" follows and level is the lowest, it is an assignment.',
+  'Locals need no "define" instruction. When their value was computed, it lies on the stack exactly where the compiler counts the slot. Keep a vector of (name, depth). At the end of a block, emit one pop per local. Slot 0 belongs to the function itself.',
+  'Jumps forward: emit them with a wrong target, remember their position, and fill in the target when you get there. For a or b: jump_if_false to the right side, else jump to the end; before the right side, pop the left value.',
+  'Machine: each call has a frame with the function, the next instruction and the position of its slot 0 on the stack. call finds the function below its arguments, so the arguments are already in slots 1, 2, ... return_ cuts the stack back to slot 0 and pushes the result.',
+]
+
+[[exercise]]
+id = "search_engine"
+dir = "07_search_engine"
+title = "Capstone: a search engine"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 30
+edit = ["search_engine.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["inverted index", "query parser", "BM25", "edit distance", "varint compression"]
+docs = ["https://en.wikipedia.org/wiki/Inverted_index", "https://en.wikipedia.org/wiki/Okapi_BM25", "https://en.wikipedia.org/wiki/Levenshtein_distance"]
+hints = [
+  'Index: a std::map from word to a list of Posting. New documents have the largest id so far, so appending keeps every list sorted. Keep the texts and their lengths too: remove, scores and snippets need them.',
+  'Query parser: three functions that call each other. any = all ("OR" all)*, all = single single*, single = "-" single | "(" any ")" | "phrase" | word. Each returns a sorted list of ids. std::ranges::set_union and set_intersection do the rest.',
+  'Treat a single word as a phrase of length one. For a phrase, take each position p of the first word, and look whether word i has position p + i in the same document.',
+  'While parsing, collect the words for the score in a std::set, but only outside of a "-". snippet can use the same set.',
+  'Loading: write a small class Reader with number(), count() and text(). count() refuses numbers that are larger than the rest of the data. Then no damaged byte can make you reserve gigabytes.',
+]
+
+[[exercise]]
+id = "raft_kv"
+dir = "08_raft_kv"
+title = "Capstone: a replicated key-value store"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 60
+edit = ["raft_kv.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["Raft", "replicated state machine", "linearizability", "client sessions", "snapshots"]
+docs = ["https://raft.github.io/", "https://en.wikipedia.org/wiki/Raft_(algorithm)", "https://en.wikipedia.org/wiki/Linearizability"]
+hints = [
+  'Begin with your solutions of raft_election and raft_log. From the start, reach the log only through small helpers: last_index(), term_at(index), entry(index). When snapshots come in stage 6, only the helpers change.',
+  'One function sends a follower what it misses, starting at next[follower]. Heartbeats, new commands and refusals all use it. After a refusal, next = max(match + 1, min(next - 1, reply.match + 1)).',
+  'After each change of the commit index: while applied < commit, ++applied, and call apply if the command is not empty. Copy the command first, because the callback may change the log.',
+  'Server: keep a map from log index to (client, sequence, done). In apply, look up the index and compare client and sequence. After each tick and receive: if this is not the leader, answer everybody who waits with not_leader. Collect answers and call done only when Raft has finished.',
+  'Snapshots: a follower compares only entries behind its own snapshot, everything before is committed and equal. On InstallSnapshot, keep the entries behind it if the entry at its index has the same term, else drop the whole log. And the sessions belong into the snapshot.',
+]

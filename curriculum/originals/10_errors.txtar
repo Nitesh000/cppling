@@ -1,0 +1,1428 @@
+-- exercises/10_errors/01_exceptions/exceptions.hpp --
+// exceptions: When something goes wrong
+//
+// A function that cannot do its job can `throw` an exception. The function
+// stops at once, and so do its callers, one after the other, until somebody
+// catches the exception:
+//
+//     void open_door(int key) {
+//         if (key != 42) throw std::runtime_error("wrong key");
+//     }
+//
+//     try {
+//         open_door(7);
+//         std::cout << "welcome\n";              // skipped
+//     } catch (const std::runtime_error& e) {    // always catch by const&
+//         std::cout << e.what() << '\n';         // wrong key
+//     }
+//
+// The standard library throws too. `std::stoi("abc")` throws
+// `std::invalid_argument`, `std::stoi("99999999999")` throws
+// `std::out_of_range`. Both are kinds of `std::exception`.
+//
+// YOUR TASK:
+//   1. parse_seats turns text such as "3" into a number of cinema seats.
+//      It throws std::invalid_argument when the text is not a whole number
+//      ("abc", "", "3x"), and std::out_of_range when the number is not
+//      between 1 and 8. A number too large for an int counts as out of range.
+//   2. book never throws because of bad text. It returns
+//        "booked 3 seats"               for good input ("booked 1 seat" for one)
+//        "please type a number"         when the text is not a number
+//        "you can book 1 to 8 seats"    when the number is out of range
+//      Let it call parse_seats and catch what comes out.
+//
+// Check it:  ./cppling check exceptions
+// Stuck?     ./cppling hint exceptions
+
+#pragma once
+
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+
+inline int parse_seats(const std::string& text) {
+    // The second argument of std::stoi receives the number of characters it used.
+    std::size_t used = 0;
+    int seats = std::stoi(text, &used);
+    // TODO: "3x" and numbers outside 1 to 8 are still accepted.
+    return seats;
+}
+
+inline std::string book(const std::string& text) {
+    // TODO: catch the two kinds of errors.
+    int seats = parse_seats(text);
+    return "booked " + std::to_string(seats) + " seats";
+}
+-- exercises/10_errors/01_exceptions/exceptions_test.cpp --
+#include "exceptions.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+
+TEST_CASE("good numbers are returned") {
+    for (int n = 1; n <= 8; ++n) {
+        CAPTURE(n);
+        CHECK(parse_seats(std::to_string(n)) == n);
+    }
+}
+
+TEST_CASE("text that is not a number throws std::invalid_argument") {
+    for (std::string text : {"abc", "", "3x", "2 4", "1.5"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse_seats(text), std::invalid_argument);
+    }
+}
+
+TEST_CASE("numbers that make no sense throw std::out_of_range") {
+    for (std::string text : {"0", "-1", "9", "100", "99999999999999"}) {
+        CAPTURE(text);
+        CHECK_THROWS_AS(parse_seats(text), std::out_of_range);
+    }
+}
+
+TEST_CASE("an error has a message") {
+    try {
+        parse_seats("9");
+    } catch (const std::exception& e) {
+        CHECK_MESSAGE(std::string(e.what()) != "", "what() should tell the reader what went wrong");
+    }
+}
+
+TEST_CASE("book confirms good input") {
+    CHECK(book("3") == "booked 3 seats");
+    CHECK(book("1") == "booked 1 seat");
+}
+
+TEST_CASE("book turns every error into a friendly sentence") {
+    CHECK(book("abc") == "please type a number");
+    CHECK(book("") == "please type a number");
+    CHECK(book("4 or 5") == "please type a number");
+    CHECK(book("0") == "you can book 1 to 8 seats");
+    CHECK(book("99999999999999") == "you can book 1 to 8 seats");
+}
+-- exercises/10_errors/02_custom_exceptions/custom_exceptions.hpp --
+// custom_exceptions: Errors that carry facts
+//
+// A message is made for people. A program that wants to react needs facts, so
+// real projects define their own exception types. Derive from
+// `std::runtime_error`, hand it the message, and add members:
+//
+//     class FileMissing : public std::runtime_error {
+//     public:
+//         explicit FileMissing(std::string path)
+//             : std::runtime_error("no such file: " + path), path_(std::move(path)) {}
+//         const std::string& path() const { return path_; }
+//     private:
+//         std::string path_;
+//     };
+//
+// Families of exceptions are useful: a handler for the base class catches all
+// classes derived from it. Handlers are tried from top to bottom, and the first
+// one that fits wins. In a handler, `throw;` passes the current exception on.
+//
+// YOUR TASK:
+//   1. InsufficientFunds: the message is "missing 30 euros", missing() returns 30
+//      (what was wanted minus the balance).
+//   2. CardExpired: the message is "card expired in 2019", year() returns 2019.
+//   3. Card::pay throws CardExpired when the card's last year is before the
+//      current year, else InsufficientFunds when the balance is too small. A
+//      payment that fails takes no money.
+//   4. explain calls pay and returns "paid", "top up 30 euros", "order a new
+//      card" or, for every other PaymentError, "payment failed: " + its message.
+//   5. audited_pay writes the message to the log and passes the exception on.
+//      Something gets lost on the way. Repair it.
+//
+// Check it:  ./cppling check custom_exceptions
+// Stuck?     ./cppling hint custom_exceptions
+
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// The base class of the family.
+class PaymentError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;  // take over its constructors
+};
+
+class InsufficientFunds : public PaymentError {
+public:
+    InsufficientFunds(int balance, int wanted) : PaymentError("TODO") {
+        (void)balance, (void)wanted;  // TODO
+    }
+    int missing() const { return 0; }  // TODO
+};
+
+class CardExpired : public PaymentError {
+public:
+    explicit CardExpired(int year) : PaymentError("TODO") {
+        (void)year;  // TODO
+    }
+    int year() const { return 0; }  // TODO
+};
+
+class Card {
+public:
+    Card(int balance, int last_year) : balance_(balance), last_year_(last_year) {}
+    virtual ~Card() = default;
+
+    virtual void pay(int euros, int current_year) {
+        (void)current_year;  // TODO: throw when the payment is impossible.
+        balance_ -= euros;
+    }
+
+    int balance() const { return balance_; }
+    int last_year() const { return last_year_; }
+
+private:
+    int balance_;
+    int last_year_;
+};
+
+inline std::string explain(Card& card, int euros, int current_year) {
+    // TODO
+    card.pay(euros, current_year);
+    return "paid";
+}
+
+inline void audited_pay(Card& card, int euros, int current_year, std::vector<std::string>& log) {
+    try {
+        card.pay(euros, current_year);
+    } catch (PaymentError e) {
+        log.push_back(e.what());
+        throw e;
+    }
+}
+-- exercises/10_errors/02_custom_exceptions/custom_exceptions_test.cpp --
+#include "custom_exceptions.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+struct StolenCard : Card {
+    StolenCard() : Card(1000, 2099) {}
+    void pay(int, int) override { throw PaymentError("card reported stolen"); }
+};
+struct BrokenReader : Card {
+    BrokenReader() : Card(1000, 2099) {}
+    void pay(int, int) override { throw std::logic_error("reader is not plugged in"); }
+};
+}  // namespace
+
+TEST_CASE("InsufficientFunds knows how much is missing") {
+    InsufficientFunds e(20, 50);
+    CHECK(e.missing() == 30);
+    CHECK(std::string(e.what()) == "missing 30 euros");
+}
+
+TEST_CASE("CardExpired knows the year") {
+    CardExpired e(2019);
+    CHECK(e.year() == 2019);
+    CHECK(std::string(e.what()) == "card expired in 2019");
+}
+
+TEST_CASE("a good payment takes the money") {
+    Card card(100, 2030);
+    card.pay(60, 2025);
+    CHECK(card.balance() == 40);
+    card.pay(40, 2030);  // everything that is left, in the last valid year
+    CHECK(card.balance() == 0);
+}
+
+TEST_CASE("a failed payment throws and takes nothing") {
+    Card poor(20, 2030);
+    CHECK_THROWS_AS(poor.pay(21, 2025), InsufficientFunds);
+    CHECK(poor.balance() == 20);
+
+    Card old(20, 2019);
+    CHECK_THROWS_AS(old.pay(5, 2020), CardExpired);
+    CHECK_MESSAGE(old.balance() == 20, "an expired card must not be charged");
+}
+
+TEST_CASE("an expired card is reported before missing money") {
+    Card card(1, 2019);
+    CHECK_THROWS_AS(card.pay(50, 2025), CardExpired);
+}
+
+TEST_CASE("explain reacts to each kind of error") {
+    Card good(100, 2030), poor(20, 2030), old(100, 2019);
+    StolenCard stolen;
+    CHECK(explain(good, 10, 2025) == "paid");
+    CHECK(explain(poor, 50, 2025) == "top up 30 euros");
+    CHECK(explain(old, 10, 2025) == "order a new card");
+    CHECK(explain(stolen, 10, 2025) == "payment failed: card reported stolen");
+}
+
+TEST_CASE("explain leaves errors alone that have nothing to do with payments") {
+    BrokenReader broken;
+    CHECK_THROWS_AS(explain(broken, 1, 2025), std::logic_error);
+}
+
+TEST_CASE("audited_pay writes the log and passes on the complete exception") {
+    Card poor(20, 2030);
+    std::vector<std::string> log;
+    try {
+        audited_pay(poor, 50, 2025, log);
+        FAIL_CHECK("the exception should have reached the caller");
+    } catch (const InsufficientFunds& e) {
+        CHECK(e.missing() == 30);
+    } catch (const PaymentError&) {
+        FAIL_CHECK("the caller received a plain PaymentError, not the InsufficientFunds that pay had thrown");
+    }
+    CHECK(log == std::vector<std::string>{"missing 30 euros"});
+}
+-- exercises/10_errors/03_noexcept_quiz/noexcept_quiz.hpp --
+// noexcept_quiz: Quiz: what happens after a throw?
+//
+// While an exception travels up to its handler, C++ destroys the local objects
+// of every function it leaves. This is called stack unwinding, and it is the
+// reason why RAII works.
+//
+// `noexcept` after a function's parameters is a promise: no exception leaves
+// this function. If one tries to, the program ends at once: `std::terminate`.
+// The operator `noexcept(expression)` tells whether an expression has made that
+// promise. It only looks at declarations and runs nothing:
+//
+//     int twice(int x) noexcept { return 2 * x; }
+//     static_assert(noexcept(twice(1)));
+//
+// YOUR TASK: read the code below and write your prediction into the answers.
+// Don't run anything first. Being wrong is the best way to remember it. Change
+// only the answers.
+//
+// Check it:  ./cppling check noexcept_quiz
+// Stuck?     ./cppling hint noexcept_quiz
+
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// ---- Question 1 -------------------------------------------------------------
+// Which letters does `trace` contain at the end of question1, in which order?
+
+struct Noisy {
+    std::string& trace;
+    char letter;
+    ~Noisy() { trace += letter; }
+};
+
+inline void inner(std::string& trace) {
+    Noisy b{trace, 'b'};
+    Noisy c{trace, 'c'};
+    throw std::runtime_error("oops");
+    Noisy d{trace, 'd'};
+}
+
+inline std::string question1() {
+    std::string trace;
+    try {
+        Noisy a{trace, 'a'};
+        inner(trace);
+        trace += 'x';
+    } catch (const std::exception&) {
+        trace += '!';
+    }
+    return trace;
+}
+inline constexpr std::string_view answer1 = "?";  // such as "xyz"
+
+// ---- Question 2 -------------------------------------------------------------
+// A constructor throws. Which letters end up in `trace`?
+
+struct Rocket {
+    std::string& trace;
+    Noisy engine;
+    explicit Rocket(std::string& t) : trace(t), engine{t, 'e'} { throw std::runtime_error("engine too hot"); }
+    ~Rocket() { trace += 'r'; }
+};
+
+inline std::string question2() {
+    std::string trace;
+    try {
+        Rocket rocket(trace);
+    } catch (const std::exception&) {
+    }
+    return trace;
+}
+inline constexpr std::string_view answer2 = "?";
+
+// ---- Question 3 -------------------------------------------------------------
+// Which of these made the promise? Answer "yes" or "no".
+
+struct Plain {
+    std::string name;
+    ~Plain() {}  // the word noexcept does not appear here
+};
+
+inline constexpr std::string_view answer3a = "?";  // noexcept(numbers.push_back(1)), numbers is a std::vector<int>
+inline constexpr std::string_view answer3b = "?";  // noexcept(numbers.size())
+inline constexpr std::string_view answer3c = "?";  // noexcept(plain.~Plain())
+
+// ---- Question 4 -------------------------------------------------------------
+// Does the program survive each of these calls? Answer "yes" or "no".
+
+inline void fail() { throw std::runtime_error("oops"); }
+
+inline void promise() noexcept { fail(); }
+
+inline void question4a() {
+    try {
+        promise();
+    } catch (...) {
+    }
+}
+inline constexpr std::string_view answer4a = "?";
+
+struct Loud {
+    ~Loud() noexcept(false) { fail(); }  // may throw, and says so
+};
+
+inline void question4b() {
+    try {
+        Loud loud;
+    } catch (...) {
+    }
+}
+inline constexpr std::string_view answer4b = "?";
+
+inline void question4c() {
+    try {
+        Loud loud;
+        fail();
+    } catch (...) {
+    }
+}
+inline constexpr std::string_view answer4c = "?";
+
+// ---- Question 5 -------------------------------------------------------------
+// The vector is full, so push_back needs a larger block and has to bring the
+// old element along. Does it copy or move that element? Answer "copy" or "move".
+
+template <bool Promise>
+struct Parcel {
+    std::string* how;
+    explicit Parcel(std::string* h) : how(h) {}
+    Parcel(const Parcel& other) : how(other.how) { *how = "copy"; }
+    Parcel(Parcel&& other) noexcept(Promise) : how(other.how) { *how = "move"; }
+};
+
+template <bool Promise>
+std::string question5() {
+    std::string how, ignored;
+    std::vector<Parcel<Promise>> parcels;
+    parcels.emplace_back(&how);
+    parcels.shrink_to_fit();
+    while (parcels.size() < parcels.capacity()) parcels.emplace_back(&ignored);
+    how.clear();
+    parcels.emplace_back(&ignored);
+    return how;
+}
+inline constexpr std::string_view answer5a = "?";  // question5<true>():  the move constructor is noexcept
+inline constexpr std::string_view answer5b = "?";  // question5<false>(): it is not
+-- exercises/10_errors/03_noexcept_quiz/noexcept_quiz_test.cpp --
+#include "noexcept_quiz.hpp"
+
+#include <doctest/doctest.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+void grade(std::string_view question, std::string_view answer, std::string_view real, std::string_view think) {
+    if (answer == "?")
+        FAIL_CHECK("question " << question << ": not answered yet");
+    else if (answer != real)
+        FAIL_CHECK("question " << question << ": \"" << answer << "\" is wrong. " << think);
+}
+
+// Runs the code in a second process, so that a crash doesn't end the tests.
+std::string_view survives(void (*code)()) {
+    std::cout.flush();
+    std::fflush(nullptr);
+    pid_t child = fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        std::set_terminate([] { _exit(3); });
+        code();
+        _exit(0);
+    }
+    int status = 0;
+    REQUIRE(waitpid(child, &status, 0) == child);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "yes" : "no";
+}
+
+}  // namespace
+
+TEST_CASE("question 1: unwinding") {
+    grade("1", answer1, question1(),
+          "Which objects existed at the moment of the throw? In which order are local objects destroyed? "
+          "Does the handler run before or after that?");
+}
+
+TEST_CASE("question 2: a constructor that throws") {
+    grade("2", answer2, question2(),
+          "An object exists only when its constructor has finished. Was `rocket` ever complete? Was its member?");
+}
+
+TEST_CASE("question 3: who made the promise?") {
+    std::vector<int> numbers;
+    Plain plain;
+    grade("3a", answer3a, noexcept(numbers.push_back(1)) ? "yes" : "no", "What if there is no memory left?");
+    grade("3b", answer3b, noexcept(numbers.size()) ? "yes" : "no", "What could go wrong when reading a size?");
+    grade("3c", answer3c, noexcept(plain.~Plain()) ? "yes" : "no", "Destructors have a rule of their own.");
+}
+
+TEST_CASE("question 4: does the program survive?") {
+    grade("4a", answer4a, survives(question4a), "Does the exception ever get as far as the handler?");
+    grade("4b", answer4b, survives(question4b), "How many exceptions are travelling, and who promised what?");
+    grade("4c", answer4c, survives(question4c), "The destructor runs because an exception is on its way already.");
+}
+
+TEST_CASE("question 5: copy or move?") {
+    const char* think =
+        "Imagine something throws when half of the elements have been brought over. "
+        "Could the vector still go back to how it was?";
+    grade("5a", answer5a, question5<true>(), think);
+    grade("5b", answer5b, question5<false>(), think);
+}
+-- exercises/10_errors/04_exception_safety/exception_safety.hpp --
+// exception_safety: Bug hunt: the half-shipped order
+//
+// Code that throws leaves the normal path. The question is what it leaves
+// behind. Professionals use these names:
+//
+//     basic guarantee    nothing leaks, all objects are still usable
+//     strong guarantee   it worked, or nothing has changed at all
+//     nothrow guarantee  it never throws (destructors, swap, moves)
+//
+// The usual recipe for the strong guarantee: first do everything that can fail,
+// on the side. Then make the change with steps that cannot fail.
+//
+//     std::vector<int> bigger = numbers;   // may throw, `numbers` is untouched
+//     bigger.push_back(expensive());       // may throw, `numbers` is untouched
+//     numbers.swap(bigger);                // cannot throw
+//
+// This warehouse works well as long as every order can be delivered. After an
+// impossible order, strange things happen: goods are gone, the warehouse is
+// "busy" for ever, and memory leaks.
+//
+// YOUR TASK: find the three problems and repair `ship`, so that it gives the
+// strong guarantee. Don't change what a successful order does, nor the types
+// of the exceptions. An order may contain the same item more than once.
+//
+// Check it:  ./cppling check exception_safety
+// Stuck?     ./cppling hint exception_safety
+
+#pragma once
+
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Line {
+    std::string item;
+    int amount;
+};
+
+// Prints an address label. Refuses an empty address.
+struct Label {
+    std::string text;
+    explicit Label(const std::string& address) : text("To: " + address) {
+        if (address.empty()) throw std::invalid_argument("the address is empty");
+    }
+};
+
+class Warehouse {
+public:
+    explicit Warehouse(std::map<std::string, int> stock) : stock_(std::move(stock)) {}
+
+    // Takes all items of an order out of the stock and returns the parcel's text.
+    std::string ship(const std::vector<Line>& order, const std::string& address) {
+        if (busy_) throw std::logic_error("the warehouse is busy");
+        busy_ = true;
+
+        std::string* contents = new std::string;
+        for (const Line& line : order) {
+            auto found = stock_.find(line.item);
+            if (found == stock_.end() || found->second < line.amount)
+                throw std::runtime_error("not enough " + line.item);
+            found->second -= line.amount;
+            *contents += std::to_string(line.amount) + " x " + line.item + "\n";
+        }
+        ++shipped_;
+
+        Label label(address);
+        std::string parcel = label.text + "\n" + *contents;
+        delete contents;
+
+        busy_ = false;
+        return parcel;
+    }
+
+    int in_stock(const std::string& item) const {
+        auto found = stock_.find(item);
+        return found == stock_.end() ? 0 : found->second;
+    }
+    int shipped() const { return shipped_; }
+    bool busy() const { return busy_; }
+
+private:
+    std::map<std::string, int> stock_;
+    int shipped_ = 0;
+    bool busy_ = false;
+};
+-- exercises/10_errors/04_exception_safety/exception_safety_test.cpp --
+#include "exception_safety.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+
+namespace {
+Warehouse sample() { return Warehouse({{"lamp", 5}, {"chair", 2}, {"table", 1}}); }
+
+void check_untouched(const Warehouse& w) {
+    CHECK_MESSAGE(w.in_stock("lamp") == 5, "a failed order must not take any lamps");
+    CHECK_MESSAGE(w.in_stock("chair") == 2, "a failed order must not take any chairs");
+    CHECK_MESSAGE(w.in_stock("table") == 1, "a failed order must not take any tables");
+    CHECK_MESSAGE(w.shipped() == 0, "a failed order is not a shipped order");
+    CHECK_MESSAGE(!w.busy(), "nobody is working any more, so the warehouse is not busy");
+}
+}  // namespace
+
+TEST_CASE("a possible order is shipped") {
+    Warehouse w = sample();
+    CHECK(w.ship({{"lamp", 2}, {"chair", 2}}, "Ada, London") == "To: Ada, London\n2 x lamp\n2 x chair\n");
+    CHECK(w.in_stock("lamp") == 3);
+    CHECK(w.in_stock("chair") == 0);
+    CHECK(w.shipped() == 1);
+    CHECK_FALSE(w.busy());
+}
+
+TEST_CASE("when the last item is missing, nothing changes") {
+    Warehouse w = sample();
+    CHECK_THROWS_AS(w.ship({{"lamp", 1}, {"chair", 1}, {"sofa", 1}}, "Ada"), std::runtime_error);
+    check_untouched(w);
+}
+
+TEST_CASE("when the address is refused, nothing changes") {
+    Warehouse w = sample();
+    CHECK_THROWS_AS(w.ship({{"lamp", 1}}, ""), std::invalid_argument);
+    check_untouched(w);
+}
+
+TEST_CASE("the same item twice in one order counts twice") {
+    Warehouse w = sample();
+    CHECK_THROWS_AS(w.ship({{"lamp", 3}, {"lamp", 3}}, "Ada"), std::runtime_error);
+    check_untouched(w);
+    CHECK(w.ship({{"lamp", 2}, {"lamp", 3}}, "Ada") == "To: Ada\n2 x lamp\n3 x lamp\n");
+    CHECK(w.in_stock("lamp") == 0);
+}
+
+TEST_CASE("life goes on after a failed order") {
+    Warehouse w = sample();
+    CHECK_THROWS(w.ship({{"sofa", 1}}, "Ada"));
+    CHECK_NOTHROW(w.ship({{"table", 1}}, "Bob"));
+    CHECK(w.in_stock("table") == 0);
+    CHECK(w.shipped() == 1);
+}
+-- exercises/10_errors/05_optional_values/optional_values.hpp --
+// optional_values: Maybe a value
+//
+// Not finding something is often no error at all. `std::optional<T>` holds
+// either a T or nothing, and the type tells every reader about it:
+//
+//     std::optional<int> first_even(const std::vector<int>& v) {
+//         for (int x : v)
+//             if (x % 2 == 0) return x;
+//         return std::nullopt;                  // nothing
+//     }
+//
+//     if (auto x = first_even(v)) use(*x);      // * reads the value
+//     int n = first_even(v).value_or(0);        // or a replacement
+//
+// C++23 can chain steps. An empty optional skips all of them:
+//
+//     .transform(f)   f takes the value and returns a new value
+//     .and_then(f)    f takes the value and returns an optional
+//     .or_else(f)     f is called when there is nothing, returns an optional
+//
+// Before optional, people returned -1 or "" for "nothing", and sooner or later
+// somebody calculated with the -1.
+//
+// YOUR TASK: write the four functions.
+//   1. find_member returns the member with that name, or nothing.
+//   2. domain_of returns the part after the @ of an email address, or nothing
+//      if there is no @ or nothing behind it.
+//   3. domain_of_member combines both: nothing if the member doesn't exist or
+//      has no email address.
+//   4. points_after_bonus returns the member's points plus 10, or 0 for
+//      somebody who isn't a member.
+//   Try to write 3 and 4 as one chain, without `if`.
+//
+// Check it:  ./cppling check optional_values
+// Stuck?     ./cppling hint optional_values
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Member {
+    std::string name;
+    std::optional<std::string> email;
+    int points = 0;
+};
+
+inline std::optional<Member> find_member(const std::vector<Member>& members, const std::string& name) {
+    (void)members, (void)name;  // TODO
+    return std::nullopt;
+}
+
+inline std::optional<std::string> domain_of(const std::string& email) {
+    (void)email;  // TODO
+    return std::nullopt;
+}
+
+inline std::optional<std::string> domain_of_member(const std::vector<Member>& members, const std::string& name) {
+    (void)members, (void)name;  // TODO
+    return std::nullopt;
+}
+
+inline int points_after_bonus(const std::vector<Member>& members, const std::string& name) {
+    (void)members, (void)name;  // TODO
+    return -1;
+}
+-- exercises/10_errors/05_optional_values/optional_values_test.cpp --
+#include "optional_values.hpp"
+
+#include <doctest/doctest.h>
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+const std::vector<Member> club = {
+    {"Ada", "ada@engines.org", 120},
+    {"Bob", std::nullopt, 0},
+    {"Cleo", "cleo-at-home", 7},
+};
+
+// For readable messages.
+std::string show(const std::optional<std::string>& s) { return s ? "\"" + *s + "\"" : "nothing"; }
+}  // namespace
+
+TEST_CASE("find_member finds people by name") {
+    auto ada = find_member(club, "Ada");
+    REQUIRE_MESSAGE(ada.has_value(), "Ada is a member");
+    CHECK(ada->points == 120);
+    auto cleo = find_member(club, "Cleo");
+    REQUIRE_MESSAGE(cleo.has_value(), "Cleo is the last member of the list");
+    CHECK(cleo->name == "Cleo");
+}
+
+TEST_CASE("find_member returns nothing for strangers") {
+    CHECK_FALSE(find_member(club, "Dan").has_value());
+    CHECK_FALSE(find_member(club, "").has_value());
+    CHECK_FALSE(find_member({}, "Ada").has_value());
+}
+
+TEST_CASE("domain_of returns what follows the @") {
+    CHECK(show(domain_of("ada@engines.org")) == show("engines.org"));
+    CHECK(show(domain_of("@x")) == show("x"));
+}
+
+TEST_CASE("domain_of returns nothing when there is no domain") {
+    CHECK(show(domain_of("nobody")) == "nothing");
+    CHECK(show(domain_of("")) == "nothing");
+    CHECK(show(domain_of("ada@")) == "nothing");
+}
+
+TEST_CASE("domain_of_member handles every missing piece") {
+    CHECK(show(domain_of_member(club, "Ada")) == show("engines.org"));
+    CHECK_MESSAGE(show(domain_of_member(club, "Bob")) == "nothing", "Bob has no email address");
+    CHECK_MESSAGE(show(domain_of_member(club, "Cleo")) == "nothing", "Cleo's address has no @");
+    CHECK_MESSAGE(show(domain_of_member(club, "Dan")) == "nothing", "Dan is not a member");
+}
+
+TEST_CASE("only members get a bonus") {
+    CHECK(points_after_bonus(club, "Ada") == 130);
+    CHECK_MESSAGE(points_after_bonus(club, "Bob") == 10, "Bob is a member with 0 points");
+    CHECK_MESSAGE(points_after_bonus(club, "Dan") == 0, "Dan is not a member");
+}
+-- exercises/10_errors/06_expected_chain/expected_chain.hpp --
+// expected_chain: A value or a reason
+//
+// `std::optional` says "nothing", but not why. `std::expected<T, E>` (C++23)
+// holds either a T or an error of type E:
+//
+//     std::expected<double, std::string> root(double x) {
+//         if (x < 0) return std::unexpected("negative");   // the error
+//         return std::sqrt(x);                             // the value
+//     }
+//
+//     auto r = root(-1);
+//     if (r) use(*r); else report(r.error());
+//
+// When to use which? Exceptions are good for rare problems that are handled far
+// away. `expected` is good for problems that happen every day, like bad input:
+// the possible errors are part of the function's type.
+//
+// The steps can be chained like railway points. After the first error, the train
+// stays on the error track and the remaining steps are skipped:
+//
+//     value track   --> parse --> check --> price --> result
+//                         \         \
+//     error track   -------+---------+--------------> error
+//
+//     .and_then(f)          f(value) returns an expected and may fail
+//     .transform(f)         f(value) returns a plain value
+//     .transform_error(f)   f(error) returns a different error
+//
+// YOUR TASK:
+//   1. parse_order reads "3 apples": digits, one space, a name. Everything else
+//      is OrderError::bad_format, also a number that doesn't fit into an int.
+//      An amount of zero is OrderError::bad_amount.
+//   2. Shop::reserve takes the amount out of the stock and returns the order
+//      unchanged. OrderError::unknown_item and OrderError::sold_out are possible.
+//   3. Shop::total_cents chains parse_order, reserve and the calculation of the
+//      price (amount * cents for one).
+//   4. Shop::receipt returns "total: 90" or "sorry: " + describe(error).
+//
+// Check it:  ./cppling check expected_chain
+// Stuck?     ./cppling hint expected_chain
+
+#pragma once
+
+#include <expected>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+
+enum class OrderError { bad_format, bad_amount, unknown_item, sold_out };
+
+inline std::string describe(OrderError e) {
+    switch (e) {
+        case OrderError::bad_format: return "I did not understand that";
+        case OrderError::bad_amount: return "order at least one";
+        case OrderError::unknown_item: return "we don't sell that";
+        case OrderError::sold_out: return "not enough left";
+    }
+    std::unreachable();
+}
+
+struct Order {
+    int amount;
+    std::string item;
+};
+
+struct Product {
+    int cents;
+    int stock;
+};
+
+inline std::expected<Order, OrderError> parse_order(std::string_view text) {
+    // Tip: std::from_chars (in <charconv>) reads a number without throwing.
+    (void)text;  // TODO
+    return Order{0, "TODO"};
+}
+
+class Shop {
+public:
+    explicit Shop(std::map<std::string, Product> products) : products_(std::move(products)) {}
+
+    std::expected<Order, OrderError> reserve(Order order) {
+        // TODO
+        return order;
+    }
+
+    std::expected<int, OrderError> total_cents(std::string_view text) {
+        (void)text;  // TODO
+        return 0;
+    }
+
+    std::string receipt(std::string_view text) {
+        (void)text;  // TODO
+        return "";
+    }
+
+    int stock(const std::string& item) const { return products_.at(item).stock; }
+
+private:
+    std::map<std::string, Product> products_;
+};
+-- exercises/10_errors/06_expected_chain/expected_chain_test.cpp --
+#include "expected_chain.hpp"
+
+#include <doctest/doctest.h>
+
+#include <expected>
+#include <string>
+
+namespace {
+Shop sample() { return Shop({{"apples", {30, 10}}, {"melon", {250, 1}}}); }
+
+std::string show(OrderError e) {
+    switch (e) {
+        case OrderError::bad_format: return "bad_format";
+        case OrderError::bad_amount: return "bad_amount";
+        case OrderError::unknown_item: return "unknown_item";
+        case OrderError::sold_out: return "sold_out";
+    }
+    return "?";
+}
+std::string show(const std::expected<Order, OrderError>& o) {
+    return o ? std::to_string(o->amount) + " of " + o->item : show(o.error());
+}
+std::string show(const std::expected<int, OrderError>& n) { return n ? std::to_string(*n) : show(n.error()); }
+}  // namespace
+
+TEST_CASE("parse_order reads an amount and an item") {
+    CHECK(show(parse_order("3 apples")) == "3 of apples");
+    CHECK(show(parse_order("12 red apples")) == "12 of red apples");
+}
+
+TEST_CASE("parse_order explains what is wrong") {
+    for (std::string text : {"", "apples", "3", "3 ", "3apples", " 3 apples", "x3 apples", "-3 apples",
+                             "99999999999 apples"}) {
+        CAPTURE(text);
+        CHECK(show(parse_order(text)) == "bad_format");
+    }
+    CHECK(show(parse_order("0 apples")) == "bad_amount");
+}
+
+TEST_CASE("reserve takes goods out of the stock") {
+    Shop shop = sample();
+    CHECK(show(shop.reserve({4, "apples"})) == "4 of apples");
+    CHECK(shop.stock("apples") == 6);
+    CHECK_MESSAGE(show(shop.reserve({6, "apples"})) == "6 of apples", "the last six may be sold too");
+    CHECK(shop.stock("apples") == 0);
+}
+
+TEST_CASE("reserve reports what is not possible") {
+    Shop shop = sample();
+    CHECK(show(shop.reserve({1, "pears"})) == "unknown_item");
+    CHECK(show(shop.reserve({2, "melon"})) == "sold_out");
+    CHECK_MESSAGE(shop.stock("melon") == 1, "a failed reservation takes nothing");
+}
+
+TEST_CASE("total_cents runs all steps") {
+    Shop shop = sample();
+    CHECK(show(shop.total_cents("3 apples")) == "90");
+    CHECK(show(shop.total_cents("1 melon")) == "250");
+    CHECK(shop.stock("apples") == 7);
+}
+
+TEST_CASE("total_cents returns the first error") {
+    Shop shop = sample();
+    CHECK(show(shop.total_cents("melon")) == "bad_format");
+    CHECK(show(shop.total_cents("0 pears")) == "bad_amount");
+    CHECK(show(shop.total_cents("1 pears")) == "unknown_item");
+    CHECK(show(shop.total_cents("11 apples")) == "sold_out");
+    CHECK(shop.stock("apples") == 10);
+}
+
+TEST_CASE("the receipt is made for people") {
+    Shop shop = sample();
+    CHECK(shop.receipt("3 apples") == "total: 90");
+    CHECK(shop.receipt("three apples") == "sorry: I did not understand that");
+    CHECK(shop.receipt("2 melon") == "sorry: not enough left");
+}
+-- exercises/10_errors/07_error_codes/error_codes.hpp --
+// error_codes: The language of the operating system
+//
+// Operating systems report problems as numbers: 2 means "no such file" on
+// Linux. `std::error_code` wraps such a number together with its category, which
+// knows the family of the number and can turn it into text:
+//
+//     std::error_code ec;
+//     std::filesystem::remove("notes.txt", ec);     // doesn't throw
+//     if (ec) std::cerr << ec.message() << '\n';
+//     if (ec == std::errc::permission_denied) ...   // compare portably
+//
+// `ec` is "false" when its number is 0. Most std::filesystem functions exist
+// twice: one throws, one fills in an error_code. Networking libraries such as
+// Asio do the same.
+//
+// You can give your own enum the same abilities. It needs three pieces:
+//
+//     your enum --make_error_code--> std::error_code { number, category }
+//                                                         |
+//              a class derived from std::error_category --+-- name(), message()
+//
+// The category can also translate its numbers to general conditions, so that
+// callers can write `ec == std::errc::...` without knowing your enum.
+//
+// YOUR TASK: a robot reports problems as RobotError.
+//   1. RobotCategory: name() is "robot". The messages are "ok", "battery empty",
+//      "path blocked" and "no permission", else "unknown robot error".
+//   2. default_error_condition: path_blocked means the same as
+//      std::errc::device_or_resource_busy, no_permission the same as
+//      std::errc::permission_denied. For all others, keep the line that is there.
+//   3. make_error_code connects a RobotError with the category.
+//   4. file_size_or returns the size of a file, and the replacement if the size
+//      cannot be found out. It must not throw.
+//
+// Check it:  ./cppling check error_codes
+// Stuck?     ./cppling hint error_codes
+
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <system_error>
+
+// 0 must mean success, because error_code treats 0 as "no error".
+enum class RobotError { ok = 0, battery_empty, path_blocked, no_permission };
+
+// Tells the standard library that a RobotError may be turned into an error_code.
+template <>
+struct std::is_error_code_enum<RobotError> : std::true_type {};
+
+class RobotCategory : public std::error_category {
+public:
+    const char* name() const noexcept override {
+        return "TODO";
+    }
+
+    std::string message(int number) const override {
+        // Tip: static_cast<RobotError>(number) gives you the enum back.
+        (void)number;  // TODO
+        return "TODO";
+    }
+
+    std::error_condition default_error_condition(int number) const noexcept override {
+        // TODO
+        return std::error_condition(number, *this);
+    }
+};
+
+// Categories are compared by address, so there must be only one object.
+inline const std::error_category& robot_category() {
+    static const RobotCategory category;
+    return category;
+}
+
+inline std::error_code make_error_code(RobotError e) {
+    (void)e;  // TODO
+    return std::error_code();
+}
+
+inline std::uintmax_t file_size_or(const std::filesystem::path& path, std::uintmax_t replacement) {
+    // TODO: this version throws for a missing file.
+    (void)replacement;
+    return std::filesystem::file_size(path);
+}
+-- exercises/10_errors/07_error_codes/error_codes_test.cpp --
+#include "error_codes.hpp"
+
+#include <doctest/doctest.h>
+
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+
+namespace fs = std::filesystem;
+
+namespace {
+std::error_code drive(int battery, bool wall) {
+    if (battery == 0) return RobotError::battery_empty;  // uses your make_error_code
+    if (wall) return RobotError::path_blocked;
+    return {};
+}
+}  // namespace
+
+TEST_CASE("a RobotError becomes an error_code") {
+    std::error_code ec = RobotError::battery_empty;
+    CHECK_MESSAGE(static_cast<bool>(ec), "an error_code that holds an error must be true");
+    CHECK(ec.value() == static_cast<int>(RobotError::battery_empty));
+    CHECK_MESSAGE(&ec.category() == &robot_category(), "the code must belong to robot_category()");
+}
+
+TEST_CASE("ok is not an error") {
+    std::error_code ec = RobotError::ok;
+    CHECK_FALSE(static_cast<bool>(ec));
+}
+
+TEST_CASE("the category has a name and messages") {
+    CHECK(std::string(robot_category().name()) == "robot");
+    CHECK(robot_category().message(0) == "ok");
+    CHECK(robot_category().message(1) == "battery empty");
+    CHECK(robot_category().message(2) == "path blocked");
+    CHECK(robot_category().message(3) == "no permission");
+    CHECK(robot_category().message(99) == "unknown robot error");
+    CHECK(std::error_code(RobotError::path_blocked).message() == "path blocked");
+}
+
+TEST_CASE("callers can compare with the exact error") {
+    CHECK(drive(0, false) == RobotError::battery_empty);
+    CHECK(drive(5, true) == RobotError::path_blocked);
+    CHECK(drive(5, true) != RobotError::battery_empty);
+    CHECK_FALSE(static_cast<bool>(drive(5, false)));
+}
+
+TEST_CASE("callers can compare with a general condition") {
+    CHECK(drive(5, true) == std::errc::device_or_resource_busy);
+    CHECK(make_error_code(RobotError::no_permission) == std::errc::permission_denied);
+    CHECK_FALSE(drive(5, true) == std::errc::permission_denied);
+    CHECK_MESSAGE(drive(0, false) != std::errc::operation_not_permitted,
+                  "battery_empty has the number 1, but it has nothing to do with errno 1");
+}
+
+TEST_CASE("an error_code can travel inside an exception") {
+    try {
+        throw std::system_error(make_error_code(RobotError::battery_empty), "robot 7");
+    } catch (const std::system_error& e) {
+        CHECK(e.code() == RobotError::battery_empty);
+        CAPTURE(e.what());
+        CHECK(std::string(e.what()).find("battery empty") != std::string::npos);
+    }
+}
+
+TEST_CASE("file_size_or returns the size of a file") {
+    fs::path file = fs::temp_directory_path() / ("cppling_error_codes_" + std::to_string(getpid()));
+    std::ofstream(file) << "12345";
+    CHECK(file_size_or(file, 99) == 5);
+    std::ofstream(file, std::ios::trunc).close();
+    CHECK_MESSAGE(file_size_or(file, 99) == 0, "an empty file has a size: 0");
+    fs::remove(file);
+}
+
+TEST_CASE("file_size_or returns the replacement when there is no file") {
+    CHECK(file_size_or(fs::temp_directory_path() / "cppling_no_such_file", 99) == 99);
+}
+-- exercises/10_errors/08_unhappy_paths/unhappy_paths_test.cpp --
+// unhappy_paths: Test the unhappy path
+//
+// Most bugs live where things go wrong, because that code runs so rarely.
+// Tests are the best place to make it run. doctest has checks for exceptions:
+//
+//     CHECK_THROWS(open("x"));                              // throws anything
+//     CHECK_THROWS_AS(open("x"), std::runtime_error);       // throws this type
+//     CHECK_THROWS_WITH(open("x"), "no such file");         // with this message
+//     CHECK_NOTHROW(open("notes.txt"));                     // doesn't throw
+//
+// Prefer CHECK_THROWS_AS: with CHECK_THROWS, a test stays green when the code
+// throws for a completely different reason. And don't forget to look at the
+// object afterwards. Did a failed call really change nothing?
+//
+// YOUR TASK: volume.hpp (in this folder) is correct. Write tests for
+// parse_percent and Volume that prove it. The checker then plants bugs in
+// volume.hpp, one after the other, and your tests must catch every one.
+// Think about borders (what is the largest value that is allowed?), empty text,
+// text that is almost right, and the state after an error.
+//
+// Check it:  ./cppling check unhappy_paths
+// Stuck?     ./cppling hint unhappy_paths
+
+#include "volume.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+
+TEST_CASE("a normal percentage is read") {
+    CHECK(parse_percent("50") == 50);
+}
+
+// TODO: more tests
+-- exercises/10_errors/08_unhappy_paths/volume.hpp --
+// The code under test. It is correct: write your tests, don't change it.
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// Reads a percentage: one or more digits, then an optional '%'.
+// Throws std::invalid_argument when the text looks different, and
+// std::out_of_range when the number is larger than 100.
+inline int parse_percent(std::string_view text) {
+    if (text.ends_with('%')) text.remove_suffix(1);
+    if (text.empty()) throw std::invalid_argument("no number");
+    int value = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') throw std::invalid_argument("not a number: " + std::string(text));
+        value = value * 10 + (c - '0');
+        if (value > 100) throw std::out_of_range("more than 100 percent");
+    }
+    return value;
+}
+
+// The volume of a loudspeaker, which starts at 20.
+class Volume {
+public:
+    // Sets the volume and counts the change. If the text is refused, the
+    // exception reaches the caller, and neither level nor changes are different.
+    void set(std::string_view text) {
+        int level = parse_percent(text);
+        level_ = level;
+        ++changes_;
+    }
+    int level() const { return level_; }
+    int changes() const { return changes_; }
+
+private:
+    int level_ = 20;
+    int changes_ = 0;
+};
+-- exercises/10_errors/09_settings_file/settings_file.hpp --
+// settings_file: Checkpoint: the settings file
+//
+// Your program reads its settings from a text like this:
+//
+//     # the web server
+//     host = example.org
+//     port = 9000
+//
+//     log_file = /var/log/web.log
+//     verbose = yes
+//
+// Bad settings are normal: people make typing mistakes. A program that reports
+// one mistake, and after the repair the next one, is annoying. So collect them
+// all. Three layers, each with the kind of error handling that suits it:
+//
+//     parse_settings   returns std::expected: settings, or a list of errors
+//          |
+//     load_settings    for callers who can't go on without: throws SettingsError
+//          |
+//     run              the outermost layer: noexcept, prints, returns an exit code
+//
+// YOUR TASK:
+//   1. parse_settings
+//      - Lines are counted from 1. Spaces and tabs around lines, keys and
+//        values don't matter. Skip empty lines and lines starting with '#'.
+//      - Everything else must be "key = value", split at the first '='. If not:
+//        a Problem with that line number and the text "expected key = value".
+//      - Text of the other problems, with the key or value in place of ...:
+//          unknown setting: ...       (keys: host, port, log_file, verbose)
+//          duplicate setting: ...     (the second time a known key appears)
+//          host must not be empty
+//          port must be 1 to 65535, not ...
+//          verbose must be yes or no, not ...
+//        At most one problem per line, in the order of the list above.
+//      - An empty log_file is the same as none.
+//      - Return all problems, sorted by line, or else the Settings. Settings
+//        that don't appear keep their default values.
+//   2. SettingsError keeps the problems. what() is for example
+//      "2 problems, first in line 3: unknown setting: hots" ("1 problem, ...").
+//      load_settings returns the settings or throws it.
+//   3. run loads the settings and calls the server. It returns
+//        0  after a normal end
+//        1  for bad settings, one line for each problem in `err`:
+//           "line 3: unknown setting: hots\n"
+//        2  if the server fails, with "fatal: " + what() + "\n" in `err`, or
+//           "fatal: unknown error\n" for things that aren't a std::exception.
+//      No exception may leave it.
+//
+// Check it:  ./cppling check settings_file
+// Stuck?     ./cppling hint settings_file
+
+#pragma once
+
+#include <exception>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Settings {
+    std::string host = "localhost";
+    int port = 8080;
+    std::optional<std::string> log_file;
+    bool verbose = false;
+};
+
+struct Problem {
+    int line;
+    std::string text;
+};
+
+inline std::expected<Settings, std::vector<Problem>> parse_settings(std::string_view text) {
+    (void)text;  // TODO
+    return Settings{};
+}
+
+class SettingsError : public std::runtime_error {
+public:
+    explicit SettingsError(std::vector<Problem> problems) : std::runtime_error("TODO") {
+        (void)problems;  // TODO
+    }
+    const std::vector<Problem>& problems() const { return problems_; }
+
+private:
+    std::vector<Problem> problems_;
+};
+
+inline Settings load_settings(std::string_view text) {
+    (void)text;  // TODO
+    return Settings{};
+}
+
+inline int run(std::string_view text, const std::function<void(const Settings&)>& server, std::ostream& err) noexcept {
+    (void)text, (void)server, (void)err;  // TODO
+    return -1;
+}
+-- exercises/10_errors/09_settings_file/settings_file_test.cpp --
+#include "settings_file.hpp"
+
+#include <doctest/doctest.h>
+
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+
+// "3: unknown setting: hots | 5: ..." or "" for a text without problems.
+std::string problems(std::string_view text) {
+    auto result = parse_settings(text);
+    if (result) return "";
+    std::string all;
+    for (const Problem& p : result.error()) all += (all.empty() ? "" : " | ") + std::to_string(p.line) + ": " + p.text;
+    return all;
+}
+
+Settings good(std::string_view text) {
+    CAPTURE(text);
+    CAPTURE(problems(text));
+    auto result = parse_settings(text);
+    REQUIRE_MESSAGE(result.has_value(), "this text has no problems");
+    return *result;
+}
+
+}  // namespace
+
+TEST_CASE("an empty text gives the default settings") {
+    Settings s = good("");
+    CHECK(s.host == "localhost");
+    CHECK(s.port == 8080);
+    CHECK_FALSE(s.log_file.has_value());
+    CHECK_FALSE(s.verbose);
+}
+
+TEST_CASE("all settings are read") {
+    Settings s = good("# the web server\nhost = example.org\nport = 9000\n\nlog_file = /var/log/web.log\nverbose = yes\n");
+    CHECK(s.host == "example.org");
+    CHECK(s.port == 9000);
+    CHECK(s.log_file.value_or("nothing") == "/var/log/web.log");
+    CHECK(s.verbose);
+}
+
+TEST_CASE("spaces, tabs and a missing newline at the end don't matter") {
+    Settings s = good("  \t# note\n\thost=a.b  \n   port   =1\n \t \nverbose = no");
+    CHECK(s.host == "a.b");
+    CHECK(s.port == 1);
+    CHECK_FALSE(s.verbose);
+}
+
+TEST_CASE("a value may contain = and spaces") {
+    CHECK(good("log_file = /tmp/a=b c.log").log_file.value_or("nothing") == "/tmp/a=b c.log");
+}
+
+TEST_CASE("an empty log_file means none") {
+    CHECK_FALSE(good("log_file =").log_file.has_value());
+}
+
+TEST_CASE("lines without = are reported") {
+    CHECK(problems("host = a\nport 9000\n") == "2: expected key = value");
+}
+
+TEST_CASE("unknown and duplicate settings are reported") {
+    CHECK(problems("hots = a") == "1: unknown setting: hots");
+    CHECK(problems("= a") == "1: unknown setting: ");
+    CHECK(problems("port = 1\n\nport = 2") == "3: duplicate setting: port");
+    CHECK_MESSAGE(problems("port = x\nport = y") == "1: port must be 1 to 65535, not x | 2: duplicate setting: port",
+                  "a bad first value still counts as the first time");
+    CHECK_MESSAGE(problems("hots = 1\nhots = 2") == "1: unknown setting: hots | 2: unknown setting: hots",
+                  "an unknown key stays unknown");
+}
+
+TEST_CASE("values are checked") {
+    CHECK(problems("host =   ") == "1: host must not be empty");
+    for (std::string port : {"0", "65536", "-1", "80x", "http", "", "99999999999"}) {
+        CAPTURE(port);
+        CHECK(problems("port = " + port) == "1: port must be 1 to 65535, not " + port);
+    }
+    CHECK(problems("port = 65535") == "");
+    CHECK(problems("verbose = true") == "1: verbose must be yes or no, not true");
+}
+
+TEST_CASE("all problems are reported at once, in the order of the lines") {
+    CHECK(problems("# x\nport = 0\nhost = a\nwhat\nhots = b\nverbose = 1") ==
+          "2: port must be 1 to 65535, not 0 | 4: expected key = value | 5: unknown setting: hots | "
+          "6: verbose must be yes or no, not 1");
+}
+
+TEST_CASE("load_settings returns good settings") {
+    CHECK(load_settings("port = 7").port == 7);
+}
+
+TEST_CASE("load_settings throws an error with all the facts") {
+    try {
+        load_settings("\n\nhots = a\nport = 0");
+        FAIL_CHECK("load_settings should throw a SettingsError");
+    } catch (const SettingsError& e) {
+        CHECK(std::string(e.what()) == "2 problems, first in line 3: unknown setting: hots");
+        REQUIRE(e.problems().size() == 2);
+        CHECK(e.problems()[1].line == 4);
+    }
+    CHECK_THROWS_WITH_AS(load_settings("x"), "1 problem, first in line 1: expected key = value", SettingsError);
+}
+
+TEST_CASE("run starts the server with the settings") {
+    std::ostringstream err;
+    int port = 0;
+    CHECK(run("port = 81", [&](const Settings& s) { port = s.port; }, err) == 0);
+    CHECK_MESSAGE(port == 81, "the server should have been called");
+    CHECK(err.str() == "");
+}
+
+TEST_CASE("run prints every problem and does not start the server") {
+    std::ostringstream err;
+    bool started = false;
+    CHECK(run("hots = a\nport = 0", [&](const Settings&) { started = true; }, err) == 1);
+    CHECK_FALSE(started);
+    CHECK(err.str() == "line 1: unknown setting: hots\nline 2: port must be 1 to 65535, not 0\n");
+}
+
+TEST_CASE("run survives a server that fails") {
+    std::ostringstream err;
+    CHECK(run("", [](const Settings&) { throw std::runtime_error("port is taken"); }, err) == 2);
+    CHECK(run("", [](const Settings&) { throw 42; }, err) == 2);
+    CHECK(err.str() == "fatal: port is taken\nfatal: unknown error\n");
+}

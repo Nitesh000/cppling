@@ -85,8 +85,12 @@ Table course_table(const Course& c, bool write) {
     for (auto& ch : c.chapters) {
         if (ch->part != part) t += "\n### " + (part = ch->part) + "\n\n| | Chapter | Exercises | You'll meet |\n|--:|---|--:|---|\n";
         std::string topics;
-        for (auto& e : ch->exercises)
-            if (!e->concepts.empty()) topics += (topics.empty() ? "" : ", ") + ui::replace_all(e->concepts.front(), "|", "\\|");
+        Strings seen;
+        for (auto& e : ch->exercises) {
+            if (e->concepts.empty() || std::ranges::find(seen, e->concepts.front()) != seen.end()) continue;
+            seen.push_back(e->concepts.front());
+            topics += (topics.empty() ? "" : ", ") + ui::replace_all(e->concepts.front(), "|", "\\|");
+        }
         topics = ui::replace_all(ui::replace_all(topics, "<", "&lt;"), "*", "\\*");
         t += "| " + std::to_string(++i) + " | [" + ch->title + "](exercises/" + ch->id + ") | " + std::to_string(ch->exercises.size()) + " | " + topics + " |\n";
     }

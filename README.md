@@ -115,6 +115,78 @@ The dashboard does everything, but each step is also a command. Leave out the ex
 The chapters build on each other, so the best route is from top to bottom. If you already know some C++, the [roadmap](https://nitesh000.github.io/cppling/roadmap/#where-to-start) tells you where to jump in.
 
 <!-- course:begin -->
+**345 exercises in 35 chapters.**
+
+### Foundations
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 1 | [Basics](exercises/01_basics) | 9 | int main(), variables, const, integer division, std::format, blocks, std::cin, input and output |
+| 2 | [Control flow](exercises/02_control_flow) | 8 | if, for, range-based for, enum class, switch, break, TEST_CASE, loops |
+| 3 | [Functions](exercises/03_functions) | 10 | parameters, overloading, default arguments, struct, recursion, lambda, capture by copy, std::function, declaration, functions |
+| 4 | [Collections & text](exercises/04_collections) | 11 | std::vector, std::array, copying, std::string, std::string_view, std::map, std::unordered_set, std::ranges::sort, iterators, UTF-8 |
+| 5 | [Structs & classes](exercises/05_structs_classes) | 9 | struct, class, constructors, const member functions, operator overloading, operator&lt;=>, static members, TEST_CASE, class design |
+| 6 | [Pointers & memory](exercises/06_pointers_memory) | 8 | pointers, nullptr, stack and heap, dangling pointers, const correctness, pointer arithmetic, linked list |
+
+### Core C++
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 7 | [RAII & smart pointers](exercises/07_raii_ownership) | 10 | destructors, RAII, std::unique_ptr, std::shared_ptr, std::weak_ptr, copy constructor, rule of zero, ownership design |
+| 8 | [Move semantics](exercises/08_move_semantics) | 9 | std::move, move constructor, use after move, parameter passing, copy elision, copy and swap, noexcept, forwarding references, move-only types |
+| 9 | [Polymorphism](exercises/09_polymorphism) | 10 | inheritance, abstract classes, dynamic dispatch, virtual destructor, object slicing, override, std::variant, type erasure, contract tests, interfaces |
+| 10 | [Errors](exercises/10_errors) | 9 | throw, exception classes, stack unwinding, strong exception guarantee, std::optional, std::expected, std::error_code, CHECK_THROWS_AS, error handling strategy |
+| 11 | [Templates](exercises/11_templates) | 9 | function templates, class templates, non-type template parameters, full specialization, dependent names, parameter packs, template argument deduction, if constexpr |
+| 12 | [Concepts & compile time](exercises/12_compile_time) | 11 | constexpr, constant expressions, concepts, overloading on concepts, type traits, SFINAE, consteval, class types as template parameters, CRTP, testing constraints, dimensional analysis in types |
+| 13 | [Algorithms & ranges](exercises/13_ranges_algorithms) | 9 | std::ranges::count_if, std::remove, projections, std::views, lazy evaluation, std::partial_sort, iterators, std::ranges::view_interface, std::views::split |
+| 14 | [Testing](exercises/14_testing) | 11 | TEST_CASE, table-driven tests, SUBCASE, fake clock, dependency injection, GoogleTest, GoogleMock, property-based testing, fuzzing, golden files, test doubles |
+| 15 | [Standard library](exercises/15_stdlib) | 11 | std::chrono, year_month_day, std::mt19937, std::filesystem, std::istream, std::regex, std::formatter, std::from_chars, &lt;bit>, std::bitset, std::chrono::sys_days |
+
+### Building programs
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 16 | [Build systems & linking](exercises/16_build_systems) | 11 | One Definition Rule, #pragma once, anonymous namespace, pimpl, extern "C", CMake, PUBLIC, PRIVATE, INTERFACE, ctest, option, install, project layout |
+
+### Advanced C++
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 17 | [Concurrency](exercises/17_concurrency) | 13 | std::jthread, data race, deadlock, std::condition_variable, std::async, thread arguments, std::stop_token, std::shared_mutex, std::latch, std::call_once, producer and consumer, thread pool, worker threads |
+| 18 | [Coroutines](exercises/18_coroutines) | 9 | co_await, co_yield, promise_type, await_ready, Task&lt;T>, symmetric transfer, event loop, dangling references, channels |
+| 19 | [Atomics & lock-free](exercises/19_atomics_lock_free) | 9 | std::atomic, memory order, release and acquire, compare_exchange_weak, std::atomic_flag, ring buffer, ABA problem, seqlock, MPMC queue |
+| 20 | [Undefined behaviour & tools](exercises/20_undefined_behaviour) | 10 | undefined behaviour, signed overflow, dangling references, strict aliasing, default member initialisers, order of evaluation, AddressSanitizer, compiler warnings, preconditions, parsing untrusted input |
+
+### Popular libraries
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 21 | [Everyday libraries](exercises/21_libraries) | 11 | nlohmann/json, to_json, {fmt}, spdlog, CLI11, toml++, magic_enum, Taskflow, ConcurrentQueue, Google Benchmark |
+| 22 | [Networking](exercises/22_networking) | 12 | big endian, TCP, RAII, framing, testing protocols, poll, UDP, deadlines, Asio, asio::awaitable, event loop |
+| 23 | [HTTP services](exercises/23_http_services) | 9 | HTTP/1.1, cpp-httplib, REST, middleware, retries, HMAC, ETag, cursor pagination |
+
+### Deep C++
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 24 | [Memory internals](exercises/25_memory_internals) | 10 | alignment, vtable, placement new, arena, allocator, std::pmr, small buffer optimisation, object pool, cache line, memory allocator |
+| 25 | [Performance](exercises/26_performance) | 10 | benchmark, const&, std::string::reserve, structure of arrays, branch prediction, false sharing, std::unordered_map, instruction-level parallelism, complexity, std::string_view |
+| 26 | [Build your own STL](exercises/27_own_stl) | 10 | std::unique_ptr, std::vector, short string optimisation, std::optional, std::shared_ptr, type erasure, std::list, open addressing, std::variant, ring buffer |
+| 27 | [Systems programming](exercises/28_systems_programming) | 12 | bit masks, C interop, byte order, varint, fork, pipe, sigaction, mmap, dlopen, state machine, tokenizer |
+| 28 | [Numerics, graphics & games](exercises/29_numerics_games) | 11 | floating point, cancellation, matrix multiplication, vectors, game loop, bounding boxes, spatial hashing, entity component system, dual numbers, random numbers, ray tracing |
+
+### Industry expert
+
+| | Chapter | Exercises | You'll meet |
+|--:|---|--:|---|
+| 29 | [Design patterns](exercises/30_design_patterns) | 10 | Strategy, Observer, Builder, Factory, Command, State machine, Visitor, Decorator, policy-based design |
+| 30 | [Software architecture](exercises/31_architecture) | 9 | hexagonal architecture, dependency injection, event bus, ABI stability, value semantics, modular monolith, error handling strategy, characterisation tests, compensation |
+| 31 | [Production readiness](exercises/32_production) | 11 | graceful shutdown, exponential backoff, circuit breaker, token bucket, metrics, structured logging, idempotency key, liveness, configuration, deadline propagation, resilience |
+| 32 | [Delivery](exercises/33_delivery) | 9 | Docker, continuous integration, semantic versioning, hardening, feature flags, canary release, secrets, crash reporting, pipeline |
+| 33 | [Low latency & trading](exercises/34_low_latency) | 9 | percentiles, fixed point, binary protocols, lock-free queue, object pool, order book, pre-trade risk, timers, matching engine |
+| 34 | [Distributed systems](exercises/35_distributed_systems) | 12 | Lamport clock, causality, consistent hashing, replication, lease, gossip protocol, CRDT, saga, two-phase commit, Raft, eventual consistency |
+| 35 | [Capstone projects](exercises/36_capstones) | 4 | recursive descent, event loop, LSM tree, work stealing |
+
 <!-- course:end -->
 
 ### Libraries you'll learn by using them

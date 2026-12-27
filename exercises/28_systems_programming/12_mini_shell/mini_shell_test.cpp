@@ -98,7 +98,7 @@ TEST_CASE("part 1: steps know when they run") {
 }
 
 TEST_CASE("part 1: nonsense is a SyntaxError") {
-    for (const char* line : {"echo 'open", "echo \"open", "cat <", "cat > | b", "| a", "a |", "a | | b", "&& a", "a &&",
+    for (const std::string& line : std::vector<std::string>{"echo 'open", "echo \"open", "cat <", "cat > | b", "| a", "a |", "a | | b", "&& a", "a &&",
                              "a || ", "a & b", "a ;; b", "; a", "> file"}) {
         CAPTURE(line);
         CHECK_THROWS_AS(parse(line), SyntaxError);

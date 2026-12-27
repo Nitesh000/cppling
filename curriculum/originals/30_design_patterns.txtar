@@ -1,0 +1,2059 @@
+-- exercises/30_design_patterns/01_strategy_shipping/strategy_shipping.hpp --
+// strategy_shipping: Prices that can be swapped
+//
+// A shop changes its shipping prices all the time: a flat rate today, a price
+// per kilo tomorrow, free shipping in December. If every rule becomes one more
+// `if` in the checkout, that function grows for ever.
+//
+// The STRATEGY pattern pulls the changing part out. The checkout only knows
+// "something that turns a parcel into a price". In older books this is an
+// abstract class with one virtual function. In modern C++ a function object is
+// usually enough:
+//
+//     using Greeting = std::function<std::string(const std::string&)>;
+//     Greeting polite(std::string title) {
+//         return [title](const std::string& name) { return title + " " + name; };
+//     }
+//
+// Note that a strategy can contain another strategy. That is how small rules
+// become big ones.
+//
+// YOUR TASK: write the four strategies and the Checkout. All prices are cents.
+//
+//   flat_rate(c)          always c
+//   per_kilo(c)           c for every kilo that was started: 2100 g costs 3 * c
+//   free_from(v, other)   0 if the goods are worth v or more, otherwise
+//                         whatever `other` says
+//   cheapest_of(list)     the lowest price in the list
+//
+// A Checkout without a usable strategy is a mistake in the program: an empty
+// std::function, or an empty list for cheapest_of, throws std::invalid_argument
+// right when it is handed over, not later when a customer wants to pay.
+//
+// Check it:  ./cppling check strategy_shipping
+// Stuck?     ./cppling hint strategy_shipping
+
+#pragma once
+
+#include <functional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+struct Parcel {
+    int grams = 0;
+    long goods_value = 0;  // cents
+};
+
+using Pricing = std::function<long(const Parcel&)>;
+
+inline Pricing flat_rate(long cents) {
+    // TODO
+    return [](const Parcel&) { return -1L; };
+}
+
+inline Pricing per_kilo(long cents) {
+    // TODO
+    return [](const Parcel&) { return -1L; };
+}
+
+inline Pricing free_from(long goods_value, Pricing otherwise) {
+    // TODO
+    return [](const Parcel&) { return -1L; };
+}
+
+inline Pricing cheapest_of(std::vector<Pricing> options) {
+    // TODO
+    return [](const Parcel&) { return -1L; };
+}
+
+class Checkout {
+public:
+    explicit Checkout(Pricing pricing) {
+        // TODO
+    }
+
+    void change_pricing(Pricing pricing) {
+        // TODO
+    }
+
+    // The goods plus the shipping.
+    long total(const Parcel& p) const {
+        // TODO
+        return 0;
+    }
+
+private:
+    Pricing pricing_;
+};
+-- exercises/30_design_patterns/01_strategy_shipping/strategy_shipping_test.cpp --
+#include "strategy_shipping.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <vector>
+
+TEST_CASE("a flat rate ignores the parcel") {
+    auto p = flat_rate(490);
+    CHECK(p({.grams = 10, .goods_value = 0}) == 490);
+    CHECK(p({.grams = 90'000, .goods_value = 100'000}) == 490);
+}
+
+TEST_CASE("per kilo counts every kilo that was started") {
+    auto p = per_kilo(200);
+    struct Row { int grams; long price; };
+    for (auto [grams, price] : {Row{1, 200}, Row{999, 200}, Row{1000, 200}, Row{1001, 400}, Row{2100, 600}, Row{5000, 1000}}) {
+        CAPTURE(grams);
+        CHECK(p({.grams = grams, .goods_value = 0}) == price);
+    }
+}
+
+TEST_CASE("free_from asks the other strategy only below the limit") {
+    int asked = 0;
+    auto p = free_from(5000, [&](const Parcel&) { ++asked; return 700L; });
+    CHECK(p({.grams = 1, .goods_value = 4999}) == 700);
+    CHECK(asked == 1);
+    CHECK_MESSAGE(p({.grams = 1, .goods_value = 5000}) == 0, "exactly the limit is free as well");
+    CHECK(p({.grams = 1, .goods_value = 9000}) == 0);
+    CHECK_MESSAGE(asked == 1, "when shipping is free, nobody needs the other price");
+}
+
+TEST_CASE("cheapest_of picks the lowest price for this parcel") {
+    auto p = cheapest_of({flat_rate(900), per_kilo(200)});
+    CHECK(p({.grams = 1500, .goods_value = 0}) == 400);
+    CHECK(p({.grams = 8000, .goods_value = 0}) == 900);
+    CHECK(cheapest_of({flat_rate(5)})({.grams = 1, .goods_value = 0}) == 5);
+}
+
+TEST_CASE("strategies can be nested as deep as you like") {
+    auto p = free_from(10'000, cheapest_of({flat_rate(900), free_from(2'000, per_kilo(300))}));
+    CHECK(p({.grams = 1500, .goods_value = 100}) == 600);
+    CHECK(p({.grams = 1500, .goods_value = 2'000}) == 0);
+    CHECK(p({.grams = 9500, .goods_value = 100}) == 900);
+}
+
+TEST_CASE("the checkout adds the shipping and can change its strategy") {
+    Checkout c(flat_rate(500));
+    const Parcel p{.grams = 2500, .goods_value = 3000};
+    CHECK(c.total(p) == 3500);
+    c.change_pricing(per_kilo(100));
+    CHECK(c.total(p) == 3300);
+}
+
+TEST_CASE("a missing strategy is refused at once") {
+    CHECK_THROWS_AS(Checkout(Pricing{}), std::invalid_argument);
+    Checkout c(flat_rate(500));
+    CHECK_THROWS_AS(c.change_pricing(nullptr), std::invalid_argument);
+    CHECK_MESSAGE(c.total({.grams = 1, .goods_value = 1000}) == 1500, "after a refused change the old strategy still works");
+    CHECK_THROWS_AS(free_from(100, Pricing{}), std::invalid_argument);
+    CHECK_THROWS_AS(cheapest_of({}), std::invalid_argument);
+    CHECK_THROWS_AS(cheapest_of({flat_rate(1), Pricing{}}), std::invalid_argument);
+}
+-- exercises/30_design_patterns/02_observer_signal/observer_signal.hpp --
+// observer_signal: Bug hunt: the listener that had already left
+//
+// OBSERVER: one object announces that something happened, any number of others
+// listen, and the announcer knows none of them. User interfaces, game engines
+// and trading systems are full of it. Here the announcer is a Signal:
+//
+//     Signal<int> price_changed;
+//     auto sub = price_changed.subscribe([](int cents) { redraw(cents); });
+//     price_changed.emit(1299);      // calls every listener, oldest first
+//
+// The pattern is easy. Its LIFETIMES are not: listeners come and go, also while
+// a signal is being sent. That is where most crashes of this pattern come from.
+//
+// `subscribe` returns a Subscription. As long as it lives, the listener is
+// called. Its destructor unsubscribes.
+//
+// YOUR TASK: the code below works in a demo and crashes in production. Repair
+// it, so that all of this is safe:
+//   - moving a Subscription (the new object takes over, the old one is empty)
+//   - a Subscription that lives longer than its Signal
+//   - a listener that unsubscribes itself, or another one, while it is called.
+//     Whoever is unsubscribed is not called any more, not even in this round
+//   - a listener that subscribes a new one. The new one is called from the next
+//     `emit` on
+// Keep the public functions. Threads don't matter here.
+//
+// Check it:  ./cppling check observer_signal
+// Stuck?     ./cppling hint observer_signal
+
+#pragma once
+
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <utility>
+
+template <class... Args>
+class Signal {
+public:
+    using Listener = std::function<void(Args...)>;
+
+    class Subscription {
+    public:
+        Subscription() = default;
+        Subscription(Signal* signal, int id) : signal_(signal), id_(id) {}
+        Subscription(Subscription&& other) = default;
+        Subscription& operator=(Subscription&& other) = default;
+        ~Subscription() { unsubscribe(); }
+
+        void unsubscribe() {
+            if (signal_) signal_->listeners_.erase(id_);
+        }
+
+        bool active() const { return signal_ != nullptr; }
+
+    private:
+        Signal* signal_ = nullptr;
+        int id_ = 0;
+    };
+
+    [[nodiscard]] Subscription subscribe(Listener listener) {
+        listeners_[next_id_] = std::move(listener);
+        return Subscription(this, next_id_++);
+    }
+
+    void emit(Args... args) {
+        for (auto& [id, listener] : listeners_) listener(args...);
+    }
+
+    std::size_t listener_count() const { return listeners_.size(); }
+
+private:
+    std::map<int, Listener> listeners_;
+    int next_id_ = 0;
+};
+-- exercises/30_design_patterns/02_observer_signal/observer_signal_test.cpp --
+#include "observer_signal.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using Sub = Signal<int>::Subscription;
+
+TEST_CASE("listeners are called in the order they subscribed") {
+    Signal<int> s;
+    std::string log;
+    auto a = s.subscribe([&](int n) { log += "a" + std::to_string(n) + " "; });
+    auto b = s.subscribe([&](int n) { log += "b" + std::to_string(n) + " "; });
+    s.emit(1);
+    s.emit(2);
+    CHECK(log == "a1 b1 a2 b2 ");
+}
+
+TEST_CASE("a subscription ends with its scope") {
+    Signal<int> s;
+    int calls = 0;
+    {
+        auto a = s.subscribe([&](int) { ++calls; });
+        s.emit(0);
+    }
+    s.emit(0);
+    CHECK(calls == 1);
+    CHECK(s.listener_count() == 0);
+}
+
+TEST_CASE("unsubscribing twice is harmless") {
+    Signal<int> s;
+    auto a = s.subscribe([](int) {});
+    CHECK(a.active());
+    a.unsubscribe();
+    CHECK_FALSE(a.active());
+    a.unsubscribe();
+    CHECK(s.listener_count() == 0);
+}
+
+TEST_CASE("a moved subscription keeps listening, the old object is empty") {
+    Signal<int> s;
+    int calls = 0;
+    Sub outer;
+    {
+        auto inner = s.subscribe([&](int) { ++calls; });
+        outer = std::move(inner);
+        CHECK_MESSAGE(!inner.active(), "after a move only the new object owns the subscription");
+    }
+    s.emit(0);
+    CHECK_MESSAGE(calls == 1, "the destructor of the moved-from object must not unsubscribe");
+
+    std::vector<Sub> many;
+    for (int i = 0; i < 20; ++i) many.push_back(s.subscribe([&](int) { ++calls; }));  // the vector moves its elements around
+    calls = 0;
+    s.emit(0);
+    CHECK(calls == 21);
+}
+
+TEST_CASE("assigning over a subscription ends the old one") {
+    Signal<int> s;
+    std::string log;
+    auto a = s.subscribe([&](int) { log += "old"; });
+    a = s.subscribe([&](int) { log += "new"; });
+    s.emit(0);
+    CHECK(log == "new");
+    CHECK(s.listener_count() == 1);
+}
+
+TEST_CASE("a subscription may live longer than its signal") {
+    Sub survivor;
+    {
+        Signal<int> s;
+        survivor = s.subscribe([](int) {});
+        CHECK(survivor.active());
+    }
+    CHECK_MESSAGE(!survivor.active(), "the signal is gone, so nothing is subscribed any more");
+    survivor.unsubscribe();
+}
+
+TEST_CASE("a listener can unsubscribe itself while it is running") {
+    Signal<int> s;
+    std::string log;
+    std::optional<Sub> once;
+    // The captured text is used after unsubscribing: the running function has to stay alive.
+    std::string text = "a long text that lives on the heap, inside the listener";
+    once = s.subscribe([&once, &log, text](int) {
+        once->unsubscribe();
+        log += text.substr(0, 6) + " ";
+    });
+    auto b = s.subscribe([&](int) { log += "b "; });
+    s.emit(0);
+    s.emit(0);
+    CHECK(log == "a long b b ");
+}
+
+TEST_CASE("a listener can unsubscribe the next one, which is then skipped") {
+    Signal<int> s;
+    std::string log;
+    Sub b, c;
+    auto a = s.subscribe([&](int) { log += "a "; b.unsubscribe(); });
+    b = s.subscribe([&](int) { log += "b "; });
+    c = s.subscribe([&](int) { log += "c "; });
+    s.emit(0);
+    CHECK_MESSAGE(log == "a c ", "b was unsubscribed before its turn; got: ", log);
+}
+
+TEST_CASE("a listener added during a round waits for the next one") {
+    Signal<int> s;
+    std::vector<Sub> added;
+    int late = 0;
+    auto a = s.subscribe([&](int) {
+        if (added.size() < 50) added.push_back(s.subscribe([&](int) { ++late; }));
+    });
+    s.emit(0);
+    CHECK_MESSAGE(late == 0, "it was subscribed during this round");
+    s.emit(0);
+    CHECK(late == 1);
+    CHECK(s.listener_count() == 3);
+}
+
+TEST_CASE("a signal can be sent again from inside a listener") {
+    Signal<int> s;
+    std::string log;
+    Sub b;
+    auto a = s.subscribe([&](int n) {
+        log += "a" + std::to_string(n) + " ";
+        if (n > 0) s.emit(n - 1);
+        else b.unsubscribe();
+    });
+    b = s.subscribe([&](int n) { log += "b" + std::to_string(n) + " "; });
+    s.emit(1);
+    CHECK(log == "a1 a0 ");
+}
+
+TEST_CASE("a listener may destroy the signal itself") {
+    auto s = std::make_unique<Signal<int>>();
+    int calls = 0;
+    auto a = s->subscribe([&](int) { ++calls; s.reset(); });
+    auto b = s->subscribe([&](int) { ++calls; });
+    s->emit(0);
+    CHECK_MESSAGE(calls == 1, "after the signal is gone, the round is over");
+}
+-- exercises/30_design_patterns/03_builder_request/builder_request.hpp --
+// builder_request: One step at a time
+//
+// What does this mean?   Request("POST", url, {}, body, 30, true, false, 3)
+// Nobody knows without looking it up. A BUILDER collects the settings one by
+// one, with names, and creates the finished object at the end:
+//
+//     auto pizza = Pizza::Builder("large").cheese().topping("olives").build();
+//
+// Every step returns the builder itself (`return *this;`), so the calls can be
+// chained. `build` is the one place that checks everything together. The object
+// that comes out is complete, valid, and can't be changed any more.
+//
+// For few settings that don't depend on each other you don't need a builder: a
+// struct with default values and designated initialisers does the job. A builder
+// earns its place when the settings have RULES, as they have here.
+//
+// YOUR TASK: write the builder.
+//   - the method is GET unless something else is set
+//   - header() with a name that is already there replaces the value. HTTP header
+//     names ignore upper and lower case: "accept" and "Accept" are the same.
+//     The first spelling stays
+//   - json(text) sets the body, and Content-Type to application/json
+//   - build() checks the rules below and throws std::invalid_argument. The text
+//     has ALL problems, in this order, separated by "; ":
+//         url must start with http:// or https://
+//         GET can't have a body                    (also for HEAD and DELETE,
+//                                                   with that name in front)
+//         timeout must be positive
+//   - a builder can be used again after build()
+//
+// Check it:  ./cppling check builder_request
+// Stuck?     ./cppling hint builder_request
+
+#pragma once
+
+#include <chrono>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+class Request {
+public:
+    class Builder;
+
+    const std::string& method() const { return method_; }
+    const std::string& url() const { return url_; }
+    const std::string& body() const { return body_; }
+    std::chrono::milliseconds timeout() const { return timeout_; }
+    const std::vector<std::pair<std::string, std::string>>& headers() const { return headers_; }
+
+    // The value of a header, or nothing. Upper and lower case are the same.
+    std::optional<std::string> header(std::string_view name) const {
+        // TODO
+        return {};
+    }
+
+private:
+    Request() = default;  // only the builder makes requests
+
+    std::string method_ = "GET";
+    std::string url_;
+    std::string body_;
+    std::chrono::milliseconds timeout_{30'000};
+    std::vector<std::pair<std::string, std::string>> headers_;
+};
+
+class Request::Builder {
+public:
+    explicit Builder(std::string url) {
+        // TODO
+    }
+
+    Builder& method(std::string m) {
+        // TODO
+        return *this;
+    }
+
+    Builder& header(std::string name, std::string value) {
+        // TODO
+        return *this;
+    }
+
+    Builder& body(std::string text) {
+        // TODO
+        return *this;
+    }
+
+    Builder& json(std::string text) {
+        // TODO
+        return *this;
+    }
+
+    Builder& timeout(std::chrono::milliseconds t) {
+        // TODO
+        return *this;
+    }
+
+    Request build() const {
+        // TODO
+        return request_;
+    }
+
+private:
+    Request request_;
+};
+-- exercises/30_design_patterns/03_builder_request/builder_request_test.cpp --
+#include "builder_request.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+using namespace std::chrono_literals;
+
+static std::string problem(const Request::Builder& b) {
+    try {
+        (void)b.build();
+    } catch (const std::invalid_argument& e) {
+        return e.what();
+    }
+    return "(no exception)";
+}
+
+TEST_CASE("only the url is needed") {
+    auto r = Request::Builder("https://example.com/").build();
+    CHECK(r.url() == "https://example.com/");
+    CHECK(r.method() == "GET");
+    CHECK(r.body() == "");
+    CHECK(r.timeout() == 30s);
+    CHECK(r.headers().empty());
+}
+
+TEST_CASE("the steps can be chained in any order") {
+    auto r = Request::Builder("http://localhost/items").timeout(250ms).body("x=1").header("X-Trace", "abc").method("POST").build();
+    CHECK(r.method() == "POST");
+    CHECK(r.body() == "x=1");
+    CHECK(r.timeout() == 250ms);
+    CHECK(r.header("X-Trace").value_or("(missing)") == "abc");
+}
+
+TEST_CASE("chaining works on the same builder, not on copies") {
+    Request::Builder b("http://a");
+    CHECK(&b.header("A", "1") == &b);
+    static_assert(std::is_same_v<decltype(b.method("PUT")), Request::Builder&>);
+}
+
+TEST_CASE("header names ignore upper and lower case") {
+    auto r = Request::Builder("http://a").header("Accept", "text/html").header("X-Id", "7").header("ACCEPT", "*/*").build();
+    REQUIRE_MESSAGE(r.headers().size() == 2, "the second Accept replaces the first");
+    CHECK(r.headers()[0].first == "Accept");
+    CHECK(r.headers()[0].second == "*/*");
+    CHECK(r.header("accept").value_or("(missing)") == "*/*");
+    CHECK_FALSE(r.header("Accep").has_value());
+    CHECK_FALSE(r.header("Accepts").has_value());
+}
+
+TEST_CASE("json sets the body and the content type") {
+    auto r = Request::Builder("http://a").method("PUT").header("content-type", "text/plain").json("{}").build();
+    CHECK(r.body() == "{}");
+    CHECK(r.header("Content-Type").value_or("(missing)") == "application/json");
+    CHECK(r.headers().size() == 1);
+}
+
+TEST_CASE("every rule has its message") {
+    CHECK(problem(Request::Builder("ftp://a")) == "url must start with http:// or https://");
+    CHECK(problem(Request::Builder("")) == "url must start with http:// or https://");
+    CHECK(problem(Request::Builder("see http://a")) == "url must start with http:// or https://");
+    CHECK(problem(Request::Builder("http://a").body("x")) == "GET can't have a body");
+    CHECK(problem(Request::Builder("http://a").method("DELETE").body("x")) == "DELETE can't have a body");
+    CHECK(problem(Request::Builder("http://a").method("HEAD").json("1")) == "HEAD can't have a body");
+    CHECK(problem(Request::Builder("http://a").method("PATCH").body("x")) == "(no exception)");
+    CHECK(problem(Request::Builder("http://a").timeout(0ms)) == "timeout must be positive");
+}
+
+TEST_CASE("all problems are reported together") {
+    CHECK(problem(Request::Builder("a").body("x").timeout(-1ms)) ==
+          "url must start with http:// or https://; GET can't have a body; timeout must be positive");
+}
+
+TEST_CASE("a builder can be used again, and finished requests don't change") {
+    Request::Builder b("http://a");
+    auto first = b.header("N", "1").build();
+    auto second = b.header("N", "2").build();
+    CHECK(first.header("N").value_or("(missing)") == "1");
+    CHECK(second.header("N").value_or("(missing)") == "2");
+}
+-- exercises/30_design_patterns/04_factory_registry/exporter.hpp --
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct Exporter {
+    virtual ~Exporter() = default;
+    virtual std::string row(const std::vector<std::string>& cells) const = 0;
+};
+-- exercises/30_design_patterns/04_factory_registry/exporters.cpp --
+// Two plug-ins. Nobody includes them, and no other file knows these classes:
+// they sign themselves up before main starts.
+#include "exporter.hpp"
+#include "factory_registry.hpp"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct TextExporter : Exporter {
+    explicit TextExporter(char) {}
+    std::string row(const std::vector<std::string>& cells) const override {
+        std::string out;
+        for (auto& c : cells) out += "[" + c + "]";
+        return out;
+    }
+};
+
+struct CsvExporter : Exporter {
+    char separator;
+    explicit CsvExporter(char s) : separator(s) {}
+    std::string row(const std::vector<std::string>& cells) const override {
+        std::string out;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (i) out += separator;
+            out += cells[i];
+        }
+        return out;
+    }
+};
+
+const SignUp<Exporter, TextExporter, char> text("text");
+const SignUp<Exporter, CsvExporter, char> csv("csv");
+
+}  // namespace
+-- exercises/30_design_patterns/04_factory_registry/factory_registry.hpp --
+// factory_registry: Create it by name
+//
+// A config file says `format = "csv"`, and the program needs the right class
+// for it. The first version is a chain of `if (name == "csv") ...` that has to
+// know every class. A FACTORY with a REGISTRY turns that around: every class
+// signs itself up under a name, and the registry only holds functions that
+// create things.
+//
+//     name        function
+//     "csv"  ->   creates a CsvExporter
+//     "text" ->   creates a TextExporter
+//
+// A class can even sign up without anybody calling a function: a global object
+// whose constructor does it. It runs before `main`. Look at exporters.cpp.
+//
+// But in which ORDER do global objects of different .cpp files start? Nobody
+// knows, the standard leaves it open. If the registry were a global variable,
+// it might not exist yet when the first class signs up. A `static` variable
+// INSIDE a function is created when the function is called for the first time:
+//
+//     Settings& settings() { static Settings s; return s; }
+//
+// YOUR TASK:
+//   - add<T>(name): from now on `create(name, args...)` makes a T. A name that
+//     is taken throws std::logic_error, and the first class stays
+//   - create(name, args...): unknown names throw std::out_of_range with the text
+//         unknown name "xml", known are: csv, text
+//   - names(): all names in alphabetical order
+//   - registry<Base, Args...>(): the one registry of the program, safe to use
+//     before main
+//
+// Check it:  ./cppling check factory_registry
+// Stuck?     ./cppling hint factory_registry
+
+#pragma once
+
+#include <functional>
+#include <list>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+template <class Base, class... Args>
+class Registry {
+public:
+    template <class T>
+    void add(const std::string& name) {
+        // TODO
+    }
+
+    std::unique_ptr<Base> create(const std::string& name, Args... args) const {
+        // TODO
+        return nullptr;
+    }
+
+    std::vector<std::string> names() const {
+        // TODO
+        return {};
+    }
+
+private:
+    // TODO: what do you need to remember?
+};
+
+template <class Base, class... Args>
+Registry<Base, Args...>& registry() {
+    // TODO: this makes a new registry for every call
+    static std::list<Registry<Base, Args...>> all;
+    return all.emplace_back();
+}
+
+// Signs up T from the constructor of a global object:
+//     static const SignUp<Exporter, CsvExporter, char> csv("csv");
+template <class Base, class T, class... Args>
+struct SignUp {
+    explicit SignUp(const std::string& name) { registry<Base, Args...>().template add<T>(name); }
+};
+-- exercises/30_design_patterns/04_factory_registry/factory_registry_test.cpp --
+#include "factory_registry.hpp"
+
+#include "exporter.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct Animal {
+    virtual ~Animal() = default;
+    virtual std::string says() const = 0;
+};
+struct Dog : Animal {
+    std::string says() const override { return "woof"; }
+};
+struct Cat : Animal {
+    std::string says() const override { return "meow"; }
+};
+
+struct Holder {
+    virtual ~Holder() = default;
+    std::unique_ptr<int> value;
+};
+struct RealHolder : Holder {
+    explicit RealHolder(std::unique_ptr<int> v) { value = std::move(v); }
+};
+
+std::string join(const std::vector<std::string>& v) {
+    std::string out;
+    for (auto& s : v) out += s + " ";
+    return out;
+}
+
+template <class F>
+std::string message_of(F f) {
+    try {
+        f();
+    } catch (const std::out_of_range& e) {
+        return e.what();
+    }
+    return "(no std::out_of_range)";
+}
+
+}  // namespace
+
+TEST_CASE("a registry creates objects by name") {
+    Registry<Animal> r;
+    r.add<Dog>("dog");
+    r.add<Cat>("cat");
+    auto d = r.create("dog");
+    auto c = r.create("cat");
+    REQUIRE(d);
+    REQUIRE(c);
+    CHECK(d->says() == "woof");
+    CHECK(c->says() == "meow");
+    CHECK_MESSAGE(r.create("dog") != d, "every call creates a new object");
+}
+
+TEST_CASE("names are sorted") {
+    Registry<Animal> r;
+    CHECK(r.names().empty());
+    r.add<Dog>("dog");
+    r.add<Cat>("cat");
+    CHECK(join(r.names()) == "cat dog ");
+}
+
+TEST_CASE("an unknown name tells which ones exist") {
+    Registry<Animal> r;
+    r.add<Dog>("dog");
+    CHECK(message_of([&] { (void)r.create("Dog"); }) == R"(unknown name "Dog", known are: dog)");
+    r.add<Cat>("cat");
+    CHECK(message_of([&] { (void)r.create("cow"); }) == R"(unknown name "cow", known are: cat, dog)");
+}
+
+TEST_CASE("a name can't be taken twice") {
+    Registry<Animal> r;
+    r.add<Dog>("pet");
+    CHECK_THROWS_AS(r.add<Cat>("pet"), std::logic_error);
+    auto pet = r.create("pet");
+    REQUIRE(pet);
+    CHECK_MESSAGE(pet->says() == "woof", "the first class keeps the name");
+}
+
+TEST_CASE("arguments are passed on, also those that can only be moved") {
+    Registry<Holder, std::unique_ptr<int>> r;
+    r.add<RealHolder>("h");
+    auto h = r.create("h", std::make_unique<int>(42));
+    REQUIRE(h);
+    REQUIRE(h->value);
+    CHECK(*h->value == 42);
+}
+
+TEST_CASE("the program has one registry for each kind of thing") {
+    CHECK_MESSAGE((&registry<Animal>() == &registry<Animal>()), "every call must return the same object");
+}
+
+TEST_CASE("the exporters signed themselves up before main") {
+    auto& r = registry<Exporter, char>();
+    CHECK(join(r.names()) == "csv text ");
+    REQUIRE_NOTHROW(r.create("csv", ';'));
+    auto e = r.create("csv", ';');
+    REQUIRE(e);
+    CHECK(e->row({"a", "b"}) == "a;b");
+    CHECK(r.create("text", ' ')->row({"a", "b"}) == "[a][b]");
+}
+-- exercises/30_design_patterns/05_command_undo/command_undo.hpp --
+// command_undo: Undo and redo
+//
+// How does an editor undo things? It doesn't store actions as function calls,
+// which are gone once they ran, but as OBJECTS. That is the COMMAND pattern: a
+// command knows how to do one change and how to take it back.
+//
+//          undo <--              --> redo
+//     [insert "He"] [insert "y"] | [erase 1]
+//                                ^ you are here
+//
+// All commands left of the mark were applied. Undo moves the mark to the left,
+// redo to the right. A NEW change after an undo throws away everything on the
+// right: that future never happened. The same idea is behind database
+// migrations, macros and job queues.
+//
+// A command has to remember what it needs for the way back. `Insert` is done
+// for you. Think about what `Erase` has to keep.
+//
+// YOUR TASK:
+//   - Erase: removes up to `count` characters from `at`. There may be fewer
+//     left in the text, but `at` itself is never behind the end
+//   - History: `run` applies a command and remembers it. `undo` and `redo`
+//     return false if there is nothing to do
+//   - merging: before remembering a new command, `run` asks the last applied one
+//     with `absorb`. If that says true, the two are one step from now on. This
+//     way a typed word is undone at once and not letter by letter. Directly
+//     after an undo nothing is merged
+//   - at most `limit` steps are kept; the oldest is forgotten first
+//
+// Check it:  ./cppling check command_undo
+// Stuck?     ./cppling hint command_undo
+
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Command {
+    virtual ~Command() = default;
+    virtual void apply(std::string& text) = 0;
+    virtual void revert(std::string& text) = 0;
+    // `next` was just applied after this command. Take it over, if possible.
+    virtual bool absorb(const Command& next) {
+        (void)next;
+        return false;
+    }
+};
+
+class Insert : public Command {
+public:
+    Insert(std::size_t at, std::string what) : at_(at), what_(std::move(what)) {}
+
+    void apply(std::string& text) override { text.insert(at_, what_); }
+    void revert(std::string& text) override { text.erase(at_, what_.size()); }
+
+    // Only text that continues exactly where this one ended, and not after a
+    // space, so that every word is a step of its own.
+    bool absorb(const Command& next) override {
+        auto* n = dynamic_cast<const Insert*>(&next);
+        if (!n || n->at_ != at_ + what_.size() || what_.ends_with(' ')) return false;
+        what_ += n->what_;
+        return true;
+    }
+
+private:
+    std::size_t at_;
+    std::string what_;
+};
+
+class Erase : public Command {
+public:
+    Erase(std::size_t at, std::size_t count) {
+        // TODO
+    }
+
+    void apply(std::string& text) override {
+        // TODO
+    }
+
+    void revert(std::string& text) override {
+        // TODO
+    }
+
+private:
+    // TODO
+};
+
+class History {
+public:
+    explicit History(std::string& text, std::size_t limit = 100) : text_(text) {
+        // TODO
+    }
+
+    void run(std::unique_ptr<Command> command) {
+        // TODO
+    }
+
+    bool undo() {
+        // TODO
+        return false;
+    }
+
+    bool redo() {
+        // TODO
+        return false;
+    }
+
+    // How many steps could be undone or redone now.
+    std::size_t undo_steps() const { return 0; }
+    std::size_t redo_steps() const { return 0; }
+
+private:
+    std::string& text_;
+    // TODO
+};
+-- exercises/30_design_patterns/05_command_undo/command_undo_test.cpp --
+#include "command_undo.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+static void insert(History& h, std::size_t at, const char* what) { h.run(std::make_unique<Insert>(at, what)); }
+static void erase(History& h, std::size_t at, std::size_t n) { h.run(std::make_unique<Erase>(at, n)); }
+
+TEST_CASE("erase gives back exactly what it took") {
+    std::string t = "hello world";
+    Erase e(5, 3);
+    e.apply(t);
+    CHECK(t == "hellorld");
+    e.revert(t);
+    CHECK(t == "hello world");
+}
+
+TEST_CASE("erase takes less when the text ends earlier") {
+    std::string t = "hello";
+    Erase e(3, 100);
+    e.apply(t);
+    CHECK(t == "hel");
+    e.revert(t);
+    CHECK(t == "hello");
+}
+
+TEST_CASE("the same erase can be applied to a different text the next time") {
+    std::string t = "abcdef", u = "uvwxyz";
+    Erase e(1, 2);
+    e.apply(t);
+    e.revert(t);
+    e.apply(u);
+    e.revert(u);
+    CHECK(t == "abcdef");
+    CHECK(u == "uvwxyz");
+}
+
+TEST_CASE("undo and redo walk through the changes") {
+    std::string t;
+    History h(t);
+    insert(h, 0, "one ");
+    insert(h, 4, "two ");
+    erase(h, 0, 4);
+    CHECK(t == "two ");
+    CHECK(h.undo_steps() == 3);
+    CHECK(h.undo());
+    CHECK(t == "one two ");
+    CHECK(h.undo());
+    CHECK(t == "one ");
+    CHECK(h.redo_steps() == 2);
+    CHECK(h.redo());
+    CHECK(h.redo());
+    CHECK(t == "two ");
+    CHECK_MESSAGE(!h.redo(), "there is nothing left to redo");
+}
+
+TEST_CASE("nothing to undo is not an error") {
+    std::string t = "x";
+    History h(t);
+    CHECK_FALSE(h.undo());
+    CHECK_FALSE(h.redo());
+    CHECK(t == "x");
+}
+
+TEST_CASE("a new change throws the old future away") {
+    std::string t;
+    History h(t);
+    insert(h, 0, "a ");
+    insert(h, 2, "b ");
+    h.undo();
+    insert(h, 2, "c ");
+    CHECK(t == "a c ");
+    CHECK(h.redo_steps() == 0);
+    CHECK_FALSE(h.redo());
+    h.undo();
+    CHECK(t == "a ");
+}
+
+TEST_CASE("typed letters are one step for each word") {
+    std::string t;
+    History h(t);
+    for (char c : std::string("hi you")) insert(h, t.size(), std::string(1, c).c_str());
+    CHECK(t == "hi you");
+    CHECK(h.undo_steps() == 2);
+    h.undo();
+    CHECK(t == "hi ");
+    h.undo();
+    CHECK(t == "");
+    h.redo();
+    CHECK(t == "hi ");
+}
+
+TEST_CASE("nothing is merged directly after an undo") {
+    std::string t;
+    History h(t);
+    insert(h, 0, "ab");
+    erase(h, 0, 1);
+    h.undo();
+    insert(h, 2, "c");
+    CHECK(t == "abc");
+    CHECK_MESSAGE(h.undo_steps() == 2, "the undo was a clear break, so \"c\" is its own step");
+    h.undo();
+    CHECK(t == "ab");
+    h.redo();
+    insert(h, 3, "d");
+    CHECK_MESSAGE(h.undo_steps() == 2, "\"c\" was just redone, so \"d\" continues it");
+}
+
+TEST_CASE("the oldest steps are forgotten") {
+    std::string t;
+    History h(t, 3);
+    for (const char* w : {"a ", "b ", "c ", "d ", "e "}) insert(h, t.size(), w);
+    CHECK(h.undo_steps() == 3);
+    while (h.undo()) {}
+    CHECK(t == "a b ");
+    CHECK(h.redo_steps() == 3);
+}
+
+TEST_CASE("a command that fails leaves no trace") {
+    struct Broken : Command {
+        void apply(std::string&) override { throw std::runtime_error("no"); }
+        void revert(std::string&) override {}
+    };
+    std::string t;
+    History h(t);
+    insert(h, 0, "a ");
+    insert(h, 2, "b ");
+    h.undo();
+    CHECK_THROWS_AS(h.run(std::make_unique<Broken>()), std::runtime_error);
+    CHECK(h.undo_steps() == 1);
+    CHECK_MESSAGE(h.redo_steps() == 1, "nothing changed, so the redo is still valid");
+}
+
+TEST_CASE("a thousand random changes can all be undone and redone") {
+    std::mt19937 rng(7);
+    std::string t = "start";
+    History h(t, 100'000);
+    for (int i = 0; i < 1000; ++i) {
+        std::size_t at = rng() % (t.size() + 1);
+        if (rng() % 2) insert(h, at, rng() % 2 ? "xy" : "z ");
+        else erase(h, at, rng() % 4);
+        if (rng() % 5 == 0) h.undo();
+    }
+    const std::string end = t;
+    while (h.undo()) {}
+    CHECK(t == "start");
+    while (h.redo()) {}
+    CHECK(t == end);
+}
+-- exercises/30_design_patterns/06_state_machine_order/state_machine_order.hpp --
+// state_machine_order: States that can't lie
+//
+// This struct can describe an order, but also a lot of nonsense:
+//
+//     struct Order { bool paid; bool shipped; std::string tracking; ... };
+//
+// What is an order that is shipped, not paid, and has no tracking number? With
+// a STATE MACHINE every state is a type of its own, which holds exactly the
+// data that exists in that state. A std::variant says "one of these". Nonsense
+// can't be written down any more: "make illegal states unrepresentable".
+//
+//     Cart --Pay--> Paid --Ship--> Shipped --Deliver--> Delivered
+//      |             |
+//      +---Cancel----+--------> Cancelled
+//
+// All rules live in one function: old state + event -> new state. std::visit
+// can take two variants and picks the function for the pair. `overloaded` builds
+// one visitor from several lambdas. A generic lambda (`auto`) is only chosen if
+// no other one fits exactly:
+//
+//     std::visit(overloaded{
+//         [](const Cat&, const Dog&) { return "run"; },
+//         [](const auto&, const auto&) { return "sniff"; },
+//     }, first, second);
+//
+// YOUR TASK: write `next`, `describe` and Order::handle.
+//   - Pay needs the exact price, otherwise it isn't allowed. Paid remembers the
+//     amount
+//   - Cancel: from Cart the refund is 0, from Paid it is the amount paid. After
+//     shipping an order can't be cancelled
+//   - everything the picture doesn't show gives std::nullopt
+//   - describe: "cart", "paid 1200", "shipped as TR-1", "delivered",
+//     "cancelled, refund 1200"
+//   - handle returns false and changes nothing if the event isn't allowed.
+//     Otherwise it takes the new state and adds describe(state) to the history
+//
+// Check it:  ./cppling check state_machine_order
+// Stuck?     ./cppling hint state_machine_order
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+struct Cart { long price; };
+struct Paid { long amount; };
+struct Shipped { std::string tracking; };
+struct Delivered {};
+struct Cancelled { long refund; };
+using State = std::variant<Cart, Paid, Shipped, Delivered, Cancelled>;
+
+struct Pay { long amount; };
+struct Ship { std::string tracking; };
+struct Deliver {};
+struct Cancel {};
+using Event = std::variant<Pay, Ship, Deliver, Cancel>;
+
+template <class... Fs>
+struct overloaded : Fs... {
+    using Fs::operator()...;
+};
+
+inline std::optional<State> next(const State& state, const Event& event) {
+    // TODO
+    return state;
+}
+
+inline std::string describe(const State& state) {
+    // TODO
+    return "?";
+}
+
+class Order {
+public:
+    explicit Order(long price) : state_(Cart{price}) {}
+
+    bool handle(const Event& event) {
+        // TODO
+        return false;
+    }
+
+    const State& state() const { return state_; }
+    const std::vector<std::string>& history() const { return history_; }
+
+private:
+    State state_;
+    std::vector<std::string> history_;
+};
+-- exercises/30_design_patterns/06_state_machine_order/state_machine_order_test.cpp --
+#include "state_machine_order.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <variant>
+#include <vector>
+
+static std::string after(const State& s, const Event& e) {
+    auto n = next(s, e);
+    return n ? describe(*n) : "not allowed";
+}
+
+TEST_CASE("every state can be described") {
+    CHECK(describe(Cart{5}) == "cart");
+    CHECK(describe(Paid{1200}) == "paid 1200");
+    CHECK(describe(Shipped{"TR-1"}) == "shipped as TR-1");
+    CHECK(describe(Delivered{}) == "delivered");
+    CHECK(describe(Cancelled{1200}) == "cancelled, refund 1200");
+}
+
+TEST_CASE("the whole table of states and events") {
+    const std::vector<State> states{Cart{100}, Paid{100}, Shipped{"T"}, Delivered{}, Cancelled{0}};
+    const std::vector<Event> events{Pay{100}, Ship{"X"}, Deliver{}, Cancel{}};
+    const char* expected[5][4] = {
+        {"paid 100", "not allowed", "not allowed", "cancelled, refund 0"},
+        {"not allowed", "shipped as X", "not allowed", "cancelled, refund 100"},
+        {"not allowed", "not allowed", "delivered", "not allowed"},
+        {"not allowed", "not allowed", "not allowed", "not allowed"},
+        {"not allowed", "not allowed", "not allowed", "not allowed"},
+    };
+    const char* event_names[] = {"Pay", "Ship", "Deliver", "Cancel"};
+    for (std::size_t s = 0; s < states.size(); ++s)
+        for (std::size_t e = 0; e < events.size(); ++e) {
+            CAPTURE(describe(states[s]));
+            CAPTURE(event_names[e]);
+            CHECK(after(states[s], events[e]) == expected[s][e]);
+        }
+}
+
+TEST_CASE("only the exact price is accepted") {
+    CHECK(after(Cart{100}, Pay{99}) == "not allowed");
+    CHECK(after(Cart{100}, Pay{101}) == "not allowed");
+    CHECK(after(Cart{0}, Pay{0}) == "paid 0");
+}
+
+TEST_CASE("an order goes its way and remembers it") {
+    Order o(700);
+    CHECK_FALSE(o.handle(Ship{"early"}));
+    CHECK(std::holds_alternative<Cart>(o.state()));
+    CHECK(o.history().empty());
+
+    CHECK(o.handle(Pay{700}));
+    CHECK(o.handle(Ship{"TR-9"}));
+    CHECK_FALSE(o.handle(Cancel{}));
+    CHECK(o.handle(Deliver{}));
+    CHECK(std::holds_alternative<Delivered>(o.state()));
+    REQUIRE(o.history().size() == 3);
+    CHECK(o.history()[0] == "paid 700");
+    CHECK(o.history()[1] == "shipped as TR-9");
+    CHECK(o.history()[2] == "delivered");
+}
+
+TEST_CASE("a paid order that is cancelled gives the money back") {
+    Order o(700);
+    o.handle(Pay{700});
+    CHECK(o.handle(Cancel{}));
+    REQUIRE(std::holds_alternative<Cancelled>(o.state()));
+    CHECK(std::get<Cancelled>(o.state()).refund == 700);
+    CHECK_FALSE(o.handle(Pay{700}));
+}
+-- exercises/30_design_patterns/07_visitor_expression/visitor_expression.hpp --
+// visitor_expression: The kind that somebody forgot
+//
+// Compilers, databases and spreadsheets all store expressions as trees:
+//
+//     1 + 2 * 3      Add
+//                     +-- Number 1
+//                     +-- Multiply
+//                          +-- Number 2
+//                          +-- Number 3
+//
+// Many operations walk such a tree: calculate it, print it, count something.
+// Below, every operation asks each node "are you a Number? are you an Add?"
+// with dynamic_cast. Last week somebody added Negate and updated only one of
+// the three functions. The compiler was silent, and now the program is wrong.
+//
+// A VISITOR has one function for each kind of node, and the compiler checks that
+// none is missing. The classic version needs a virtual `accept` in every class.
+// With a closed set of kinds, a std::variant and std::visit do it for you. A
+// tree refers to itself, and that works through pointers to an incomplete type:
+//
+//     struct Folder;
+//     struct Link { std::unique_ptr<Folder> target; };
+//     struct Folder { std::variant<File, Link> entry; };
+//
+// YOUR TASK: refactor.
+//   - Expr becomes a struct with a member `node`, a std::variant of all kinds
+//   - evaluate, to_text and count_numbers use std::visit WITHOUT a generic
+//     `auto` fallback, so that nobody can forget a kind again
+//   - no virtual functions and no dynamic_cast are left
+//   - num, add, mul and neg can still be called as before
+//   - Negate works everywhere. As text it is "-" and then its operand: "-3",
+//     "-(1 + 2)"
+//
+// Check it:  ./cppling check visitor_expression
+// Stuck?     ./cppling hint visitor_expression
+
+#pragma once
+
+#include <memory>
+#include <string>
+#include <utility>
+
+struct Node {
+    virtual ~Node() = default;
+};
+using Expr = std::unique_ptr<Node>;
+
+struct Number : Node {
+    int value;
+    explicit Number(int v) : value(v) {}
+};
+struct Add : Node {
+    Expr left, right;
+    Add(Expr l, Expr r) : left(std::move(l)), right(std::move(r)) {}
+};
+struct Multiply : Node {
+    Expr left, right;
+    Multiply(Expr l, Expr r) : left(std::move(l)), right(std::move(r)) {}
+};
+struct Negate : Node {
+    Expr operand;
+    explicit Negate(Expr o) : operand(std::move(o)) {}
+};
+
+inline Expr num(int v) { return std::make_unique<Number>(v); }
+inline Expr add(Expr l, Expr r) { return std::make_unique<Add>(std::move(l), std::move(r)); }
+inline Expr mul(Expr l, Expr r) { return std::make_unique<Multiply>(std::move(l), std::move(r)); }
+inline Expr neg(Expr o) { return std::make_unique<Negate>(std::move(o)); }
+
+inline int evaluate(const Expr& e) {
+    if (auto* n = dynamic_cast<const Number*>(e.get())) return n->value;
+    if (auto* a = dynamic_cast<const Add*>(e.get())) return evaluate(a->left) + evaluate(a->right);
+    if (auto* m = dynamic_cast<const Multiply*>(e.get())) return evaluate(m->left) * evaluate(m->right);
+    if (auto* n = dynamic_cast<const Negate*>(e.get())) return -evaluate(n->operand);
+    return 0;
+}
+
+inline std::string to_text(const Expr& e) {
+    if (auto* n = dynamic_cast<const Number*>(e.get())) return std::to_string(n->value);
+    if (auto* a = dynamic_cast<const Add*>(e.get())) return "(" + to_text(a->left) + " + " + to_text(a->right) + ")";
+    if (auto* m = dynamic_cast<const Multiply*>(e.get())) return to_text(m->left) + " * " + to_text(m->right);
+    return "?";
+}
+
+inline int count_numbers(const Expr& e) {
+    if (dynamic_cast<const Number*>(e.get())) return 1;
+    if (auto* a = dynamic_cast<const Add*>(e.get())) return count_numbers(a->left) + count_numbers(a->right);
+    if (auto* m = dynamic_cast<const Multiply*>(e.get())) return count_numbers(m->left) + count_numbers(m->right);
+    return 0;
+}
+-- exercises/30_design_patterns/07_visitor_expression/visitor_expression_test.cpp --
+#include "visitor_expression.hpp"
+
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+template <class T>
+constexpr int kinds_in_node() {
+    if constexpr (requires(const T& t) { std::variant_size<std::remove_cvref_t<decltype(t.node)>>::value; })
+        return static_cast<int>(std::variant_size_v<std::remove_cvref_t<decltype(std::declval<const T&>().node)>>);
+    else
+        return 0;
+}
+
+// The learner's code without comments.
+static std::string code() {
+    std::ifstream in("visitor_expression.hpp");
+    std::string all{std::istreambuf_iterator<char>(in), {}};
+    return std::regex_replace(all, std::regex("//[^\n]*"), "");
+}
+
+TEST_CASE("numbers, sums and products work as before") {
+    auto e = add(num(1), mul(num(2), num(3)));
+    CHECK(evaluate(e) == 7);
+    CHECK(to_text(e) == "(1 + 2 * 3)");
+    CHECK(count_numbers(e) == 3);
+    CHECK(evaluate(mul(add(num(1), num(2)), num(3))) == 9);
+    CHECK(to_text(mul(add(num(1), num(2)), num(3))) == "(1 + 2) * 3");
+}
+
+TEST_CASE("negate works in every operation") {
+    auto e = mul(neg(add(num(1), num(2))), neg(num(3)));
+    CHECK(evaluate(e) == 9);
+    CHECK(to_text(e) == "-(1 + 2) * -3");
+    CHECK(count_numbers(e) == 3);
+}
+
+TEST_CASE("deep trees are fine") {
+    auto e = num(0);
+    for (int i = 1; i <= 500; ++i) e = add(std::move(e), num(i));
+    CHECK(evaluate(e) == 125'250);
+    CHECK(count_numbers(e) == 501);
+}
+
+TEST_CASE("the compiler knows all kinds of nodes") {
+    CHECK_MESSAGE(kinds_in_node<Expr>() == 4, "Expr needs a member `node`: a std::variant with the 4 kinds");
+    CHECK_MESSAGE(!std::is_polymorphic_v<Number>, "a Number needs no virtual functions any more");
+    CHECK_MESSAGE(code().find("dynamic_cast") == std::string::npos, "no dynamic_cast should be left");
+    CHECK_MESSAGE(code().find("std::visit") != std::string::npos, "use std::visit for the operations");
+    CHECK_MESSAGE(!std::regex_search(code(), std::regex(R"(\[[^\]]*\]\s*\(\s*(const\s+)?auto\b)")),
+                  "a generic `auto` lambda accepts every kind, also a new one that somebody forgot");
+}
+-- exercises/30_design_patterns/08_decorator_quiz/decorator_quiz.hpp --
+// decorator_quiz: Quiz: which layer comes first?
+//
+// A DECORATOR has the same interface as the object it wraps, and adds one thing:
+// a cache, a retry, a counter. You can put them around each other like the
+// layers of an onion, without changing the class in the middle.
+//
+//     request --> [ Count [ Cache [ Database ] ] ]
+//                                  every layer calls the one inside it
+//
+// Web frameworks call them middleware, gRPC calls them interceptors. The code of
+// every layer is simple. But their ORDER changes what the program does, and that
+// is a real cause of incidents.
+//
+// Open services.hpp and read the layers: Database, Cache, Retry, Count, Limit.
+// All are written from the outside to the inside:
+//     Cache(Retry(Database))   means that a request reaches the cache first.
+// `fails 2` means that the first two calls of the database throw.
+//
+// YOUR TASK: think first, then replace every -1 with your answer.
+//
+// Check it:  ./cppling check decorator_quiz
+// Stuck?     ./cppling hint decorator_quiz
+
+#pragma once
+
+// 1. Cache(Database), no failures. We ask for "a", "b", "a", "a".
+//    How often is the database called?
+constexpr int answer1 = -1;
+
+// 2. Count(Cache(Database)), no failures, the same four requests.
+//    What does the counter show?
+constexpr int answer2 = -1;
+
+// 3. Cache(Count(Database)), no failures, the same four requests.
+//    What does the counter show?
+constexpr int answer3 = -1;
+
+// 4. Cache(Retry(Database)), fails 2. We ask for "a", then "a" again.
+//    How often is the database called?
+constexpr int answer4 = -1;
+
+// 5. Retry(Count(Database)), fails 2. We ask for "a" once.
+//    What does the counter show?
+constexpr int answer5 = -1;
+
+// 6. Retry(Limit 2 (Database)), fails 2. We ask for "a" once.
+//    1 if an answer comes back, 0 if the caller sees an exception.
+constexpr int answer6 = -1;
+
+// 7. Limit 2 (Retry(Database)), fails 2. We ask for "a" once.
+//    1 if an answer comes back, 0 if the caller sees an exception.
+constexpr int answer7 = -1;
+
+// 8. Retry(Retry(Database)), fails 100. We ask for "a" once.
+//    How often is the database called?
+constexpr int answer8 = -1;
+-- exercises/30_design_patterns/08_decorator_quiz/decorator_quiz_test.cpp --
+#include "decorator_quiz.hpp"
+
+#include "services.hpp"
+
+#include <doctest/doctest.h>
+
+#include <initializer_list>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+
+int db_calls = 0, counted = 0;
+
+ServicePtr db(int failures) {
+    db_calls = counted = 0;
+    return std::make_unique<Database>(db_calls, failures);
+}
+ServicePtr cache(ServicePtr s) { return std::make_unique<Cache>(std::move(s)); }
+ServicePtr retry(ServicePtr s) { return std::make_unique<Retry>(std::move(s)); }
+ServicePtr count(ServicePtr s) { return std::make_unique<Count>(std::move(s), counted); }
+ServicePtr limit(int n, ServicePtr s) { return std::make_unique<Limit>(std::move(s), n); }
+
+// Returns whether the last request got an answer.
+bool ask(const ServicePtr& s, std::initializer_list<const char*> keys) {
+    bool ok = false;
+    for (auto* k : keys) {
+        try {
+            s->get(k);
+            ok = true;
+        } catch (const std::runtime_error&) {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+}  // namespace
+
+TEST_CASE("question 1") {
+    ask(cache(db(0)), {"a", "b", "a", "a"});
+    CHECK_MESSAGE((answer1 == db_calls), "wrong: which requests can the cache answer on its own?");
+}
+TEST_CASE("question 2") {
+    ask(count(cache(db(0))), {"a", "b", "a", "a"});
+    CHECK_MESSAGE((answer2 == counted), "wrong: the counter is the outer layer. What does it know about the cache?");
+}
+TEST_CASE("question 3") {
+    ask(cache(count(db(0))), {"a", "b", "a", "a"});
+    CHECK_MESSAGE((answer3 == counted), "wrong: which requests get past the cache?");
+}
+TEST_CASE("question 4") {
+    ask(cache(retry(db(2))), {"a", "a"});
+    CHECK_MESSAGE((answer4 == db_calls), "wrong: count the failed calls too, then ask what the second request does");
+}
+TEST_CASE("question 5") {
+    ask(retry(count(db(2))), {"a"});
+    CHECK_MESSAGE((answer5 == counted), "wrong: the counter sits between Retry and the database");
+}
+TEST_CASE("question 6") {
+    bool ok = ask(retry(limit(2, db(2))), {"a"});
+    CHECK_MESSAGE((answer6 == static_cast<int>(ok)), "wrong: every new attempt goes through the limit");
+}
+TEST_CASE("question 7") {
+    bool ok = ask(limit(2, retry(db(2))), {"a"});
+    CHECK_MESSAGE((answer7 == static_cast<int>(ok)), "wrong: how many requests does the limit see this time?");
+}
+TEST_CASE("question 8") {
+    ask(retry(retry(db(100))), {"a"});
+    CHECK_MESSAGE((answer8 == db_calls), "wrong: the outer layer repeats everything the inner layer does");
+}
+-- exercises/30_design_patterns/08_decorator_quiz/services.hpp --
+// Not part of the task: read it, but don't change it.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+struct Service {
+    virtual ~Service() = default;
+    virtual std::string get(const std::string& key) = 0;
+};
+using ServicePtr = std::unique_ptr<Service>;
+
+// The real thing. The first `failures` calls throw.
+struct Database : Service {
+    int& calls;
+    int failures;
+    Database(int& c, int f) : calls(c), failures(f) {}
+    std::string get(const std::string& key) override {
+        ++calls;
+        if (failures > 0) {
+            --failures;
+            throw std::runtime_error("connection lost");
+        }
+        return "value of " + key;
+    }
+};
+
+// Remembers successful answers.
+struct Cache : Service {
+    ServicePtr inner;
+    std::map<std::string, std::string> known;
+    explicit Cache(ServicePtr s) : inner(std::move(s)) {}
+    std::string get(const std::string& key) override {
+        if (auto it = known.find(key); it != known.end()) return it->second;
+        return known[key] = inner->get(key);
+    }
+};
+
+// Tries up to 3 times.
+struct Retry : Service {
+    ServicePtr inner;
+    explicit Retry(ServicePtr s) : inner(std::move(s)) {}
+    std::string get(const std::string& key) override {
+        for (int attempt = 1;; ++attempt) {
+            try {
+                return inner->get(key);
+            } catch (const std::runtime_error&) {
+                if (attempt == 3) throw;
+            }
+        }
+    }
+};
+
+// Counts the requests that come by.
+struct Count : Service {
+    ServicePtr inner;
+    int& seen;
+    Count(ServicePtr s, int& n) : inner(std::move(s)), seen(n) {}
+    std::string get(const std::string& key) override {
+        ++seen;
+        return inner->get(key);
+    }
+};
+
+// Refuses everything after `limit` requests.
+struct Limit : Service {
+    ServicePtr inner;
+    int left;
+    Limit(ServicePtr s, int limit) : inner(std::move(s)), left(limit) {}
+    std::string get(const std::string& key) override {
+        if (left == 0) throw std::runtime_error("too many requests");
+        --left;
+        return inner->get(key);
+    }
+};
+-- exercises/30_design_patterns/09_policy_queue/policy_queue.hpp --
+// policy_queue: Pay only for what you use
+//
+// The queue below was written for one program: it drops new items when it is
+// full, and locks a mutex for every call. Now other teams want it:
+//   - audio:    drop the OLDEST item instead
+//   - payments: never drop anything, throw
+//   - firmware: one thread only, so please no mutex. Every byte counts
+//
+// Flags like `bool drop_oldest, bool use_mutex` would be checked again and again
+// while the program runs, and the mutex would stay in the object. POLICY-BASED
+// DESIGN decides when the program is COMPILED: each decision is a template
+// parameter, a small class that does one thing.
+//
+//     struct Metric { static double convert(double m) { return m; } };
+//     template <class Unit = Metric> class Ruler { ... Unit::convert(x) ... };
+//
+// The standard library does it too: the allocator of std::vector is a policy.
+//
+// A policy often has no data. But a member of an empty class still takes up at
+// least one byte, unless you write `[[no_unique_address]] Lock lock_;`.
+//
+// YOUR TASK: refactor BoundedQueue, so that both template parameters are used.
+//   - Overflow::make_room(items) is called ONLY when the queue is full, with
+//     the std::deque of items. It returns true if there is room now for the new
+//     item, false if the new item should be dropped. It may also throw
+//   - Lock has lock() and unlock(). std::mutex fits as it is. Every public
+//     function locks exactly once
+//   - write the policies DropNewest, DropOldest, ThrowWhenFull (throws
+//     std::overflow_error) and NoLock
+//   - with NoLock the queue is no bigger than a std::deque and a std::size_t
+//   - push returns whether the new item is in the queue
+//
+// Check it:  ./cppling check policy_queue
+// Stuck?     ./cppling hint policy_queue
+
+#pragma once
+
+#include <cstddef>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+
+struct DropNewest {};
+struct DropOldest {};
+struct ThrowWhenFull {};
+
+struct NoLock {};
+
+template <class T, class Overflow = DropNewest, class Lock = std::mutex>
+class BoundedQueue {
+public:
+    explicit BoundedQueue(std::size_t capacity) : capacity_(capacity) {}
+
+    bool push(T item) {
+        std::scoped_lock guard(mutex_);
+        if (items_.size() == capacity_) return false;
+        items_.push_back(std::move(item));
+        return true;
+    }
+
+    std::optional<T> pop() {
+        std::scoped_lock guard(mutex_);
+        if (items_.empty()) return std::nullopt;
+        std::optional<T> out(std::move(items_.front()));
+        items_.pop_front();
+        return out;
+    }
+
+    std::size_t size() const {
+        std::scoped_lock guard(mutex_);
+        return items_.size();
+    }
+
+private:
+    std::deque<T> items_;
+    std::size_t capacity_;
+    mutable std::mutex mutex_;
+};
+-- exercises/30_design_patterns/09_policy_queue/policy_queue_test.cpp --
+#include "policy_queue.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+
+template <class Q>
+static std::string drain(Q& q) {
+    std::string out;
+    while (auto x = q.pop()) out += std::to_string(*x) + " ";
+    return out;
+}
+
+TEST_CASE("the default still drops the new item") {
+    BoundedQueue<int> q(2);
+    CHECK(q.push(1));
+    CHECK(q.push(2));
+    CHECK_FALSE(q.push(3));
+    CHECK(drain(q) == "1 2 ");
+}
+
+TEST_CASE("DropOldest makes room at the front") {
+    BoundedQueue<int, DropOldest, NoLock> q(2);
+    q.push(1);
+    q.push(2);
+    CHECK(q.push(3));
+    CHECK(q.push(4));
+    CHECK(q.size() == 2);
+    CHECK(drain(q) == "3 4 ");
+}
+
+TEST_CASE("DropOldest survives a queue without any room") {
+    BoundedQueue<int, DropOldest, NoLock> q(0);
+    CHECK_FALSE_MESSAGE(q.push(1), "there is no oldest item that could go");
+    CHECK(q.size() == 0);
+}
+
+TEST_CASE("ThrowWhenFull never loses anything in silence") {
+    BoundedQueue<int, ThrowWhenFull, NoLock> q(1);
+    CHECK(q.push(1));
+    CHECK_THROWS_AS(q.push(2), std::overflow_error);
+    CHECK(drain(q) == "1 ");
+}
+
+struct CountingLock {
+    static inline int locked = 0, unlocked = 0;
+    void lock() { ++locked; }
+    void unlock() { ++unlocked; }
+};
+
+TEST_CASE("every call locks once and always unlocks") {
+    CountingLock::locked = CountingLock::unlocked = 0;
+    BoundedQueue<int, ThrowWhenFull, CountingLock> q(1);
+    q.push(1);
+    CHECK(CountingLock::locked == 1);
+    (void)q.size();
+    CHECK(CountingLock::locked == 2);
+    CHECK_THROWS(q.push(2));
+    CHECK_MESSAGE(CountingLock::unlocked == 3, "a policy that throws must not leave the lock closed");
+    q.pop();
+    q.pop();
+    CHECK(CountingLock::locked == 5);
+    CHECK(CountingLock::unlocked == 5);
+}
+
+struct DropAll {
+    static inline int asked = 0;
+    template <class Items>
+    static bool make_room(Items& items) {
+        ++asked;
+        items.clear();
+        return true;
+    }
+};
+
+TEST_CASE("other people can write policies too") {
+    DropAll::asked = 0;
+    BoundedQueue<int, DropAll, NoLock> q(3);
+    for (int i = 1; i <= 3; ++i) q.push(i);
+    CHECK_MESSAGE(DropAll::asked == 0, "make_room is only needed when the queue is full");
+    q.push(4);
+    CHECK(DropAll::asked == 1);
+    CHECK(drain(q) == "4 ");
+}
+
+TEST_CASE("without a lock the lock takes no space") {
+    struct Minimum {
+        std::deque<int> items;
+        std::size_t capacity;
+    };
+    CHECK(sizeof(BoundedQueue<int, DropNewest, NoLock>) == sizeof(Minimum));
+    CHECK(sizeof(BoundedQueue<int, DropNewest, std::mutex>) >= sizeof(Minimum) + sizeof(std::mutex));
+}
+
+TEST_CASE("items that can only be moved are fine") {
+    BoundedQueue<std::unique_ptr<int>, DropOldest, NoLock> q(1);
+    q.push(std::make_unique<int>(1));
+    q.push(std::make_unique<int>(2));
+    auto x = q.pop();
+    REQUIRE(x.has_value());
+    CHECK(**x == 2);
+}
+-- exercises/30_design_patterns/10_checkpoint_drawing/checkpoint_drawing.hpp --
+// checkpoint_drawing: Checkpoint: the heart of a drawing program
+//
+// Time to let the patterns work together. This is the part of a drawing program
+// without a window: it can be tested, and any user interface can sit on top.
+//
+//     "circle 0 0 5" --factory--> Shape --command--> Drawing --observer--> screen
+//                                            |
+//                                       undo / redo
+//
+// YOUR TASK, step by step:
+//
+// 1. Factory: `parse_shape` reads "circle X Y R" or "rect X Y W H" (whole numbers
+//    with spaces in between). Everything else, also a radius, width or height
+//    that isn't positive, or text left over at the end, throws
+//    std::invalid_argument.
+// 2. Visitor: `area` (circle: 3 * R * R, we draw on a coarse grid) and `moved`,
+//    which returns a copy at another place.
+// 3. Commands: `add`, `remove` and `move` change the drawing and can be undone
+//    and redone. Ids start at 1, count up, and are never used again, but redo
+//    of an `add` brings the shape back under its old id. A new change clears the
+//    redo list. `remove` and `move` of an unknown id return false and are not a
+//    step.
+// 4. Observer: functions given to `on_change` are called after every change,
+//    also after undo and redo, with a text: "added 1", "removed 1", "moved 1".
+//    Undoing an add says "removed 1", and so on. When a listener is called, the
+//    drawing is already in its new state, and it may call the drawing again.
+// 5. Strategy: `render` turns every shape into a line with the function it gets,
+//    in the order of the ids, each line ending with '\n'.
+//
+// The private part is up to you.
+//
+// Check it:  ./cppling check checkpoint_drawing
+// Stuck?     ./cppling hint checkpoint_drawing
+
+#pragma once
+
+#include <functional>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+struct Circle {
+    int x, y, r;
+    bool operator==(const Circle&) const = default;
+};
+struct Rect {
+    int x, y, w, h;
+    bool operator==(const Rect&) const = default;
+};
+using Shape = std::variant<Circle, Rect>;
+
+inline Shape parse_shape(const std::string& line) {
+    // TODO
+    return Circle{0, 0, 0};
+}
+
+inline long area(const Shape& s) {
+    // TODO
+    return 0;
+}
+
+inline Shape moved(const Shape& s, int dx, int dy) {
+    // TODO
+    return s;
+}
+
+class Drawing {
+public:
+    using Listener = std::function<void(const std::string&)>;
+    using Renderer = std::function<std::string(int id, const Shape&)>;
+
+    void on_change(Listener l) {
+        // TODO
+    }
+
+    int add(Shape s) {
+        // TODO
+        return 0;
+    }
+    bool remove(int id) {
+        // TODO
+        return false;
+    }
+    bool move(int id, int dx, int dy) {
+        // TODO
+        return false;
+    }
+
+    bool undo() {
+        // TODO
+        return false;
+    }
+    bool redo() {
+        // TODO
+        return false;
+    }
+
+    const std::map<int, Shape>& shapes() const { return shapes_; }
+
+    std::string render(const Renderer& r) const {
+        // TODO
+        return "";
+    }
+
+private:
+    std::map<int, Shape> shapes_;
+};
+-- exercises/30_design_patterns/10_checkpoint_drawing/checkpoint_drawing_test.cpp --
+#include "checkpoint_drawing.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <map>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <variant>
+#include <vector>
+
+static std::string text(int id, const Shape& s) {
+    if (auto* c = std::get_if<Circle>(&s))
+        return std::to_string(id) + ":c" + std::to_string(c->x) + "," + std::to_string(c->y) + "," + std::to_string(c->r);
+    auto& r = std::get<Rect>(s);
+    return std::to_string(id) + ":r" + std::to_string(r.x) + "," + std::to_string(r.y) + "," + std::to_string(r.w) + "," + std::to_string(r.h);
+}
+
+TEST_CASE("step 1: shapes are read from text") {
+    CHECK((parse_shape("circle 1 -2 5") == Shape(Circle{1, -2, 5})));
+    CHECK((parse_shape("rect 1 2 30 40") == Shape(Rect{1, 2, 30, 40})));
+    CHECK((parse_shape("  rect  1 2   3 4  ") == Shape(Rect{1, 2, 3, 4})));
+}
+
+TEST_CASE("step 1: nonsense is refused") {
+    for (const char* bad : {"", "circle", "circle 1 2", "circle 1 2 x", "circle 1 2 0", "circle 1 2 -3", "circle 1 2 3 4", "rect 1 2 3",
+                            "rect 1 2 0 4", "rect 1 2 3 -4", "rect 1 2 3 4 px", "Circle 1 2 3", "star 1 2 3"}) {
+        CAPTURE(bad);
+        CHECK_THROWS_AS(parse_shape(bad), std::invalid_argument);
+    }
+}
+
+TEST_CASE("step 2: area and moved") {
+    CHECK(area(Circle{9, 9, 10}) == 300);
+    CHECK(area(Rect{9, 9, 3, 4}) == 12);
+    CHECK_MESSAGE(area(Rect{0, 0, 100'000, 100'000}) == 10'000'000'000L, "a big area doesn't fit into an int");
+    CHECK((moved(Circle{1, 2, 3}, 10, -10) == Shape(Circle{11, -8, 3})));
+    CHECK((moved(Rect{1, 2, 3, 4}, 10, -10) == Shape(Rect{11, -8, 3, 4})));
+}
+
+TEST_CASE("step 3: add, move and remove with undo and redo") {
+    Drawing d;
+    CHECK(d.add(Circle{0, 0, 1}) == 1);
+    CHECK(d.add(Rect{0, 0, 2, 2}) == 2);
+    CHECK(d.move(1, 5, 5));
+    CHECK(d.remove(2));
+    CHECK(d.render(text) == "1:c5,5,1\n");
+    CHECK(d.undo());
+    CHECK(d.render(text) == "1:c5,5,1\n2:r0,0,2,2\n");
+    CHECK(d.undo());
+    CHECK(d.render(text) == "1:c0,0,1\n2:r0,0,2,2\n");
+    CHECK(d.undo());
+    CHECK(d.undo());
+    CHECK(d.shapes().empty());
+    CHECK_FALSE(d.undo());
+    while (d.redo()) {}
+    CHECK(d.render(text) == "1:c5,5,1\n");
+}
+
+TEST_CASE("step 3: ids are never used again") {
+    Drawing d;
+    d.add(Circle{0, 0, 1});
+    d.undo();
+    CHECK_MESSAGE(d.add(Circle{0, 0, 2}) == 2, "id 1 existed once, somebody may still remember it");
+    CHECK_FALSE_MESSAGE(d.redo(), "a new change clears the redo list");
+    d.undo();
+    d.redo();
+    CHECK(d.render(text) == "2:c0,0,2\n");
+}
+
+TEST_CASE("step 3: unknown ids change nothing") {
+    Drawing d;
+    d.add(Circle{0, 0, 1});
+    d.undo();
+    CHECK_FALSE(d.remove(1));
+    CHECK_FALSE(d.move(7, 1, 1));
+    CHECK_MESSAGE(d.redo(), "refused changes must not clear the redo list");
+    CHECK(d.undo());
+    CHECK_FALSE_MESSAGE(d.undo(), "refused changes are not steps");
+}
+
+TEST_CASE("step 4: listeners hear about every change") {
+    Drawing d;
+    std::string log, second;
+    d.on_change([&](const std::string& s) { log += s + ";"; });
+    d.on_change([&](const std::string& s) { second += s + ";"; });
+    d.add(Circle{0, 0, 1});
+    d.move(1, 1, 1);
+    d.remove(1);
+    d.remove(1);
+    CHECK(log == "added 1;moved 1;removed 1;");
+    log.clear();
+    d.undo();
+    d.undo();
+    d.undo();
+    d.undo();
+    CHECK(log == "added 1;moved 1;removed 1;");
+    log.clear();
+    d.redo();
+    CHECK(log == "added 1;");
+    CHECK(second == "added 1;moved 1;removed 1;added 1;moved 1;removed 1;added 1;");
+}
+
+TEST_CASE("step 4: a listener sees the new state and may use the drawing") {
+    Drawing d;
+    std::vector<std::size_t> sizes;
+    d.on_change([&](const std::string&) {
+        sizes.push_back(d.shapes().size());
+        // Keeps the drawing small: never more than two shapes.
+        if (d.shapes().size() > 2) d.remove(d.shapes().begin()->first);
+    });
+    for (int i = 1; i <= 4; ++i) d.add(Circle{0, 0, i});
+    CHECK(d.render(text) == "3:c0,0,3\n4:c0,0,4\n");
+    CHECK(sizes == std::vector<std::size_t>{1, 2, 3, 2, 3, 2});
+    d.undo();
+    CHECK_MESSAGE(d.shapes().size() == 2, "undo brought shape 2 back, and the listener removed it again");
+}
+
+TEST_CASE("step 5: the renderer decides how it looks") {
+    Drawing d;
+    d.add(Rect{0, 0, 2, 3});
+    d.add(Circle{0, 0, 1});
+    CHECK(d.render([](int, const Shape& s) { return std::to_string(area(s)); }) == "6\n3\n");
+}
+
+TEST_CASE("all together: 500 random changes, all the way back and forth") {
+    std::mt19937 rng(3);
+    Drawing d;
+    for (int i = 0; i < 500; ++i) {
+        const int id = 1 + static_cast<int>(rng() % 200);
+        switch (rng() % 8) {
+            case 0: d.remove(id); break;
+            case 1: d.move(id, static_cast<int>(rng() % 9), 1); break;
+            case 2: d.undo(); break;
+            default: d.add(Circle{0, 0, i + 1});
+        }
+    }
+    while (d.redo()) {}
+    const std::string latest = d.render(text);
+    int steps = 0;
+    while (d.undo()) ++steps;
+    CHECK(d.shapes().empty());
+    while (d.redo()) --steps;
+    CHECK(steps == 0);
+    CHECK(d.render(text) == latest);
+    CHECK(latest.size() > 100);
+}

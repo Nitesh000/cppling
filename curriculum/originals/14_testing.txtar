@@ -1,0 +1,1317 @@
+-- exercises/14_testing/01_first_tests/shipping.hpp --
+#pragma once
+
+#include <stdexcept>
+
+// What the customer pays for shipping, in cents. `basket` is the value of the
+// basket in cents.
+//
+//     below 20.00 euros             4.99
+//     from  20.00 to 49.99 euros    2.99
+//     from  50.00 euros             free
+//
+// A negative basket is a mistake of the caller: throws std::invalid_argument.
+inline int shipping_cost(int basket) {
+    if (basket < 0) throw std::invalid_argument("negative basket");
+    if (basket >= 5000) return 0;
+    if (basket >= 2000) return 299;
+    return 499;
+}
+-- exercises/14_testing/01_first_tests/shipping_test.cpp --
+// first_tests: Your first tests
+//
+// Until now we wrote the tests. Now it is your turn! A test is a small piece of
+// code that calls other code and checks the answer. This course uses the library
+// doctest:
+//
+//     TEST_CASE("an adult pays the full price") {       // a sentence, not a function name
+//         CHECK(ticket_price(30) == 1200);              // compares, and goes on if wrong
+//         CHECK_THROWS_AS(ticket_price(-1), std::invalid_argument);   // must throw this
+//     }
+//
+// How do we check *your* tests? First they must pass on the correct code. Then we
+// plant bugs in a copy of shipping.hpp, one at a time, and for every bug at least
+// one of your tests has to fail. A test that can't fail is worth nothing.
+//
+// Most bugs live at borders. If a rule changes at 100, then 99, 100 and 101 are
+// much more interesting than 57.
+//
+// YOUR TASK: read shipping.hpp, which describes the rules. Add checks to this file
+// until all planted bugs are caught. Don't change shipping.hpp.
+//
+// Check it:  ./cppling check first_tests
+// Stuck?     ./cppling hint first_tests
+
+#include "shipping.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+
+TEST_CASE("a small basket pays the full shipping cost") {
+    CHECK(shipping_cost(1000) == 499);
+}
+
+// TODO: the other rules, and their borders
+-- exercises/14_testing/02_table_tests/ticket.hpp --
+#pragma once
+
+#include <algorithm>
+
+enum class Day { weekday, weekend };
+
+// The price of a cinema ticket in cents.
+//
+//     up to 5 years         free, always
+//     6 to 17 years         700
+//     18 to 64 years        1200
+//     from 65 years         900
+//
+// At the weekend a ticket costs 200 more, except when it is free. Members get
+// 300 off, but nobody pays less than 500 (except when it is free).
+inline int ticket_price(int age, Day day, bool member) {
+    if (age <= 5) return 0;
+    int price = 1200;
+    if (age <= 17) price = 700;
+    if (age >= 65) price = 900;
+    if (day == Day::weekend) price += 200;
+    if (member) price -= 300;
+    return std::max(price, 500);
+}
+-- exercises/14_testing/02_table_tests/ticket_test.cpp --
+// table_tests: Tables full of cases
+//
+// Ten test cases that differ only in their numbers are tiring to read. Put the
+// numbers into a table and loop over it:
+//
+//     struct Case { std::string what; int input; int want; };
+//     const Case cases[] = {
+//         {"a leap year", 2024, 366},
+//         {"a normal year", 2025, 365},
+//     };
+//     for (const auto& c : cases) {
+//         CAPTURE(c.what);              // shown when a CHECK in this block fails
+//         CHECK(days_in(c.input) == c.want);
+//     }
+//
+// Without CAPTURE a failure would say "366 == 365", and you would have to guess
+// which row it was. A new case is now one line, so people really add them.
+//
+// YOUR TASK: ticket.hpp has rules that work together: age, day and membership.
+// Fill the table until every planted bug is caught. Think about both sides of each
+// border, and about combinations. Don't change ticket.hpp.
+//
+// Check it:  ./cppling check table_tests
+// Stuck?     ./cppling hint table_tests
+
+#include "ticket.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+
+TEST_CASE("ticket prices") {
+    struct Case {
+        std::string what;
+        int age;
+        Day day;
+        bool member;
+        int want;
+    };
+    const Case cases[] = {
+        {"an adult on a weekday", 30, Day::weekday, false, 1200},
+        // TODO: more rows
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.what);
+        CHECK(ticket_price(c.age, c.day, c.member) == c.want);
+    }
+}
+-- exercises/14_testing/03_subcases/cart.hpp --
+#pragma once
+
+#include <map>
+#include <stdexcept>
+#include <string>
+
+// A shopping cart. Prices are in cents.
+class Cart {
+public:
+    // Adds pieces of a product. Adding a product again raises its quantity, and the
+    // newest price counts for all pieces.
+    // Throws std::invalid_argument if quantity isn't positive or price is negative.
+    void add(const std::string& product, int price, int quantity = 1) {
+        if (quantity <= 0) throw std::invalid_argument("quantity must be positive");
+        if (price < 0) throw std::invalid_argument("price must not be negative");
+        Line& line = lines_[product];
+        line.price = price;
+        line.quantity += quantity;
+    }
+
+    // Removes one piece. When none is left, the product disappears.
+    // Throws std::out_of_range if the product isn't in the cart.
+    void remove_one(const std::string& product) {
+        Line& line = lines_.at(product);
+        --line.quantity;
+        if (line.quantity == 0) lines_.erase(product);
+    }
+
+    // The number of different products.
+    int products() const { return static_cast<int>(lines_.size()); }
+
+    // The number of pieces of a product. 0 if it isn't in the cart.
+    int quantity(const std::string& product) const {
+        const auto it = lines_.find(product);
+        return it == lines_.end() ? 0 : it->second.quantity;
+    }
+
+    int total() const {
+        int sum = 0;
+        for (const auto& [name, line] : lines_) sum += line.price * line.quantity;
+        return sum;
+    }
+
+private:
+    struct Line {
+        int price = 0;
+        int quantity = 0;
+    };
+    std::map<std::string, Line> lines_;
+};
+-- exercises/14_testing/03_subcases/cart_test.cpp --
+// subcases: A fresh start for every test
+//
+// Tests must not depend on each other. If one test leaves something behind that
+// the next one needs, a single failure makes everything red. But preparing the
+// same objects again and again is boring. doctest solves this with SUBCASE:
+//
+//     TEST_CASE("a bank account") {
+//         Account account(100);                    // 1. runs again for every subcase
+//
+//         SUBCASE("a deposit raises the balance") {
+//             account.deposit(50);                 // 2. first run: only this one
+//             CHECK(account.balance() == 150);
+//         }
+//         SUBCASE("too much can't be taken out") { // 3. second run: only this one
+//             CHECK_THROWS(account.withdraw(101));
+//             CHECK(account.balance() == 100);     //    and nothing has changed
+//         }
+//     }
+//
+// The whole test case runs once per subcase, from the top. So every subcase gets a
+// fresh account.
+//
+// REQUIRE is a strict CHECK: if it fails, the test case stops. Use it when the
+// lines after it make no sense otherwise.
+//
+// YOUR TASK: test the class in cart.hpp. Its comments are the promise; test every
+// sentence. After a call that throws, also check that the cart is as it was.
+//
+// Check it:  ./cppling check subcases
+// Stuck?     ./cppling hint subcases
+
+#include "cart.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+
+TEST_CASE("a cart with some fruit") {
+    Cart cart;
+    cart.add("apple", 50, 2);
+    cart.add("melon", 300);
+    REQUIRE(cart.products() == 2);
+
+    SUBCASE("the total is price times quantity, added up") {
+        CHECK(cart.total() == 400);
+    }
+
+    // TODO: more subcases
+}
+-- exercises/14_testing/04_fake_clock/login_code.hpp --
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <string>
+#include <utility>
+
+using Clock = std::function<std::chrono::steady_clock::time_point()>;
+
+// A code that was sent to a phone, for one login.
+//
+//   - It is valid for 5 minutes. After exactly 5 minutes it isn't valid any more.
+//   - It works once.
+//   - After 3 wrong attempts it is locked, and even the right code is refused.
+class LoginCode {
+public:
+    // Real code passes std::chrono::steady_clock::now.
+    LoginCode(std::string code, Clock now) : code_(std::move(code)), now_(std::move(now)), created_(now_()) {}
+
+    bool expired() const { return now_() - created_ >= std::chrono::minutes(5); }
+
+    // True if the login is allowed.
+    bool try_login(const std::string& code) {
+        if (expired()) return false;
+        if (used_) return false;
+        if (wrong_attempts_ >= 3) return false;
+        if (code != code_) {
+            ++wrong_attempts_;
+            return false;
+        }
+        used_ = true;
+        return true;
+    }
+
+private:
+    std::string code_;
+    Clock now_;
+    std::chrono::steady_clock::time_point created_;
+    int wrong_attempts_ = 0;
+    bool used_ = false;
+};
+-- exercises/14_testing/04_fake_clock/login_code_test.cpp --
+// fake_clock: Take control of time
+//
+// How do you test something that takes 5 minutes? Not by waiting! Tests that sleep
+// are slow, and sometimes they fail for no reason, on the day when the computer is
+// busy. Such *flaky* tests are poison: people learn to ignore red.
+//
+// The way out: the code doesn't ask for the time itself. Somebody hands it a clock.
+// In the real program that is the real clock. In a test it is a variable that you
+// move as you like:
+//
+//     auto now = std::chrono::steady_clock::time_point{};
+//     Timer timer([&] { return now; });      // looks at our variable, by reference
+//     now += 90s;                            // a minute and a half, in no time
+//     CHECK(timer.elapsed() == 90s);
+//
+// `90s` works after `using namespace std::chrono_literals;`, and so do 5min and 1ms.
+// The 1ms is useful to stand directly before a border.
+//
+// YOUR TASK: test LoginCode. Read login_code.hpp first, then think of what could go
+// wrong. The planted bugs will.
+//
+// Check it:  ./cppling check fake_clock
+// Stuck?     ./cppling hint fake_clock
+
+#include "login_code.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+
+using namespace std::chrono_literals;
+
+TEST_CASE("a login code") {
+    auto now = std::chrono::steady_clock::time_point{};
+    LoginCode code("4711", [&] { return now; });
+
+    SUBCASE("a new code isn't expired") {
+        CHECK_FALSE(code.expired());
+    }
+
+    // TODO: log in, wait, make mistakes ...
+}
+-- exercises/14_testing/05_inject_dependencies/mailer.hpp --
+#pragma once
+
+#include <stdexcept>
+#include <string>
+
+// Pretend that this is a library which sends real letters through the internet.
+class SmtpMailer {
+public:
+    explicit SmtpMailer(std::string server) : server_(std::move(server)) {}
+
+    void deliver(const std::string& to, const std::string& subject, const std::string& body) {
+        (void)to, (void)subject, (void)body;
+        throw std::runtime_error("no network: can't reach " + server_);
+    }
+
+private:
+    std::string server_;
+};
+-- exercises/14_testing/05_inject_dependencies/welcome.hpp --
+// inject_dependencies: Code that can be tested
+//
+// WelcomeService sends a mail to new customers. How would you test it? Each test
+// would need a mail server, and somebody who reads the mails. The reason is one
+// line: the service *creates* its mailer. It is glued to it.
+//
+// The cure is called dependency injection, a big name for a small idea: whatever
+// your class needs from the outside world is handed to its constructor. An abstract
+// class describes what is needed, and says nothing about how it is done:
+//
+//                    +---------------+
+//     Service -----> |  <interface>  |        the service knows only this
+//                    +---------------+
+//                      ^           ^
+//               the real one    a fake one, for the tests: writes calls into a list
+//
+// This also makes the class more flexible. If you change to another mail provider,
+// or to text messages, the service doesn't notice.
+//
+// YOUR TASK: refactor this file.
+//   1. Add an abstract class MailSender with one pure virtual function
+//          void send(const std::string& to, const std::string& subject, const std::string& body)
+//      and a virtual destructor.
+//   2. Add SmtpSender, a MailSender that is created from a server name and passes
+//      the mails on to an SmtpMailer.
+//   3. WelcomeService gets a MailSender& in its constructor, and nothing else. It
+//      doesn't own it, and doesn't know SmtpMailer any more.
+// What `welcome` does must stay the same.
+//
+// Check it:  ./cppling check inject_dependencies
+// Stuck?     ./cppling hint inject_dependencies
+
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "mailer.hpp"
+
+class WelcomeService {
+public:
+    // Sends the first mail. False if the address makes no sense or if sending
+    // failed. A failure must not stop the registration of the customer.
+    bool welcome(const std::string& name, const std::string& address) {
+        const auto at = address.find('@');
+        if (at == std::string::npos || at == 0 || at + 1 == address.size()) return false;
+        try {
+            mailer_.deliver(address, "Welcome!", "Hello " + (name.empty() ? "there" : name) + ", nice to meet you.");
+            ++sent_;
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    int sent() const { return sent_; }
+
+private:
+    SmtpMailer mailer_{"smtp.example.com"};
+    int sent_ = 0;
+};
+-- exercises/14_testing/05_inject_dependencies/welcome_test.cpp --
+#include "welcome.hpp"
+
+#include <doctest/doctest.h>
+
+#include <concepts>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+// These messages come first, so you know what is missing.
+static_assert(std::is_abstract_v<MailSender>, "MailSender should be an interface: its function is pure virtual");
+static_assert(std::has_virtual_destructor_v<MailSender>, "somebody may delete a sender through a MailSender*");
+static_assert(std::derived_from<SmtpSender, MailSender>, "SmtpSender should be a MailSender");
+static_assert(std::constructible_from<WelcomeService, MailSender&>, "WelcomeService should take a MailSender&");
+static_assert(!std::default_initializable<WelcomeService>, "a WelcomeService without a sender makes no sense");
+
+namespace {
+// The fake: remembers what was sent, and can play a broken network.
+class FakeSender : public MailSender {
+public:
+    struct Mail {
+        std::string to, subject, body;
+    };
+    std::vector<Mail> mails;
+    bool broken = false;
+
+    void send(const std::string& to, const std::string& subject, const std::string& body) override {
+        if (broken) throw std::runtime_error("the network is down");
+        mails.push_back({to, subject, body});
+    }
+};
+}  // namespace
+
+TEST_CASE("a new customer gets one mail") {
+    FakeSender sender;
+    WelcomeService service(sender);
+    CHECK(service.welcome("Ada", "ada@example.com"));
+    REQUIRE(sender.mails.size() == 1);
+    CHECK(sender.mails[0].to == "ada@example.com");
+    CHECK(sender.mails[0].subject == "Welcome!");
+    CHECK(sender.mails[0].body == "Hello Ada, nice to meet you.");
+    CHECK(service.sent() == 1);
+}
+
+TEST_CASE("a customer without a name is greeted too") {
+    FakeSender sender;
+    WelcomeService service(sender);
+    CHECK(service.welcome("", "x@example.com"));
+    REQUIRE(sender.mails.size() == 1);
+    CHECK(sender.mails[0].body == "Hello there, nice to meet you.");
+}
+
+TEST_CASE("nothing is sent to impossible addresses") {
+    FakeSender sender;
+    WelcomeService service(sender);
+    for (const std::string address : {"", "ada", "@example.com", "ada@"}) {
+        CAPTURE(address);
+        CHECK_FALSE(service.welcome("Ada", address));
+    }
+    CHECK(sender.mails.empty());
+    CHECK(service.sent() == 0);
+}
+
+TEST_CASE("a broken network is reported, not thrown") {
+    FakeSender sender;
+    sender.broken = true;
+    WelcomeService service(sender);
+    CHECK_FALSE(service.welcome("Ada", "ada@example.com"));
+    CHECK_MESSAGE(service.sent() == 0, "a mail that failed wasn't sent");
+    sender.broken = false;
+    CHECK_MESSAGE(service.welcome("Ada", "ada@example.com"), "the service must use our sender, not a copy of it");
+    CHECK(service.sent() == 1);
+}
+
+TEST_CASE("SmtpSender passes mails on to the real mailer") {
+    SmtpSender sender("mail.test");
+    MailSender& as_interface = sender;
+    CHECK_THROWS_WITH_AS(as_interface.send("a@b", "s", "b"), "no network: can't reach mail.test", std::runtime_error);
+}
+-- exercises/14_testing/06_gtest_fixtures/thermometer.hpp --
+#pragma once
+
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+// Collects temperatures in degrees Celsius.
+class Thermometer {
+public:
+    // Throws std::invalid_argument below absolute zero (-273.15). Exactly absolute
+    // zero is allowed.
+    void add(double celsius) {
+        if (celsius < -273.15) throw std::invalid_argument("colder than absolute zero");
+        values_.push_back(celsius);
+    }
+
+    std::size_t count() const { return values_.size(); }
+
+    // These three throw std::logic_error when there are no values.
+    double average() const {
+        require_values();
+        double sum = 0;
+        for (double v : values_) sum += v;
+        return sum / static_cast<double>(values_.size());
+    }
+
+    double highest() const {
+        require_values();
+        return *std::max_element(values_.begin(), values_.end());
+    }
+
+    double lowest() const {
+        require_values();
+        return *std::min_element(values_.begin(), values_.end());
+    }
+
+    void reset() { values_.clear(); }
+
+private:
+    void require_values() const {
+        if (values_.empty()) throw std::logic_error("no temperatures yet");
+    }
+
+    std::vector<double> values_;
+};
+
+inline double to_fahrenheit(double celsius) { return celsius * 9.0 / 5.0 + 32.0; }
+-- exercises/14_testing/06_gtest_fixtures/thermometer_test.cpp --
+// gtest_fixtures: GoogleTest
+//
+// Many companies use GoogleTest. The ideas are the ones you know, the words differ:
+//
+//     TEST(Parser, RefusesEmptyInput) {            // group, name
+//         EXPECT_EQ(parse("7"), 7);                // like CHECK
+//         ASSERT_TRUE(ready());                    // like REQUIRE
+//         EXPECT_THROW(parse(""), ParseError);
+//         EXPECT_NEAR(root(2), 1.4142, 0.0001);    // for doubles: close enough
+//     }
+//
+// Never compare calculated doubles with EXPECT_EQ: 0.1 + 0.2 isn't exactly 0.3.
+// EXPECT_DOUBLE_EQ allows tiny rounding differences, EXPECT_NEAR takes a tolerance.
+//
+// Instead of subcases there are *fixtures*: a class with everything the tests need.
+// TEST_F gives every test a new object of it, whose members it can use directly.
+//
+//     class ShopTest : public testing::Test { protected: Shop shop{"Berlin"}; };
+//     TEST_F(ShopTest, OpensAtNine) { EXPECT_EQ(shop.opens(), 9); }
+//
+// And tables are written like this. Every value becomes a test of its own:
+//
+//     class EvenTest : public testing::TestWithParam<int> {};
+//     TEST_P(EvenTest, IsEven) { EXPECT_EQ(GetParam() % 2, 0); }
+//     INSTANTIATE_TEST_SUITE_P(SomeNumbers, EvenTest, testing::Values(0, 2, -4));
+//
+// YOUR TASK: test everything that thermometer.hpp promises. Use the fixture, and a
+// TEST_P with pairs of temperatures for to_fahrenheit.
+//
+// Check it:  ./cppling check gtest_fixtures
+// Stuck?     ./cppling hint gtest_fixtures
+
+#include "thermometer.hpp"
+
+#include <gtest/gtest.h>
+
+#include <stdexcept>
+#include <utility>
+
+class ThermometerTest : public testing::Test {
+protected:
+    // TODO: some temperatures would help. The constructor of the fixture is a good
+    // place to add them.
+    Thermometer thermometer;
+};
+
+TEST_F(ThermometerTest, CountsItsValues) {
+    thermometer.add(20.5);
+    EXPECT_EQ(thermometer.count(), 1u);
+}
+
+// TODO: average, highest, lowest, reset, and everything that throws
+
+class FahrenheitTest : public testing::TestWithParam<std::pair<double, double>> {};
+
+TEST_P(FahrenheitTest, ConvertsFromCelsius) {
+    const auto [celsius, fahrenheit] = GetParam();
+    EXPECT_DOUBLE_EQ(to_fahrenheit(celsius), fahrenheit);
+}
+
+// TODO: is one pair enough? Which mistakes would survive with -40?
+INSTANTIATE_TEST_SUITE_P(KnownTemperatures, FahrenheitTest, testing::Values(std::pair{-40.0, -40.0}));
+-- exercises/14_testing/07_gmock_alarm/smoke_alarm.hpp --
+#pragma once
+
+#include <string>
+
+class Siren {
+public:
+    virtual ~Siren() = default;
+    virtual void on() = 0;
+    virtual void off() = 0;
+};
+
+class Phone {
+public:
+    virtual ~Phone() = default;
+    // True if somebody answered.
+    virtual bool call(const std::string& number, const std::string& message) = 0;
+};
+
+// Gets a smoke value every second.
+//
+//   - The third value in a row above 50 raises the alarm: the siren goes on, and
+//     the fire brigade (112) is called with "fire at <address>".
+//   - If nobody answers, it calls again, but at most 3 times in total.
+//   - During an alarm nothing is switched on or called again.
+//   - A value of 50 or less starts the count again, but doesn't end an alarm.
+//   - reset() ends an alarm and switches the siren off. Without an alarm it does
+//     nothing with the siren. Afterwards everything can start again.
+class SmokeAlarm {
+public:
+    SmokeAlarm(Siren& siren, Phone& phone, std::string address)
+        : siren_(siren), phone_(phone), address_(std::move(address)) {}
+
+    void measured(int smoke) {
+        if (smoke <= 50) {
+            in_a_row_ = 0;
+            return;
+        }
+        ++in_a_row_;
+        if (in_a_row_ < 3 || alarm_) return;
+        alarm_ = true;
+        siren_.on();
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (phone_.call("112", "fire at " + address_)) break;
+        }
+    }
+
+    void reset() {
+        if (alarm_) siren_.off();
+        alarm_ = false;
+        in_a_row_ = 0;
+    }
+
+private:
+    Siren& siren_;
+    Phone& phone_;
+    std::string address_;
+    int in_a_row_ = 0;
+    bool alarm_ = false;
+};
+-- exercises/14_testing/07_gmock_alarm/smoke_alarm_test.cpp --
+// gmock_alarm: Mocks
+//
+// A smoke alarm returns nothing. What it does is *call* others: a siren and a phone.
+// To test that, we give it a fake siren that knows which calls to expect.
+// GoogleMock, a part of GoogleTest, writes such classes for you:
+//
+//     class MockDoor : public Door {
+//     public:
+//         MOCK_METHOD(void, close, (), (override));
+//         MOCK_METHOD(bool, open, (int code), (override));    // result, name, (parameters)
+//     };
+//
+// In the test you say what you expect *before* the code runs. GoogleMock checks it
+// when the mock is destroyed at the end of the test:
+//
+//     EXPECT_CALL(door, close());                          // exactly once
+//     EXPECT_CALL(door, close()).Times(0);                 // never
+//     EXPECT_CALL(door, open(42)).WillOnce(Return(false))  // first call: false
+//                                .WillOnce(Return(true));  // second call: true. A third is an error
+//     EXPECT_CALL(door, open(_)).WillRepeatedly(Return(true));   // any argument, any number
+//
+// StrictMock<MockDoor> also fails for every call that you did *not* expect.
+//
+// Don't mock everything. Tests full of mocks repeat the code line by line and break
+// with every change. Mocks are good for calls that matter to the outside world.
+// Calling the fire brigade is one of them.
+//
+// YOUR TASK: complete MockPhone, and test every rule in smoke_alarm.hpp.
+//
+// Check it:  ./cppling check gmock_alarm
+// Stuck?     ./cppling hint gmock_alarm
+
+#include "smoke_alarm.hpp"
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <string>
+
+using testing::_;
+using testing::Return;
+using testing::StrictMock;
+
+class MockSiren : public Siren {
+public:
+    MOCK_METHOD(void, on, (), (override));
+    MOCK_METHOD(void, off, (), (override));
+};
+
+class MockPhone : public Phone {
+public:
+    // TODO: replace this with a MOCK_METHOD
+    bool call(const std::string&, const std::string&) override { return true; }
+};
+
+class SmokeAlarmTest : public testing::Test {
+protected:
+    void smoke(int value, int times) {
+        for (int i = 0; i < times; ++i) alarm.measured(value);
+    }
+
+    StrictMock<MockSiren> siren;
+    StrictMock<MockPhone> phone;
+    SmokeAlarm alarm{siren, phone, "Main Street 5"};
+};
+
+TEST_F(SmokeAlarmTest, StaysQuietWithoutSmoke) {
+    // Strict mocks: any call would fail this test.
+    smoke(10, 20);
+}
+
+TEST_F(SmokeAlarmTest, SwitchesTheSirenOn) {
+    EXPECT_CALL(siren, on());
+    smoke(80, 3);
+}
+
+// TODO: the phone, and the other rules
+-- exercises/14_testing/08_property_tests/rle.hpp --
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+// Run-length encoding: a run of equal characters becomes a digit and the character.
+//
+//     "aaab"  ->  "3a1b"
+//
+// The digit is always between 1 and 9, so longer runs are split: twelve times x
+// becomes "9x3x". The result is always the shortest one that these rules allow.
+inline std::string encode(std::string_view text) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t run = 1;
+        while (i + run < text.size() && text[i + run] == text[i] && run < 9) ++run;
+        out += static_cast<char>('0' + run);
+        out += text[i];
+        i += run;
+    }
+    return out;
+}
+
+// The way back. `code` must come from encode.
+inline std::string decode(std::string_view code) {
+    std::string out;
+    for (std::size_t i = 0; i + 1 < code.size(); i += 2) {
+        const auto count = static_cast<std::size_t>(code[i] - '0');
+        out.append(count, code[i + 1]);
+    }
+    return out;
+}
+-- exercises/14_testing/08_property_tests/rle_test.cpp --
+// property_tests: Tests that invent their own examples
+//
+// With examples you find the bugs you thought of. For the others there is another
+// way. Describe a *property*, something that is true for every input, and let the
+// computer try hundreds of random inputs. You don't know the expected result of a
+// random input, but you still know a lot about it:
+//
+//     sort      the result is ordered; it has the same elements; sorting twice = once
+//     encode    decode(encode(x)) == x           the "round trip", the best of all
+//     search    the fast version finds the same as a simple, slow one
+//
+// Three practical rules:
+//
+//   1. Use a fixed seed. A failure that you can't repeat is worth little.
+//   2. Show the input that failed: CAPTURE(text).
+//   3. Random isn't automatically interesting. In random text of all letters, two
+//      equal neighbours are rare, and ten nearly impossible. Use a tiny alphabet, and
+//      build the difficult situations on purpose.
+//
+// A round trip alone can be fooled. If encode and decode are wrong in the same way,
+// the text still comes back. So also check what the encoded text looks like.
+//
+// YOUR TASK: improve random_text so that long runs appear, and add properties for
+// everything that rle.hpp promises about encode, until all planted bugs are caught.
+//
+// Check it:  ./cppling check property_tests
+// Stuck?     ./cppling hint property_tests
+
+#include "rle.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <random>
+#include <string>
+
+namespace {
+std::string random_text(std::mt19937& gen) {
+    // TODO: what does this text look like? Print a few.
+    std::string text;
+    const std::size_t length = gen() % 10;
+    for (std::size_t i = 0; i < length; ++i) text += static_cast<char>('a' + gen() % 26);
+    return text;
+}
+}  // namespace
+
+TEST_CASE("decoding gives the text back") {
+    std::mt19937 gen(2024);
+    for (int i = 0; i < 300; ++i) {
+        const std::string text = random_text(gen);
+        CAPTURE(text);
+        REQUIRE(decode(encode(text)) == text);
+    }
+}
+
+// TODO: more properties
+-- exercises/14_testing/09_fuzz_hunt/netstring.hpp --
+// fuzz_hunt: Bug hunt: Input from hell
+//
+// This decoder reads a list of texts from the network. Each text is sent with its
+// length in front: length, colon, text.
+//
+//     5:hello3:abc0:     ->  "hello", "abc", ""
+//
+// All tests with nice input pass. But the internet isn't nice. A *fuzzer* throws
+// damaged input at a program: it takes a valid message, changes, cuts and doubles
+// some bytes, and does that many thousand times. Together with the sanitizers,
+// which notice every step outside of the memory, this finds the bugs that attackers
+// look for. The famous Heartbleed bug was exactly of this kind: a length that was
+// believed without a check.
+//
+// The fuzzer in the test uses a fixed seed, so you see the same failure again. (Real
+// projects use libFuzzer or AFL++, which watch the program and learn which changes
+// reach new code.)
+//
+// YOUR TASK: make `decode` safe. For every input it returns either all texts, or
+// std::nullopt if the message isn't perfect. It never throws and never reads
+// outside. A length has only digits, and no needless zeros in front ("05" is wrong,
+// "0" is fine). Read the failing input that the test shows you, find the reason,
+// repair, and run again. There is more than one bug.
+//
+// Check it:  ./cppling check fuzz_hunt
+// Stuck?     ./cppling hint fuzz_hunt
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+inline std::string encode(const std::vector<std::string>& texts) {
+    std::string out;
+    for (const auto& t : texts) out += std::to_string(t.size()) + ":" + t;
+    return out;
+}
+
+inline std::optional<std::vector<std::string>> decode(std::string_view message) {
+    std::vector<std::string> texts;
+    const char* data = message.data();
+    std::size_t pos = 0;
+    while (pos < message.size()) {
+        int length = 0;
+        while (data[pos] != ':') {
+            length = length * 10 + (data[pos] - '0');
+            ++pos;
+        }
+        ++pos;
+        std::string text;
+        for (int i = 0; i < length; ++i) text += data[pos + i];
+        texts.push_back(text);
+        pos += length;
+    }
+    return texts;
+}
+-- exercises/14_testing/09_fuzz_hunt/netstring_test.cpp --
+#include "netstring.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+std::string readable(std::string_view s) {
+    std::string out;
+    for (unsigned char c : s) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "\\x%02x", c);
+        out += (c >= 32 && c < 127) ? std::string(1, static_cast<char>(c)) : std::string(hex);
+    }
+    return "\"" + out + "\"";
+}
+
+std::string current_input;  // printed when a sanitizer stops the program
+
+// The input is copied into a block of exactly its size, so AddressSanitizer
+// notices when somebody reads even one byte too far.
+std::optional<std::vector<std::string>> decode_exact(const std::string& message) {
+    auto block = std::make_unique<char[]>(message.size());
+    message.copy(block.get(), message.size());
+    current_input = readable(message);
+    return decode(std::string_view(block.get(), message.size()));
+}
+
+std::vector<std::string> random_texts(std::mt19937& gen) {
+    std::vector<std::string> texts(gen() % 4);
+    for (auto& t : texts)
+        for (std::size_t n = gen() % 14; n > 0; --n) t += "ab:10 \n"[gen() % 7];
+    return texts;
+}
+
+std::string damage(std::string s, std::mt19937& gen) {
+    static const std::string evil = "0123456789::-+ a\xff";
+    for (std::size_t n = 1 + gen() % 3; n > 0; --n) {
+        const std::size_t at = s.empty() ? 0 : gen() % s.size();
+        const char c = evil[gen() % evil.size()];
+        switch (gen() % 5) {
+            case 0: s.insert(at, 1, c); break;
+            case 1: if (!s.empty()) s.erase(at, 1); break;
+            case 2: if (!s.empty()) s[at] = c; break;
+            case 3: s.resize(at); break;
+            default: s.insert(at, 9 + gen() % 14, '9'); break;
+        }
+    }
+    return s;
+}
+}  // namespace
+
+// The sanitizers call this function before they write their report.
+extern "C" __attribute__((visibility("default"))) void __asan_on_error() {
+    std::fprintf(stderr, "\nThe input that caused this: %s\n", current_input.c_str());
+}
+
+TEST_CASE("nice messages are read") {
+    CHECK(decode_exact("5:hello3:abc0:") == std::vector<std::string>{"hello", "abc", ""});
+    CHECK(decode_exact("") == std::vector<std::string>{});
+    CHECK(decode_exact("12:hello:world!") == std::vector<std::string>{"hello:world!"});
+}
+
+TEST_CASE("messages with obvious mistakes are refused") {
+    for (const std::string bad : {":", ":abc", "x", "3x:abc", "-1:a", "+1:a", " 1:a", "1 :a", "05:hello", "00:"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(decode_exact(bad).has_value());
+    }
+}
+
+TEST_CASE("messages that are cut off are refused") {
+    for (const std::string bad : {"5", "5:", "5:hell", "3:abc4", "3:abc4:de"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(decode_exact(bad).has_value());
+    }
+}
+
+TEST_CASE("gigantic lengths are refused") {
+    // The last two are 2^32 + 1 and 2^64 + 1: in a small number they look like 1.
+    for (const std::string bad : {"2147483647:a", "99999999999:a", "4294967297:a", "18446744073709551617:a"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(decode_exact(bad).has_value());
+    }
+}
+
+TEST_CASE("the fuzzer: whatever comes in, the answer is right") {
+    std::mt19937 gen(1234);
+    for (int round = 0; round < 20'000; ++round) {
+        const auto texts = random_texts(gen);
+        const std::string valid = encode(texts);
+        REQUIRE_MESSAGE(decode_exact(valid) == texts, "this message is valid: ", readable(valid));
+
+        const std::string damaged = damage(valid, gen);
+        const auto result = decode_exact(damaged);
+        // Every list of texts has exactly one encoding. So if decode accepts the
+        // message, encoding the result again must give the same message.
+        if (result)
+            REQUIRE_MESSAGE(encode(*result) == damaged, "accepted, but this isn't a valid message: ", readable(damaged));
+    }
+}
+-- exercises/14_testing/10_golden_files/golden.hpp --
+// golden_files: The golden file
+//
+// Some results are long: a receipt, a web page, the output of a compiler. Writing
+// them into a CHECK is ugly. Instead, store the correct output in a file, the
+// *golden file*, and compare. When the output changes on purpose, you don't type the
+// new version. You run the tests once in *update mode*, which writes the file, and
+// then read the difference in version control:
+//
+//     UPDATE_GOLDEN=1 ./tests      then:  git diff
+//
+// That last step matters. Whoever updates without looking has turned the tests off.
+//
+// A helper for golden files is small, but its messages decide if people like it.
+// "Not equal" for 300 lines helps nobody. Say which line, what was expected and what
+// came instead.
+//
+// YOUR TASK: write compare_golden.
+//   - update is true: write `actual` into the file (create the folder if it is
+//     missing), and return ok.
+//   - The file doesn't exist: not ok. The message contains the path and the word
+//     UPDATE_GOLDEN, so the reader knows what to do.
+//   - Compare line by line. "\r\n" and "\n" count as the same, because git on Windows
+//     changes one into the other. A missing line break at the very end doesn't matter.
+//     Everything else does.
+//   - Different: not ok. The message for the first difference is exactly
+//         line 3: expected "a", got "b"
+//     Lines count from 1. If one of the texts has no such line, write <end> without
+//     quotes for it:  line 4: expected "x", got <end>
+//   - Equal: ok, with an empty message.
+//
+// Check it:  ./cppling check golden_files
+// Stuck?     ./cppling hint golden_files
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+
+struct GoldenResult {
+    bool ok = false;
+    std::string message;
+};
+
+inline GoldenResult compare_golden(const std::string& actual, const std::filesystem::path& file, bool update) {
+    return {false, "compare_golden isn't written yet"};  // TODO
+}
+-- exercises/14_testing/10_golden_files/golden_test.cpp --
+#include "golden.hpp"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <string>
+
+namespace fs = std::filesystem;
+
+namespace {
+struct TempDir {
+    fs::path path = fs::temp_directory_path() / ("cppling-golden-" + std::to_string(std::random_device{}()));
+    TempDir() { fs::create_directories(path); }
+    ~TempDir() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+    fs::path with(const std::string& content) const {
+        std::ofstream(path / "x.golden", std::ios::binary) << content;
+        return path / "x.golden";
+    }
+};
+std::string read(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+std::string receipt(int cheese_cents) {
+    const auto line = [](const std::string& what, int cents) {
+        return std::format("{:<14}{:>4}.{:02}\n", what, cents / 100, cents % 100);
+    };
+    const std::string rule = "-----------\n";
+    return "Corner Shop\n" + rule + line("2 x apple", 100) + line("1 x cheese", cheese_cents) + rule +
+           line("total", 100 + cheese_cents);
+}
+}  // namespace
+
+TEST_CASE("equal texts are fine") {
+    TempDir dir;
+    const auto r = compare_golden("a\nb\n", dir.with("a\nb\n"), false);
+    CHECK(r.ok);
+    CHECK(r.message == "");
+}
+
+TEST_CASE("a real golden file: the receipt of the corner shop") {
+    const auto same = compare_golden(receipt(435), "receipt.golden", false);
+    CAPTURE(same.message);
+    CHECK(same.ok);
+
+    const auto changed = compare_golden(receipt(440), "receipt.golden", false);
+    CHECK_FALSE(changed.ok);
+    CHECK(changed.message == "line 4: expected \"1 x cheese       4.35\", got \"1 x cheese       4.40\"");
+}
+
+TEST_CASE("the first different line is reported") {
+    TempDir dir;
+    const auto r = compare_golden("one\nTWO\nTHREE\n", dir.with("one\ntwo\nthree\n"), false);
+    CHECK_FALSE(r.ok);
+    CHECK(r.message == "line 2: expected \"two\", got \"TWO\"");
+}
+
+TEST_CASE("missing and additional lines are reported") {
+    TempDir dir;
+    const auto file = dir.with("a\nb\nc\n");
+    CHECK(compare_golden("a\nb\n", file, false).message == "line 3: expected \"c\", got <end>");
+    CHECK(compare_golden("a\nb\nc\nd\n", file, false).message == "line 4: expected <end>, got \"d\"");
+    CHECK(compare_golden("", file, false).message == "line 1: expected \"a\", got <end>");
+    CHECK_FALSE(compare_golden("a\nb\n", file, false).ok);
+}
+
+TEST_CASE("spaces and empty lines are differences") {
+    TempDir dir;
+    CHECK(compare_golden("a \n", dir.with("a\n"), false).message == "line 1: expected \"a\", got \"a \"");
+    CHECK(compare_golden("a\n\nb\n", dir.with("a\nb\n"), false).message == "line 2: expected \"b\", got \"\"");
+    CHECK_MESSAGE(compare_golden("a\n\n", dir.with("a\n"), false).message == "line 2: expected <end>, got \"\"",
+                  "only the last line break may be missing. An empty line more is a difference");
+}
+
+TEST_CASE("line breaks from Windows don't matter") {
+    TempDir dir;
+    CHECK(compare_golden("a\nb\n", dir.with("a\r\nb\r\n"), false).ok);
+    CHECK(compare_golden("a\r\nb\r\n", dir.with("a\nb\n"), false).ok);
+}
+
+TEST_CASE("a missing line break at the end doesn't matter") {
+    TempDir dir;
+    CHECK(compare_golden("a\nb", dir.with("a\nb\n"), false).ok);
+    CHECK(compare_golden("a\nb\n", dir.with("a\nb"), false).ok);
+}
+
+TEST_CASE("a missing golden file explains itself") {
+    TempDir dir;
+    const auto file = dir.path / "nothing.golden";
+    const auto r = compare_golden("a\n", file, false);
+    CHECK_FALSE(r.ok);
+    CAPTURE(r.message);
+    CHECK_MESSAGE(r.message.contains(file.string()), "the message should contain the path");
+    CHECK_MESSAGE(r.message.contains("UPDATE_GOLDEN"), "the message should say how to create the file");
+    CHECK_MESSAGE(!fs::exists(file), "comparing must not create files");
+}
+
+TEST_CASE("update mode writes the file, and its folder") {
+    TempDir dir;
+    const auto file = dir.path / "new" / "folder" / "page.golden";
+    CHECK(compare_golden("first\n", file, true).ok);
+    CHECK(read(file) == "first\n");
+    CHECK(compare_golden("2\n", file, true).ok);
+    CHECK_MESSAGE(read(file) == "2\n", "the old content must be replaced completely");
+    CHECK(compare_golden("2\n", file, false).ok);
+}
+
+TEST_CASE("update mode works for a file in the current folder") {
+    TempDir dir;
+    const auto before = fs::current_path();
+    fs::current_path(dir.path);
+    CHECK_NOTHROW(compare_golden("x\n", "plain.golden", true));
+    fs::current_path(before);
+    CHECK(read(dir.path / "plain.golden") == "x\n");
+}
+-- exercises/14_testing/10_golden_files/receipt.golden --
+Corner Shop
+-----------
+2 x apple        1.00
+1 x cheese       4.35
+-----------
+total            5.35
+-- exercises/14_testing/11_checkpoint_testing/loan_desk.hpp --
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+using Today = std::function<std::chrono::sys_days()>;
+
+class Notifier {
+public:
+    virtual ~Notifier() = default;
+    virtual void notify(const std::string& member, const std::string& text) = 0;
+};
+
+// The desk of a library.
+//
+//   borrow       A loan lasts 14 days. Throws std::invalid_argument when the book is
+//                lent already, or when the member has 3 books.
+//   give_back    Returns the fee in cents: 20 for each day after the due date, but at
+//                most 500. Returning on the due date costs nothing. Throws
+//                std::out_of_range if the book isn't lent.
+//   extend       Moves the due date by 7 days, counted from the old due date. Works
+//                once per loan, and only if the loan isn't overdue: otherwise returns
+//                false and changes nothing. Throws std::out_of_range if it isn't lent.
+//   remind       Sends one message to the member for each loan that is due tomorrow
+//                ("<book> is due tomorrow") or overdue ("<book> is overdue"). Returns
+//                the number of messages.
+class LoanDesk {
+public:
+    LoanDesk(Today today, Notifier& notifier) : today_(std::move(today)), notifier_(notifier) {}
+
+    void borrow(const std::string& member, const std::string& book) {
+        if (loans_.contains(book)) throw std::invalid_argument("lent already: " + book);
+        if (books_of(member) >= 3) throw std::invalid_argument("too many books: " + member);
+        loans_[book] = Loan{member, today_() + std::chrono::days(14), false};
+    }
+
+    int give_back(const std::string& book) {
+        const Loan loan = loans_.at(book);
+        loans_.erase(book);
+        const int late = days_late(loan);
+        return std::min(late * 20, 500);
+    }
+
+    bool extend(const std::string& book) {
+        Loan& loan = loans_.at(book);
+        if (loan.extended || days_late(loan) > 0) return false;
+        loan.due += std::chrono::days(7);
+        loan.extended = true;
+        return true;
+    }
+
+    int remind() {
+        int sent = 0;
+        for (const auto& [book, loan] : loans_) {
+            if (days_late(loan) > 0) {
+                notifier_.notify(loan.member, book + " is overdue");
+                ++sent;
+            } else if (loan.due - today_() == std::chrono::days(1)) {
+                notifier_.notify(loan.member, book + " is due tomorrow");
+                ++sent;
+            }
+        }
+        return sent;
+    }
+
+    int books_of(const std::string& member) const {
+        return static_cast<int>(std::ranges::count_if(loans_, [&](const auto& l) { return l.second.member == member; }));
+    }
+
+private:
+    struct Loan {
+        std::string member;
+        std::chrono::sys_days due;
+        bool extended = false;
+    };
+
+    int days_late(const Loan& loan) const {
+        return std::max(0, static_cast<int>((today_() - loan.due).count()));
+    }
+
+    Today today_;
+    Notifier& notifier_;
+    std::map<std::string, Loan> loans_;
+};
+-- exercises/14_testing/11_checkpoint_testing/loan_desk_test.cpp --
+// checkpoint_testing: Checkpoint: The strict librarian
+//
+// Your library is getting new software. You are the last person who looks at it
+// before it goes live, and twelve different mistakes are waiting for you. Nobody
+// tells you where. loan_desk.hpp describes what every function promises.
+//
+// Everything from this chapter helps:
+//
+//     a fake calendar        the desk asks a function for today's date. A
+//                            std::chrono::sys_days counts days: today += std::chrono::days(3)
+//     a fake notifier        write a small class that remembers its messages in a vector
+//     subcases or tables     a fresh desk for every situation, fees as a table
+//     both sides of borders  day 14 and day 15, book 3 and book 4, day 25 and day 26 late
+//     nothing changed        after "false" or an exception, the desk is as before
+//
+// YOUR TASK: write the tests in this file until all planted bugs are caught. Go
+// through the comment in loan_desk.hpp sentence by sentence.
+//
+// Check it:  ./cppling check checkpoint_testing
+// Stuck?     ./cppling hint checkpoint_testing
+
+#include "loan_desk.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using std::chrono::days;
+
+namespace {
+class FakeNotifier : public Notifier {
+public:
+    // TODO: remember the messages
+    void notify(const std::string&, const std::string&) override {}
+};
+}  // namespace
+
+TEST_CASE("the desk of a library") {
+    std::chrono::sys_days today = std::chrono::year{2030} / 1 / 1;
+    FakeNotifier notifier;
+    LoanDesk desk([&] { return today; }, notifier);
+
+    SUBCASE("a book that comes back in time costs nothing") {
+        desk.borrow("Ada", "Dune");
+        today += days(3);
+        CHECK(desk.give_back("Dune") == 0);
+    }
+
+    // TODO: everything else
+}

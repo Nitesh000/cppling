@@ -1,0 +1,1355 @@
+-- exercises/11_templates/01_function_templates/function_templates.hpp --
+// function_templates: Write it once
+//
+// These functions exist in three copies that differ only in a type. That is
+// three places to repair for every bug, and it still doesn't work for `long`.
+//
+// A template is a pattern for functions. The compiler fills in the types when
+// it sees a call, and generates one real function for each combination:
+//
+//     template <typename T>
+//     T twice(const T& x) {
+//         return x + x;
+//     }
+//
+//     twice(21);                    // T is int
+//     twice(1.5);                   // T is double
+//     twice<std::string>("ab");     // T is std::string, because you said so
+//
+// The type only has to support what the function does with it, here `+` and
+// copying. Templates belong into headers: the compiler needs the whole pattern
+// wherever it is used.
+//
+// YOUR TASK: replace the overloads by ONE template `largest` and ONE template
+// `count_equal`. They must work for every type that has `<` (largest) or `==`
+// (count_equal). All calls that work today must go on working, for example
+// count_equal(words, "a") with a vector of std::string.
+//
+// Check it:  ./cppling check function_templates
+// Stuck?     ./cppling hint function_templates
+
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+inline int largest(const std::vector<int>& values) {
+    if (values.empty()) throw std::invalid_argument("largest: no values");
+    int best = values[0];
+    for (int v : values)
+        if (v > best) best = v;
+    return best;
+}
+
+inline double largest(const std::vector<double>& values) {
+    if (values.empty()) throw std::invalid_argument("largest: no values");
+    double best = values[0];
+    for (double v : values)
+        if (v > best) best = v;
+    return best;
+}
+
+inline std::string largest(const std::vector<std::string>& values) {
+    if (values.empty()) throw std::invalid_argument("largest: no values");
+    std::string best = values[0];
+    for (const std::string& v : values)
+        if (v > best) best = v;
+    return best;
+}
+
+inline int count_equal(const std::vector<int>& values, int wanted) {
+    int count = 0;
+    for (int v : values)
+        if (v == wanted) ++count;
+    return count;
+}
+
+inline int count_equal(const std::vector<std::string>& values, const std::string& wanted) {
+    int count = 0;
+    for (const std::string& v : values)
+        if (v == wanted) ++count;
+    return count;
+}
+-- exercises/11_templates/01_function_templates/function_templates_test.cpp --
+#include "function_templates.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+// A type with < and nothing else: no >, no ==.
+struct Version {
+    int major_number;
+    bool operator<(const Version& other) const { return major_number < other.major_number; }
+};
+
+// A type with == and nothing else.
+struct Colour {
+    int code;
+    bool operator==(const Colour&) const = default;
+};
+
+// These helpers ask first whether a call compiles, so that you see a message
+// instead of a page of compiler errors.
+template <typename T, typename Test>
+void check_largest(const std::string& type, const std::vector<T>& values, Test is_right) {
+    if constexpr (requires { largest(values); })
+        CHECK_MESSAGE(is_right(largest(values)), "largest returned the wrong " << type);
+    else
+        FAIL_CHECK("largest doesn't accept a std::vector<" << type << "> yet");
+}
+
+template <typename T, typename U>
+void check_count(const std::string& call, const std::vector<T>& values, const U& wanted, int expected) {
+    if constexpr (requires { count_equal(values, wanted); }) {
+        CAPTURE(call);
+        CHECK(count_equal(values, wanted) == expected);
+    } else {
+        FAIL_CHECK("count_equal doesn't accept this call: " << call);
+    }
+}
+
+template <typename T>
+constexpr bool largest_is_a_template = requires(std::vector<T> v) { largest<T>(v); };
+template <typename T>
+constexpr bool count_equal_is_a_template = requires(std::vector<T> v, T x) { count_equal<T>(v, x); };
+
+}  // namespace
+
+TEST_CASE("the old calls to largest still work") {
+    CHECK(largest(std::vector<int>{3, 9, 2}) == 9);
+    CHECK(largest(std::vector<int>{-3, -9, -2}) == -2);
+    CHECK(largest(std::vector<double>{0.5, 0.25}) == 0.5);
+    CHECK(largest(std::vector<std::string>{"pear", "zebra", "apple"}) == "zebra");
+}
+
+TEST_CASE("largest still refuses an empty list") {
+    CHECK_THROWS_AS(largest(std::vector<int>{}), std::invalid_argument);
+}
+
+TEST_CASE("the old calls to count_equal still work") {
+    CHECK(count_equal(std::vector<int>{1, 2, 1}, 1) == 2);
+    std::vector<std::string> words = {"a", "b", "a", "a"};
+    check_count("a vector of std::string and a literal such as \"a\"", words, "a", 3);
+    CHECK(count_equal(words, std::string("x")) == 0);
+}
+
+TEST_CASE("largest works for types nobody thought of") {
+    check_largest("long long", std::vector<long long>{1, 5'000'000'000}, [](long long x) { return x == 5'000'000'000; });
+    check_largest("char", std::vector<char>{'a', 'x', 'c'}, [](char c) { return c == 'x'; });
+}
+
+TEST_CASE("largest only needs the operator <") {
+    check_largest("Version", std::vector<Version>{{1}, {4}, {2}}, [](const Version& v) { return v.major_number == 4; });
+}
+
+TEST_CASE("count_equal works for types nobody thought of") {
+    check_count("a vector of char and a char", std::vector<char>{'a', 'b', 'a'}, 'a', 2);
+    check_count("a vector of Colour, which only has ==", std::vector<Colour>{{1}, {2}, {1}}, Colour{1}, 2);
+}
+
+TEST_CASE("both are templates now") {
+    CHECK_MESSAGE(largest_is_a_template<int>, "largest<int>(...) should be possible");
+    CHECK_MESSAGE(count_equal_is_a_template<int>, "count_equal<int>(...) should be possible");
+}
+-- exercises/11_templates/02_class_templates/class_templates.hpp --
+// class_templates: A container for anything
+//
+// Classes can be templates as well. std::vector is one: `std::vector<int>` and
+// `std::vector<std::string>` are two different classes made from one pattern.
+//
+//     template <typename T>
+//     class Box {
+//     public:
+//         explicit Box(T content) : content_(std::move(content)) {}
+//         const T& look() const;
+//     private:
+//         T content_;
+//     };
+//
+//     template <typename T>                     // outside of the class, both the
+//     const T& Box<T>::look() const {           // template line and the <T> of
+//         return content_;                      // Box<T> have to be repeated
+//     }
+//
+// A nice detail: member functions are only generated when somebody calls them.
+//
+// YOUR TASK: complete Stack<T>, a pile where you put things on top and take them
+// from the top.
+//   push   puts a value on top. Values that can only be moved must work too.
+//   top    returns a reference to the top value, throws std::out_of_range
+//          when the stack is empty
+//   pop    removes the top value and returns it, or std::nullopt when empty
+//   size, empty
+//   ==     two stacks are equal when they hold equal values in the same order
+// Define `pop` outside of the class, to practise the syntax. Nothing may ask T
+// for a default constructor.
+//
+// Check it:  ./cppling check class_templates
+// Stuck?     ./cppling hint class_templates
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+template <typename T>
+class Stack {
+public:
+    void push(T value) {
+        (void)value;  // TODO
+    }
+
+    const T& top() const {
+        // TODO
+        throw std::logic_error("top: not written yet");
+    }
+
+    std::optional<T> pop() {  // TODO: only declare it here, define it below the class
+        return std::nullopt;
+    }
+
+    std::size_t size() const { return 0; }  // TODO
+    bool empty() const { return false; }    // TODO
+
+    bool operator==(const Stack& other) const {
+        (void)other;  // TODO: one word can replace the whole body
+        return false;
+    }
+
+private:
+    std::vector<T> items_;
+};
+-- exercises/11_templates/02_class_templates/class_templates_test.cpp --
+#include "class_templates.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace {
+// No default constructor and no ==.
+struct Plate {
+    int number;
+    explicit Plate(int n) : number(n) {}
+};
+}  // namespace
+
+TEST_CASE("a new stack is empty") {
+    Stack<int> s;
+    CHECK(s.empty());
+    CHECK(s.size() == 0);
+}
+
+TEST_CASE("the last value in is the first value out") {
+    Stack<int> s;
+    s.push(1);
+    s.push(2);
+    s.push(3);
+    CHECK_FALSE(s.empty());
+    CHECK(s.size() == 3);
+    CHECK(s.pop().value_or(-1) == 3);
+    CHECK(s.pop().value_or(-1) == 2);
+    CHECK(s.size() == 1);
+    CHECK(s.pop().value_or(-1) == 1);
+    CHECK(s.empty());
+}
+
+TEST_CASE("pop on an empty stack returns nothing") {
+    Stack<std::string> s;
+    CHECK_FALSE(s.pop().has_value());
+    s.push("a");
+    s.pop();
+    CHECK_FALSE(s.pop().has_value());
+}
+
+TEST_CASE("top looks without removing") {
+    Stack<std::string> s;
+    CHECK_THROWS_AS(s.top(), std::out_of_range);
+    s.push("first");
+    s.push("second");
+    REQUIRE_NOTHROW(s.top());
+    CHECK(s.top() == "second");
+    CHECK_MESSAGE(&s.top() == &s.top(), "top should return a reference to the stored value, not a copy");
+    CHECK(s.size() == 2);
+}
+
+TEST_CASE("values that can only be moved are welcome") {
+    Stack<std::unique_ptr<int>> s;
+    s.push(std::make_unique<int>(7));
+    auto p = s.pop();
+    REQUIRE(p.has_value());
+    REQUIRE(*p != nullptr);
+    CHECK(**p == 7);
+}
+
+TEST_CASE("T needs neither a default constructor nor ==") {
+    Stack<Plate> s;
+    s.push(Plate(5));
+    auto p = s.pop();
+    REQUIRE(p.has_value());
+    CHECK(p->number == 5);
+}
+
+TEST_CASE("stacks can be compared") {
+    Stack<int> a, b;
+    CHECK(a == b);
+    a.push(1);
+    a.push(2);
+    b.push(2);
+    CHECK(a != b);
+    b.push(1);
+    CHECK_MESSAGE(a != b, "same values, but in a different order");
+    b.pop();
+    b.pop();
+    b.push(1);
+    b.push(2);
+    CHECK(a == b);
+}
+-- exercises/11_templates/03_non_type_params/non_type_params.hpp --
+// non_type_params: Numbers as template parameters
+//
+// A template parameter doesn't have to be a type. It can be a value that is
+// known at compile time, as in `std::array<int, 3>`:
+//
+//     template <int Max>
+//     class Dice {
+//         static_assert(Max > 0, "a die needs a side");
+//     public:
+//         static constexpr int sides = Max;
+//     };
+//
+//     Dice<6> d;      // Dice<6> and Dice<20> are two different types
+//
+// The compiler can also find out such a value by itself, for example the length
+// of an array: `template <int N> void f(const char (&text)[N])`.
+//
+// A ring buffer keeps the last N values in a fixed block of memory. When it is
+// full, a new value replaces the oldest one. Sound cards, network drivers and
+// "last 100 log lines" work like this, often where memory must not be allocated.
+//
+//     push 1 2 3        [1][2][3]     oldest is 1
+//     push 4            [4][2][3]     oldest is 2
+//                           ^ the next value goes here
+//
+// YOUR TASK: complete RingBuffer<T, N>, where N is the number of values.
+//   - The values are stored inside of the object: use std::array, not a vector.
+//   - capacity is N. A buffer with N = 0 should not compile (static_assert).
+//   - push adds a value, size counts the values that are in there.
+//   - buffer[0] is the oldest value, buffer[size() - 1] the newest. An index
+//     that is too large throws std::out_of_range.
+//   - Then write the function template `last_of`: it takes a normal array such
+//     as `int a[5]` and returns a RingBuffer that has room for all its elements
+//     and contains them. The caller writes no numbers: `auto r = last_of(a);`
+//
+// Check it:  ./cppling check non_type_params
+// Stuck?     ./cppling hint non_type_params
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <stdexcept>
+
+template <typename T, std::size_t N>
+class RingBuffer {
+public:
+    static constexpr std::size_t capacity = 0;  // TODO
+
+    void push(const T& value) {
+        (void)value;  // TODO
+    }
+
+    std::size_t size() const { return 0; }  // TODO
+
+    const T& operator[](std::size_t index) const {
+        (void)index;  // TODO
+        throw std::logic_error("operator[]: not written yet");
+    }
+
+private:
+    // TODO: the values, and what you need to find the oldest one
+};
+
+// TODO: last_of
+-- exercises/11_templates/03_non_type_params/non_type_params_test.cpp --
+#include "non_type_params.hpp"
+
+#include <doctest/doctest.h>
+
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+namespace {
+
+template <typename T, std::size_t N>
+std::string show(const RingBuffer<T, N>& buffer) {
+    std::string text;
+    for (std::size_t i = 0; i < buffer.size(); ++i) text += (i ? " " : "") + std::to_string(buffer[i]);
+    return text;
+}
+
+template <typename Array>
+void check_last_of(const Array& array, std::size_t length, const std::string& expected) {
+    if constexpr (requires { last_of(array); }) {
+        auto buffer = last_of(array);
+        CHECK(buffer.capacity == length);
+        CHECK(show(buffer) == expected);
+    } else {
+        FAIL_CHECK("last_of doesn't exist yet, or doesn't accept a normal array with " << length << " elements");
+    }
+}
+
+}  // namespace
+
+TEST_CASE("the capacity is part of the type") {
+    CHECK(RingBuffer<int, 3>::capacity == std::size_t{3});
+    CHECK(RingBuffer<char, 100>::capacity == std::size_t{100});
+}
+
+TEST_CASE("a buffer fills up from old to new") {
+    RingBuffer<int, 3> b;
+    CHECK(b.size() == 0);
+    b.push(1);
+    b.push(2);
+    CHECK(b.size() == 2);
+    CHECK(show(b) == "1 2");
+    b.push(3);
+    CHECK(show(b) == "1 2 3");
+}
+
+TEST_CASE("a full buffer forgets the oldest value") {
+    RingBuffer<int, 3> b;
+    std::string expected[] = {"1", "1 2", "1 2 3", "2 3 4", "3 4 5", "4 5 6", "5 6 7", "6 7 8"};
+    for (int i = 1; i <= 8; ++i) {
+        CAPTURE(i);
+        b.push(i);
+        CHECK(show(b) == expected[i - 1]);
+    }
+    CHECK(b.size() == 3);
+}
+
+TEST_CASE("a buffer for one value holds the newest") {
+    RingBuffer<int, 1> b;
+    b.push(5);
+    b.push(6);
+    CHECK(show(b) == "6");
+}
+
+TEST_CASE("only positions in use can be read") {
+    RingBuffer<int, 3> b;
+    CHECK_THROWS_AS(b[0], std::out_of_range);
+    b.push(1);
+    CHECK_NOTHROW(b[0]);
+    CHECK_THROWS_AS(b[1], std::out_of_range);
+}
+
+TEST_CASE("the values live inside of the object") {
+    CHECK_MESSAGE(sizeof(RingBuffer<int, 100>) >= 100 * sizeof(int), "100 ints need 100 times the space of one int");
+    CHECK_MESSAGE(sizeof(RingBuffer<int, 100>) <= 100 * sizeof(int) + 32, "two or three numbers of extra data are enough");
+    CHECK_MESSAGE((std::is_trivially_copyable_v<RingBuffer<int, 100>>), "a std::array of ints can be copied byte by byte");
+}
+
+TEST_CASE("last_of finds out the length by itself") {
+    int five[] = {1, 2, 3, 4, 5};
+    long two[] = {8, 9};
+    check_last_of(five, 5, "1 2 3 4 5");
+    check_last_of(two, 2, "8 9");
+}
+-- exercises/11_templates/04_specialization/specialization.hpp --
+// specialization: Exceptions to the rule
+//
+// Sometimes a type needs its own version of a template. A specialization
+// replaces the general pattern for certain types:
+//
+//     template <typename T> struct Legs             { static constexpr int count = 4; };
+//
+//     template <>           struct Legs<Bird>       { static constexpr int count = 2; };
+//                                                   // full: exactly this type
+//     template <typename T> struct Legs<Pair<T>>    { static constexpr int count = 2 * Legs<T>::count; };
+//                                                   // partial: a whole family of types
+//
+// The compiler always takes the version that fits best. This is how `std::hash`
+// and `std::formatter` work: the library defines the general template, and you
+// add a specialization for your own type.
+//
+// Functions can't be partially specialized. The usual trick is the one below: a
+// small function that hands over to a struct.
+//
+// YOUR TASK: add specializations of JsonWriter, so that to_json produces JSON:
+//     int                          42
+//     bool                         true / false
+//     std::string                  "text"    (with \" for " and \\ for \)
+//     std::vector<T>               [1,2,3]   (no spaces)
+//     std::optional<T>             the value, or null
+//     std::map<std::string, T>     {"a":1,"b":2}
+// T can be any type that to_json knows, also a vector of maps of vectors. Leave
+// the general template as it is.
+//
+// Check it:  ./cppling check specialization
+// Stuck?     ./cppling hint specialization
+
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+template <typename T>
+struct JsonWriter {
+    static std::string write(const T&) { return "<unknown type>"; }
+};
+
+template <typename T>
+std::string to_json(const T& value) {
+    return JsonWriter<T>::write(value);
+}
+
+// TODO: the specializations
+-- exercises/11_templates/04_specialization/specialization_test.cpp --
+#include "specialization.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Point {
+    int x, y;
+};
+
+struct Secret {};
+
+// A user of the library adds a type of their own.
+template <>
+struct JsonWriter<Point> {
+    static std::string write(const Point& p) { return to_json(std::vector<int>{p.x, p.y}); }
+};
+
+TEST_CASE("numbers and truth values") {
+    CHECK(to_json(42) == "42");
+    CHECK(to_json(-1) == "-1");
+    CHECK(to_json(true) == "true");
+    CHECK(to_json(false) == "false");
+}
+
+TEST_CASE("strings are quoted, and special characters are escaped") {
+    CHECK(to_json(std::string("hello")) == R"("hello")");
+    CHECK(to_json(std::string("")) == R"("")");
+    CHECK(to_json(std::string(R"(say "hi")")) == R"("say \"hi\"")");
+    CHECK(to_json(std::string(R"(C:\temp)")) == R"("C:\\temp")");
+}
+
+TEST_CASE("lists") {
+    CHECK(to_json(std::vector<int>{}) == "[]");
+    CHECK(to_json(std::vector<int>{7}) == "[7]");
+    CHECK(to_json(std::vector<int>{1, 2, 3}) == "[1,2,3]");
+    CHECK(to_json(std::vector<std::string>{"a", "b"}) == R"(["a","b"])");
+}
+
+TEST_CASE("a list of truth values, which std::vector stores in a special way") {
+    CHECK(to_json(std::vector<bool>{true, false}) == "[true,false]");
+}
+
+TEST_CASE("optional values") {
+    CHECK(to_json(std::optional<int>{5}) == "5");
+    CHECK(to_json(std::optional<int>{}) == "null");
+    CHECK(to_json(std::optional<std::string>{"x"}) == R"("x")");
+}
+
+TEST_CASE("objects") {
+    CHECK(to_json(std::map<std::string, int>{}) == "{}");
+    CHECK(to_json(std::map<std::string, int>{{"b", 2}, {"a", 1}}) == R"({"a":1,"b":2})");
+    CHECK_MESSAGE(to_json(std::map<std::string, bool>{{"a\"b", true}}) == R"({"a\"b":true})", "keys are strings too");
+}
+
+TEST_CASE("types can be nested as deeply as you like") {
+    std::vector<std::map<std::string, std::vector<std::optional<int>>>> deep = {{{"a", {1, std::nullopt}}}, {}};
+    CHECK(to_json(deep) == R"([{"a":[1,null]},{}])");
+}
+
+TEST_CASE("users can add their own types") {
+    CHECK(to_json(std::vector<Point>{{1, 2}, {3, 4}}) == "[[1,2],[3,4]]");
+    CHECK_MESSAGE(to_json(Secret{}) == "<unknown type>", "the general template should stay as it is");
+}
+-- exercises/11_templates/05_dependent_names/dependent_names.hpp --
+// dependent_names: Bug hunt: names the compiler can't guess
+//
+// The compiler reads a template twice: once when it is defined, with T still
+// unknown, and once for every real T. In the first round it meets names that
+// depend on T, and it has to make assumptions. Three rules follow from that:
+//
+// 1. `T::something` counts as a value, not as a type. When it is a type, say so:
+//
+//        typename T::size_type n = 0;
+//
+// 2. In `object.name<...`, the `<` counts as "less than" if the type of the
+//    object depends on T. When `name` is a template, say so:
+//
+//        int i = object.template get<int>();
+//
+// 3. A plain name is not looked up in a base class that depends on T, because
+//    nobody knows yet what is in there. Two things make the name dependent, so
+//    that it waits for the second round:
+//
+//        this->title();     or     Base<T>::title();
+//
+// Without that, you get an error if you are lucky. If you are unlucky, another
+// function with that name exists somewhere, and gets called.
+//
+// YOUR TASK: this file doesn't compile. Repair it. When it compiles, there is
+// one more bug to find: the messages of a Downloader end up in the wrong place.
+// Don't rename anything, and don't remove any function.
+//
+// Check it:  ./cppling check dependent_names
+// Stuck?     ./cppling hint dependent_names
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+// The log of the whole program.
+inline std::vector<std::string> program_log;
+
+inline void log(const std::string& message) { program_log.push_back(message); }
+
+// Joins the elements of any container of strings: "a, b, c".
+template <typename Container>
+std::string join(const Container& words) {
+    std::string result;
+    Container::const_iterator it = words.begin();
+    while (it != words.end()) {
+        if (it != words.begin()) result += ", ";
+        result += *it;
+        ++it;
+    }
+    return result;
+}
+
+// Reads a setting from any source that has a member template `read<T>(name)`.
+template <typename Source>
+int read_port(const Source& source) {
+    int port = source.read<int>("port");
+    return port > 0 ? port : 80;
+}
+
+// Gives a class its own log. Sink is any type with `write(std::string)`.
+template <typename Sink>
+class Logging {
+public:
+    const Sink& sink() const { return sink_; }
+
+protected:
+    void log(const std::string& message) { sink_.write(message); }
+
+private:
+    Sink sink_;
+};
+
+template <typename Sink>
+class Downloader : public Logging<Sink> {
+public:
+    void download(const std::string& url) {
+        ++count_;
+        log("download " + std::to_string(count_) + ": " + url);
+    }
+
+private:
+    int count_ = 0;
+};
+-- exercises/11_templates/05_dependent_names/dependent_names_test.cpp --
+#include "dependent_names.hpp"
+
+#include <doctest/doctest.h>
+
+#include <list>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace {
+
+struct Memory {
+    std::vector<std::string> lines;
+    void write(const std::string& line) { lines.push_back(line); }
+};
+
+struct FixedSource {
+    int number;
+    template <typename T>
+    T read(const std::string& name) const {
+        return name == "port" ? static_cast<T>(number) : T{};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("join works with every container of strings") {
+    CHECK(join(std::vector<std::string>{"a", "b", "c"}) == "a, b, c");
+    CHECK(join(std::list<std::string>{"x"}) == "x");
+    CHECK(join(std::vector<std::string>{}) == "");
+}
+
+TEST_CASE("read_port reads the port, or uses 80") {
+    CHECK(read_port(FixedSource{8080}) == 8080);
+    CHECK(read_port(FixedSource{0}) == 80);
+}
+
+TEST_CASE("a downloader writes to its own log") {
+    program_log.clear();
+    Downloader<Memory> d;
+    d.download("example.org/a");
+    d.download("example.org/b");
+    const std::vector<std::string> expected = {"download 1: example.org/a", "download 2: example.org/b"};
+    CHECK_MESSAGE(d.sink().lines == expected, "the messages should be in the downloader's own sink");
+    CHECK_MESSAGE(program_log.empty(), "the log of the whole program received " << program_log.size() << " messages");
+}
+
+TEST_CASE("the program log still works") {
+    program_log.clear();
+    log("hello");
+    CHECK(program_log == std::vector<std::string>{"hello"});
+}
+-- exercises/11_templates/06_fold_expressions/fold_expressions.hpp --
+// fold_expressions: Any number of arguments
+//
+// `std::make_unique`, `std::format` and `emplace_back` accept any number of
+// arguments of any types. They use a parameter pack, written with three dots:
+//
+//     template <typename... Args>             // zero or more types
+//     void f(const Args&... args) {           // one parameter for each
+//         std::size_t n = sizeof...(args);    // how many there are
+//         g(args...);                         // unpack: g(a, b, c)
+//         g(h(args)...);                      // unpack: g(h(a), h(b), h(c))
+//     }
+//
+// A fold expression puts an operator between all elements. The parentheses are
+// part of it:
+//
+//     (args * ...)              a * (b * c)
+//     (... * args)              (a * b) * c
+//     (1 * ... * args)          ((1 * a) * b) * c     also works for no arguments
+//     (print(args), ...)        print(a), print(b), print(c)
+//
+// The last one uses the comma operator: do this for each argument, from left to
+// right.
+//
+// YOUR TASK: write these functions without loops over a container and without
+// recursion.
+//   sum(1, 2.5, 3)              6.5, and sum() is 0
+//   is_one_of(x, 1, 5, 7)       true if x equals one of the others
+//   push_all(list, a, b, c)     appends all values to the vector. Temporaries
+//                               are moved, not copied.
+//   join(", ", "a", 1, 2.5)     "a, 1, 2.5": everything that `<<` can print,
+//                               with the separator in between
+//
+// Check it:  ./cppling check fold_expressions
+// Stuck?     ./cppling hint fold_expressions
+
+#pragma once
+
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+template <typename... Args>
+auto sum(const Args&... args) {
+    // TODO
+    return static_cast<int>(sizeof...(args));
+}
+
+template <typename T, typename... Options>
+bool is_one_of(const T& value, const Options&... options) {
+    (void)value, (void)sizeof...(options);  // TODO
+    return false;
+}
+
+template <typename T, typename... Args>
+void push_all(std::vector<T>& list, Args&&... args) {
+    (void)list, (void)sizeof...(args);  // TODO
+}
+
+template <typename... Args>
+std::string join(const std::string& separator, const Args&... args) {
+    std::ostringstream out;
+    (void)separator, (void)sizeof...(args);  // TODO
+    return out.str();
+}
+-- exercises/11_templates/06_fold_expressions/fold_expressions_test.cpp --
+#include "fold_expressions.hpp"
+
+#include <doctest/doctest.h>
+
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace {
+struct Counting {
+    static inline int copies = 0;
+    Counting() = default;
+    Counting(const Counting&) { ++copies; }
+    Counting(Counting&&) noexcept {}
+    Counting& operator=(const Counting&) = default;
+    Counting& operator=(Counting&&) = default;
+};
+}  // namespace
+
+TEST_CASE("sum adds numbers of different types") {
+    CHECK(sum(1, 2, 3) == 6);
+    CHECK(sum(1, 2.5, 3) == 6.5);
+    CHECK(sum(-4) == -4);
+    CHECK(sum(3'000'000'000LL, 1) == 3'000'000'001LL);
+}
+
+TEST_CASE("the sum of nothing is 0") {
+    CHECK(sum() == 0);
+}
+
+TEST_CASE("is_one_of compares with every option") {
+    CHECK(is_one_of(5, 1, 5, 7));
+    CHECK(is_one_of(1, 1, 5, 7));
+    CHECK(is_one_of(7, 1, 5, 7));
+    CHECK_FALSE(is_one_of(6, 1, 5, 7));
+    CHECK_FALSE(is_one_of(6));
+    CHECK(is_one_of(std::string("no"), "yes", "no"));
+}
+
+TEST_CASE("push_all appends in order") {
+    std::vector<std::string> list = {"start"};
+    std::string name = "named";
+    push_all(list, "a", name, std::string("c"));
+    CHECK(list == std::vector<std::string>{"start", "a", "named", "c"});
+    CHECK_MESSAGE(name == "named", "a variable of the caller must not be moved from");
+    push_all(list);
+    CHECK(list.size() == 4);
+}
+
+TEST_CASE("push_all moves temporaries") {
+    std::vector<Counting> list;
+    list.reserve(10);
+    Counting named;
+    Counting::copies = 0;
+    push_all(list, Counting(), Counting());
+    CHECK(list.size() == 2);
+    CHECK_MESSAGE(Counting::copies == 0, "temporaries should be moved, but " << Counting::copies << " were copied");
+    push_all(list, named);
+    CHECK_MESSAGE(Counting::copies == 1, "a named variable has to be copied, exactly once");
+}
+
+TEST_CASE("join puts separators between the values only") {
+    CHECK(join(", ", "a", 1, 2.5) == "a, 1, 2.5");
+    CHECK(join("-", 'x') == "x");
+    CHECK(join("-") == "");
+    CHECK(join("", 1, 2, 3) == "123");
+    CHECK_MESSAGE(join("-", "", "a", "") == "-a-", "an empty text is a value like any other");
+}
+-- exercises/11_templates/07_deduction_quiz/deduction_quiz.hpp --
+// deduction_quiz: Quiz: which type is it?
+//
+// When you call a template without <...>, the compiler works out the types from
+// the arguments. Library authors have to know the rules by heart:
+//
+//     template <typename T> void f(T x);          by value: a copy. References and
+//                                                 outer const are dropped, arrays
+//                                                 become pointers.
+//     template <typename T> void f(T& x);         T is the exact type, with const
+//     template <typename T> void f(const T& x);   T is the type without the const
+//     template <typename T> void f(T&& x);        T is `X&` for something with a
+//                                                 name, and `X` for a temporary
+//
+// The same works for classes, from the arguments of the constructor: this is
+// called CTAD, class template argument deduction. `std::pair p{1, 'x'}` is a
+// std::pair<int, char>. If the result would be unpractical, the author of a
+// class can add a deduction guide, a rule of the form `Class(X) -> Class<Y>;`.
+//
+// YOUR TASK: predict the types. Replace each NotAnswered by a type, for example
+//     using answer0 = std::vector<const int*>;
+// Change only the answers.
+//
+// Check it:  ./cppling check deduction_quiz
+// Stuck?     ./cppling hint deduction_quiz
+
+#pragma once
+
+#include <array>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct NotAnswered;
+
+// Each function returns its T, packed into a small tag type.
+template <typename T>
+struct Tag {
+    using type = T;
+};
+
+template <typename T> Tag<T> by_value(T);
+template <typename T> Tag<T> by_ref(T&);
+template <typename T> Tag<T> by_const_ref(const T&);
+template <typename T> Tag<T> by_forwarding_ref(T&&);
+
+inline int number = 1;
+inline const int fixed = 2;
+
+// ---- Part 1: what is T? -----------------------------------------------------
+
+using answer1a = NotAnswered;  // by_value(fixed)
+using answer1b = NotAnswered;  // by_ref(fixed)
+using answer1c = NotAnswered;  // by_const_ref(fixed)
+using answer1d = NotAnswered;  // by_forwarding_ref(number)
+using answer1e = NotAnswered;  // by_forwarding_ref(5)
+using answer1f = NotAnswered;  // by_value("hi")
+using answer1g = NotAnswered;  // by_const_ref("hi")
+
+// ---- Part 2: what is the type of the variable? ------------------------------
+
+inline std::vector v2a{1, 2, 3};
+using answer2a = NotAnswered;
+
+inline std::vector v2b(3, 'x');
+using answer2b = NotAnswered;
+
+inline std::pair v2c{1.5, "one"};
+using answer2c = NotAnswered;
+
+inline std::array v2d{1L, 2L};
+using answer2d = NotAnswered;
+
+inline std::vector v2e{v2a};
+using answer2e = NotAnswered;
+
+// ---- Part 3: a class with a deduction guide ---------------------------------
+
+template <typename T>
+struct Labelled {
+    T content;
+    explicit Labelled(T c) : content(std::move(c)) {}
+};
+
+Labelled(const char*) -> Labelled<std::string>;
+
+inline Labelled v3a(7);
+using answer3a = NotAnswered;
+
+inline Labelled v3b("box");
+using answer3b = NotAnswered;
+-- exercises/11_templates/07_deduction_quiz/deduction_quiz_test.cpp --
+#include "deduction_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <type_traits>
+
+namespace {
+
+template <typename Answer, typename Real>
+void grade(const std::string& question, const std::string& think) {
+    if constexpr (std::is_same_v<Answer, NotAnswered>)
+        FAIL_CHECK("question " << question << ": not answered yet");
+    else if constexpr (!std::is_same_v<Answer, Real>)
+        FAIL_CHECK("question " << question << ": wrong. " << think);
+}
+
+template <typename T>
+using Unpack = typename T::type;
+
+}  // namespace
+
+TEST_CASE("part 1: what is T?") {
+    grade<answer1a, Unpack<decltype(by_value(fixed))>>("1a", "The function gets a copy. Does the copy have to be const?");
+    grade<answer1b, Unpack<decltype(by_ref(fixed))>>("1b", "Would the function be allowed to change x?");
+    grade<answer1c, Unpack<decltype(by_const_ref(fixed))>>("1c", "The const is in the parameter already.");
+    grade<answer1d, Unpack<decltype(by_forwarding_ref(number))>>("1d", "`number` has a name.");
+    grade<answer1e, Unpack<decltype(by_forwarding_ref(5))>>("1e", "5 is a temporary.");
+    grade<answer1f, Unpack<decltype(by_value("hi"))>>("1f", "An array can't be passed by value. What arrives?");
+    grade<answer1g, Unpack<decltype(by_const_ref("hi"))>>(
+        "1g", "A reference can refer to a whole array. Don't forget the invisible character at the end of a literal.");
+}
+
+TEST_CASE("part 2: what is the type of the variable?") {
+    grade<answer2a, decltype(v2a)>("2a", "Look at the type of the elements.");
+    grade<answer2b, decltype(v2b)>("2b", "Round brackets: which constructor is this? A count and a value.");
+    grade<answer2c, decltype(v2c)>("2c", "std::pair stores its values, so it treats them like by_value does.");
+    grade<answer2d, decltype(v2d)>("2d", "An array has two template parameters. What does the suffix L mean?");
+    grade<answer2e, decltype(v2e)>("2e", "One vector in braces: is it an element, or something to copy?");
+}
+
+TEST_CASE("part 3: a class with a deduction guide") {
+    grade<answer3a, decltype(v3a)>("3a", "Does the guide fit an int?");
+    grade<answer3b, decltype(v3b)>("3b", "Does the guide fit a string literal?");
+}
+-- exercises/11_templates/08_if_constexpr/if_constexpr.hpp --
+// if_constexpr: Branches that disappear
+//
+// Before a program sends data over the network, it wants to know how many bytes
+// it needs. `packed_size` answers that for many types with one template.
+//
+// The problem: with a normal `if`, every branch must compile for every T, even
+// if it can never run. For an int, `value.size()` makes no sense. `if constexpr`
+// decides at compile time, and the branches not taken are thrown away:
+//
+//     template <typename T>
+//     void show(const T& x) {
+//         if constexpr (std::is_pointer_v<T>)
+//             std::cout << *x;        // not compiled for an int
+//         else
+//             std::cout << x;
+//     }
+//
+// The condition must be a constant: a type trait from <type_traits>, or a test
+// of your own, such as `is_vector` below.
+//
+// The packed format:
+//     numbers, bool, enums     sizeof(T)
+//     std::string              4 bytes for the length + 1 for each character
+//     std::vector<T>           4 bytes for the length + the size of each element
+//     std::optional<T>         1 byte (is there a value?) + the size of the value,
+//                              if there is one
+//     std::pair<A, B>          the size of both parts
+//
+// YOUR TASK: the function doesn't compile. Repair it, then add the branches for
+// std::optional and std::pair. Any other type should stop the compiler with the
+// message at the end of the function.
+//
+// Check it:  ./cppling check if_constexpr
+// Stuck?     ./cppling hint if_constexpr
+
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// False for all types, except the ones covered by the specialization.
+template <typename T>
+inline constexpr bool is_vector = false;
+template <typename T>
+inline constexpr bool is_vector<std::vector<T>> = true;
+
+template <typename T>
+inline constexpr bool always_false = false;
+
+template <typename T>
+std::size_t packed_size(const T& value) {
+    if (std::is_arithmetic_v<T> || std::is_enum_v<T>) {
+        return sizeof(T);
+    } else if (std::is_same_v<T, std::string>) {
+        return 4 + value.size();
+    } else if (is_vector<T>) {
+        std::size_t total = 4;
+        for (const auto& item : value) total += packed_size(item);
+        return total;
+    } else {
+        static_assert(always_false<T>, "packed_size doesn't know this type");
+    }
+}
+-- exercises/11_templates/08_if_constexpr/if_constexpr_test.cpp --
+#include "if_constexpr.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+enum class Suit : std::uint8_t { hearts, spades };
+}
+
+TEST_CASE("numbers and enums need the size of their type") {
+    CHECK(packed_size(std::int32_t{7}) == 4);
+    CHECK(packed_size(2.5) == 8);
+    CHECK(packed_size('x') == 1);
+    CHECK(packed_size(true) == 1);
+    CHECK(packed_size(Suit::spades) == 1);
+}
+
+TEST_CASE("strings need a length and their characters") {
+    CHECK(packed_size(std::string("")) == 4);
+    CHECK(packed_size(std::string("hello")) == 9);
+}
+
+TEST_CASE("lists need a length and all elements") {
+    CHECK(packed_size(std::vector<std::int32_t>{}) == 4);
+    CHECK(packed_size(std::vector<std::int32_t>{1, 2, 3}) == 16);
+    CHECK(packed_size(std::vector<std::string>{"a", "bcd"}) == 4 + 5 + 7);
+}
+
+TEST_CASE("an optional needs one byte, and its value if it has one") {
+    CHECK(packed_size(std::optional<std::int32_t>{}) == 1);
+    CHECK(packed_size(std::optional<std::int32_t>{0}) == 5);
+    CHECK(packed_size(std::optional<std::string>{"ab"}) == 1 + 6);
+}
+
+TEST_CASE("a pair needs the size of both parts") {
+    CHECK(packed_size(std::pair<char, std::string>{'x', "abc"}) == 1 + 7);
+}
+
+TEST_CASE("types can be nested") {
+    std::vector<std::pair<std::string, std::optional<double>>> prices = {{"tea", 1.5}, {"milk", std::nullopt}};
+    CHECK(packed_size(prices) == 4 + (7 + 9) + (8 + 1));
+    std::pair<std::pair<char, char>, std::optional<std::vector<char>>> deep = {{'a', 'b'}, std::vector<char>{'c'}};
+    CHECK(packed_size(deep) == 2 + 1 + 5);
+}
+-- exercises/11_templates/09_matrix/matrix.hpp --
+// matrix: Checkpoint: a matrix that knows its shape
+//
+// Games, 3D graphics and robots use small matrices everywhere. Multiplying two
+// matrices whose shapes don't fit together is a classic mistake. Many libraries
+// find it while the program runs. Yours finds it while compiling, because the
+// shape is part of the type:
+//
+//      Matrix<double, 2, 3>   *   Matrix<double, 3, 4>   =   Matrix<double, 2, 4>
+//                 rows, cols
+//                        ^               ^
+//                        must be equal, or it doesn't compile
+//
+// The element in row r and column c of a product is the sum of
+// a(r, i) * b(i, c) over all i.
+//
+// YOUR TASK:
+//   1. The members of Matrix: the constructor from rows, element access with
+//      m(r, c), which throws std::out_of_range outside of the matrix, and
+//      transposed() (rows become columns).
+//   2. map(f) calls f for each element and returns a matrix of the results. If f
+//      turns an int into a std::string, the result is a matrix of strings.
+//   3. The operators + and *.
+//   4. identity<T, N>(): N x N, ones on the diagonal, else zeros.
+//   5. Write two more function templates from scratch:
+//        trace(m)            the sum of the diagonal. It must only accept
+//                            square matrices: others should not compile.
+//        product(a, b, ...)  multiplies one or more matrices from left to right.
+//   6. is_matrix<T> is true for every Matrix type, and false for all others.
+//
+// Check it:  ./cppling check matrix
+// Stuck?     ./cppling hint matrix
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <stdexcept>
+#include <type_traits>
+
+template <typename T, std::size_t R, std::size_t C>
+class Matrix {
+public:
+    static constexpr std::size_t rows = R;
+    static constexpr std::size_t cols = C;
+
+    // All elements are zero (or empty).
+    Matrix() = default;
+
+    // Matrix m({{1, 2, 3}, {4, 5, 6}}); the compiler works out T, R and C.
+    explicit Matrix(const T (&values)[R][C]) {
+        (void)values;  // TODO
+    }
+
+    const T& operator()(std::size_t r, std::size_t c) const {
+        (void)r, (void)c;  // TODO
+        return cells_[0];
+    }
+    T& operator()(std::size_t r, std::size_t c) {
+        (void)r, (void)c;  // TODO
+        return cells_[0];
+    }
+
+    Matrix<T, C, R> transposed() const {
+        return {};  // TODO
+    }
+
+    template <typename F>
+    auto map(F f) const {
+        (void)f;  // TODO
+        return *this;
+    }
+
+    bool operator==(const Matrix&) const = default;
+
+private:
+    std::array<T, R * C> cells_{};  // row by row
+};
+
+template <typename T, std::size_t R, std::size_t C>
+Matrix<T, R, C> operator+(const Matrix<T, R, C>& a, const Matrix<T, R, C>& b) {
+    (void)a, (void)b;  // TODO
+    return {};
+}
+
+template <typename T, std::size_t R, std::size_t N, std::size_t C>
+Matrix<T, R, C> operator*(const Matrix<T, R, N>& a, const Matrix<T, N, C>& b) {
+    (void)a, (void)b;  // TODO
+    return {};
+}
+
+template <typename T, std::size_t N>
+Matrix<T, N, N> identity() {
+    return {};  // TODO
+}
+
+// TODO: trace and product
+
+template <typename T>
+inline constexpr bool is_matrix = false;
+// TODO: a specialization
+-- exercises/11_templates/09_matrix/matrix_test.cpp --
+#include "matrix.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+namespace {
+
+template <typename T, std::size_t R, std::size_t C>
+std::string show(const Matrix<T, R, C>& m) {
+    std::string text;
+    for (std::size_t r = 0; r < R; ++r) {
+        text += r ? " / " : "";
+        for (std::size_t c = 0; c < C; ++c) {
+            if constexpr (std::is_same_v<T, std::string>)
+                text += (c ? " " : "") + m(r, c);
+            else
+                text += (c ? " " : "") + std::to_string(m(r, c));
+        }
+    }
+    return text;
+}
+
+template <typename M>
+constexpr bool has_trace = requires(const M& m) { trace(m); };
+
+// The functions you write from scratch. If one is missing, you get a message
+// instead of a compiler error.
+template <typename M>
+void check_trace(const M& m, int expected) {
+    if constexpr (has_trace<M>)
+        CHECK(trace(m) == expected);
+    else
+        FAIL_CHECK("trace doesn't exist yet, or doesn't accept this square matrix");
+}
+
+template <typename... Ms>
+std::string show_product(const Ms&... ms) {
+    if constexpr (requires { product(ms...); })
+        return show(product(ms...));
+    else
+        return "product doesn't exist yet, or doesn't accept these " + std::to_string(sizeof...(ms)) + " matrices";
+}
+
+template <typename A, typename B>
+constexpr bool can_multiply = requires(const A& a, const B& b) { a * b; };
+template <typename A, typename B>
+constexpr bool can_add = requires(const A& a, const B& b) { a + b; };
+
+const Matrix a({{1, 2, 3}, {4, 5, 6}});       // 2 x 3
+const Matrix b({{1, 0}, {0, 1}, {2, 2}});     // 3 x 2
+const Matrix sq({{1, 2}, {3, 4}});            // 2 x 2
+
+}  // namespace
+
+TEST_CASE("the shape and the element type are found out from the rows") {
+    CHECK(std::is_same_v<decltype(a), const Matrix<int, 2, 3>>);
+    CHECK(a.rows == std::size_t{2});
+    CHECK(a.cols == std::size_t{3});
+}
+
+TEST_CASE("elements are found by row and column") {
+    CHECK(show(a) == "1 2 3 / 4 5 6");
+    CHECK(show(b) == "1 0 / 0 1 / 2 2");
+    CHECK(show(Matrix<int, 2, 2>()) == "0 0 / 0 0");
+}
+
+TEST_CASE("elements can be changed") {
+    Matrix<int, 2, 3> m;
+    m(1, 2) = 7;
+    m(0, 1) = 5;
+    CHECK(show(m) == "0 5 0 / 0 0 7");
+}
+
+TEST_CASE("positions outside of the matrix throw") {
+    CHECK_THROWS_AS(a(2, 0), std::out_of_range);
+    CHECK_THROWS_AS_MESSAGE(a(0, 3), std::out_of_range, "column 3 of row 0 must not end up in row 1");
+    Matrix<int, 2, 3> m;
+    CHECK_THROWS_AS(m(0, 3) = 1, std::out_of_range);
+}
+
+TEST_CASE("transposed swaps rows and columns") {
+    CHECK(show(a.transposed()) == "1 4 / 2 5 / 3 6");
+    CHECK(show(a.transposed().transposed()) == show(a));
+}
+
+TEST_CASE("map calls a function for each element") {
+    CHECK(show(a.map([](int x) { return x * 10; })) == "10 20 30 / 40 50 60");
+    auto text = sq.map([](int x) { return std::string(static_cast<std::size_t>(x), 'x'); });
+    CHECK_MESSAGE((std::is_same_v<decltype(text), Matrix<std::string, 2, 2>>),
+                  "the results are strings, so it should be a matrix of strings");
+    CHECK(show(text) == "x xx / xxx xxxx");
+}
+
+TEST_CASE("matrices of the same shape can be added") {
+    CHECK(show(a + a) == "2 4 6 / 8 10 12");
+    CHECK_FALSE(can_add<Matrix<int, 2, 3>, Matrix<int, 3, 2>>);
+}
+
+TEST_CASE("matrices that fit together can be multiplied") {
+    CHECK(show(a * b) == "7 8 / 16 17");
+    CHECK(show(b * a) == "1 2 3 / 4 5 6 / 10 14 18");
+    CHECK_MESSAGE(show(sq * a) == "9 12 15 / 19 26 33", "2 x 2 times 2 x 3 is 2 x 3");
+    CHECK_FALSE(can_multiply<Matrix<int, 2, 3>, Matrix<int, 2, 3>>);
+}
+
+TEST_CASE("multiplying with the identity changes nothing") {
+    CHECK(show(identity<int, 3>()) == "1 0 0 / 0 1 0 / 0 0 1");
+    CHECK(show(a * identity<int, 3>()) == show(a));
+}
+
+TEST_CASE("trace adds the diagonal of square matrices") {
+    check_trace(sq, 5);
+    check_trace(identity<int, 4>(), 4);
+    CHECK_MESSAGE((!has_trace<Matrix<int, 2, 3>>), "trace of a 2 x 3 matrix should not compile");
+}
+
+TEST_CASE("product multiplies any number of matrices") {
+    CHECK(show_product(a) == "1 2 3 / 4 5 6");
+    CHECK(show_product(a, b) == "7 8 / 16 17");
+    CHECK(show_product(a, b, sq, a) == show(((a * b) * sq) * a));
+    CHECK(show_product(a, b, sq, sq) == "169 246 / 367 534");
+}
+
+TEST_CASE("is_matrix recognises matrices of all shapes") {
+    CHECK(is_matrix<Matrix<int, 2, 3>>);
+    CHECK(is_matrix<Matrix<std::string, 1, 1>>);
+    CHECK_FALSE(is_matrix<int>);
+    CHECK_FALSE(is_matrix<std::array<int, 6>>);
+}

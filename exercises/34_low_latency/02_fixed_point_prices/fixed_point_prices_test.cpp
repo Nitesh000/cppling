@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 Price parsed(const std::string& text) {
@@ -39,7 +40,7 @@ TEST_CASE("every price from 0.0000 to 9.9999 survives") {
 }
 
 TEST_CASE("text that is not a price is refused") {
-    for (const char* text : {"", "-", ".", "abc", "1.", ".5", "1.2.3", "1.23456", "1,50", " 1", "1 ", "1e5", "--1", "+1",
+    for (const std::string& text : std::vector<std::string>{"", "-", ".", "abc", "1.", ".5", "1.2.3", "1.23456", "1,50", " 1", "1 ", "1e5", "--1", "+1",
                              "0x10", "nan", "inf", "12abc"}) {
         CAPTURE(text);
         CHECK_FALSE(parse_price(text).has_value());

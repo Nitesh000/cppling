@@ -1,0 +1,2469 @@
+-- exercises/17_concurrency/01_jthread_basics/jthread_basics.hpp --
+// jthread_basics: Many hands
+//
+// A thread is a second line of execution inside your program: it runs at the same time as the code that
+// started it, and sees the same memory. `std::jthread` starts one:
+//
+//     std::jthread helper([] { water_the_plants(); });
+//     cook_dinner();              // happens at the same time
+//     // at the end of the scope, helper's destructor waits for the thread ("joins" it)
+//
+// Threads finish in any order. So how do you collect their results without them getting in each other's way?
+// Give every thread its own place to write to. Two threads may change two different elements of a vector at
+// the same time, as long as nobody changes the size of the vector.
+//
+// YOUR TASK: write the two functions. Start one thread per job. Both functions return only when all their
+// threads are done.
+//
+// Check it:  ./cppling check jthread_basics
+// Stuck?     ./cppling hint jthread_basics
+
+#pragma once
+
+#include <functional>
+#include <thread>
+#include <vector>
+
+// Runs all jobs at the same time.
+inline void run_all(const std::vector<std::function<void()>>& jobs) {
+    // TODO
+}
+
+// Calls f for every number, all at the same time. The results have the order of the numbers.
+inline std::vector<long> map_parallel(const std::vector<int>& numbers, const std::function<long(int)>& f) {
+    // TODO
+    return {};
+}
+-- exercises/17_concurrency/01_jthread_basics/jthread_basics_test.cpp --
+#include "jthread_basics.hpp"
+
+#include <doctest/doctest.h>
+
+#include <functional>
+#include <latch>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("run_all has finished every job when it returns") {
+    std::vector<int> done(5, 0);
+    std::vector<std::function<void()>> jobs;
+    for (int i = 0; i < 5; ++i) jobs.push_back([&done, i] { done[i] += 1; });
+    run_all(jobs);
+    for (int i = 0; i < 5; ++i) {
+        CAPTURE(i);
+        CHECK_MESSAGE(done[i] == 1, "every job runs exactly once");
+    }
+}
+
+TEST_CASE("run_all runs the jobs at the same time") {
+    Watchdog dog("each of the 4 jobs waits until all 4 have started. One after the other, that never happens");
+    std::latch all_here(4);
+    run_all(std::vector<std::function<void()>>(4, [&] { all_here.arrive_and_wait(); }));
+    CHECK_MESSAGE(all_here.try_wait(), "all 4 jobs should have started");
+}
+
+TEST_CASE("the jobs run in threads of their own") {
+    std::thread::id job;
+    run_all({[&] { job = std::this_thread::get_id(); }});
+    CHECK(job != std::thread::id{});
+    CHECK_MESSAGE(job != std::this_thread::get_id(), "the job ran in the thread of the caller");
+}
+
+TEST_CASE("no jobs, nothing to do") {
+    run_all({});
+    CHECK(map_parallel({}, [](int n) { return long{n}; }).empty());
+}
+
+TEST_CASE("map_parallel keeps the order") {
+    CHECK(map_parallel({3, 1, 2}, [](int n) { return n * 10L; }) == std::vector<long>{30, 10, 20});
+    // The first number is held back until the last one is finished.
+    Watchdog dog("the call for the first number waits for the last one, so they must run at the same time");
+    std::latch last_done(1);
+    auto r = map_parallel({1, 2, 3, 4}, [&](int n) {
+        if (n == 1) last_done.wait();
+        if (n == 4) last_done.count_down();
+        return n * n * 1L;
+    });
+    CHECK(r == std::vector<long>{1, 4, 9, 16});
+}
+-- exercises/17_concurrency/01_jthread_basics/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/02_lost_votes/lost_votes.hpp --
+// lost_votes: Bug hunt: lost votes
+//
+// When two threads touch the same data at the same time, and at least one of them writes, you have a data race.
+// `++n` looks like one step, but it is three: read n, add one, write n. Two threads can both read 7 and both
+// write 8, and a vote is lost. In C++ a data race is undefined behaviour: anything may happen, not only a wrong sum.
+//
+// The cure is a mutex ("mutual exclusion"). Only one thread can hold it, all others wait at the door:
+//
+//     std::mutex door;
+//     {
+//         std::lock_guard guard(door);   // locks. The destructor unlocks, also after an exception
+//         kitchen.cook();
+//     }
+//
+// ThreadSanitizer (TSan) is switched on for this exercise. It watches every memory access and reports two that
+// can collide, with the line numbers of both. It stops at the first one, so expect a new report after each repair.
+//
+// YOUR TASK: a hall full of machines calls this class from many threads. Somebody has already added a mutex, but
+// votes still get lost and some people vote twice. Find all the mistakes. You may change return types, but the
+// tests keep calling the same functions.
+//
+// Check it:  ./cppling check lost_votes
+// Stuck?     ./cppling hint lost_votes
+
+#pragma once
+
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+
+class BallotBox {
+public:
+    void vote(const std::string& candidate) {
+        std::lock_guard<std::mutex>{mutex_};
+        ++votes_[candidate];
+    }
+
+    // Every voter has one vote. Returns false, and counts nothing, when this voter was here before.
+    bool vote_once(int voter, const std::string& candidate) {
+        if (has_voted(voter)) return false;
+        {
+            std::lock_guard lock(mutex_);
+            voters_.insert(voter);
+        }
+        vote(candidate);
+        return true;
+    }
+
+    bool has_voted(int voter) const {
+        std::lock_guard lock(mutex_);
+        return voters_.contains(voter);
+    }
+
+    int total() const {
+        int sum = 0;
+        for (const auto& [candidate, n] : votes_) sum += n;
+        return sum;
+    }
+
+    // The votes per candidate at this moment.
+    const std::map<std::string, int>& results() const {
+        std::lock_guard lock(mutex_);
+        return votes_;
+    }
+
+private:
+    mutable std::mutex mutex_;  // mutable: const functions need to lock it too
+    std::map<std::string, int> votes_;
+    std::set<int> voters_;
+};
+-- exercises/17_concurrency/02_lost_votes/lost_votes_test.cpp --
+#include "lost_votes.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <functional>
+#include <latch>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+// Runs f(0) ... f(n-1) in n threads that start together.
+void together(int n, const std::function<void(int)>& f) {
+    std::latch start(n);
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < n; ++i)
+        threads.emplace_back([&, i] {
+            start.arrive_and_wait();
+            f(i);
+        });
+}
+}  // namespace
+
+TEST_CASE("no vote gets lost") {
+    BallotBox box;
+    together(4, [&](int i) {
+        for (int n = 0; n < 500; ++n) box.vote(i % 2 ? "Ada" : "Bjarne");
+    });
+    CHECK_MESSAGE(box.total() == 2000, "4 machines counted 500 votes each");
+}
+
+TEST_CASE("the total can be read while people vote") {
+    BallotBox box;
+    together(4, [&](int i) {
+        for (int n = 0; n < 300; ++n) {
+            if (i == 0)
+                (void)box.total();
+            else
+                box.vote("candidate " + std::to_string(n % 20));
+        }
+    });
+    CHECK(box.total() == 900);
+}
+
+TEST_CASE("results can be examined while people vote") {
+    BallotBox box;
+    std::atomic<int> seen = 0;
+    together(3, [&](int i) {
+        for (int n = 0; n < 200; ++n) {
+            if (i == 0) {
+                const auto& snapshot = box.results();
+                for (const auto& [name, votes] : snapshot) seen += votes;
+            } else {
+                box.vote("candidate " + std::to_string(n % 20));
+            }
+        }
+    });
+    CHECK(box.results().size() == 20);
+}
+
+TEST_CASE("everybody has one vote, even with 4 machines at the same time") {
+    constexpr int voters = 3000;
+    BallotBox box;
+    std::atomic<int> accepted = 0;
+    together(4, [&](int) {
+        for (int voter = 0; voter < voters; ++voter)
+            if (box.vote_once(voter, "Ada")) ++accepted;
+    });
+    CHECK_MESSAGE(accepted == voters, "some voter was accepted twice: what can happen between the check and the vote?");
+    CHECK(box.total() == voters);
+    CHECK(box.has_voted(7));
+    CHECK_FALSE(box.has_voted(voters));
+}
+-- exercises/17_concurrency/03_bank_deadlock/bank_deadlock.hpp --
+// bank_deadlock: Bug hunt: after you, no, after you
+//
+// A deadlock: two threads each hold something the other one needs, and both wait for ever.
+//
+//     thread 1:  locks A ............ wants B
+//     thread 2:  locks B ............ wants A
+//
+// A thread can even deadlock with itself: a std::mutex must not be locked again by the thread that holds it.
+//
+// Deadlocks are nasty because they need unlucky timing. The program works in all your tests and hangs once a
+// month in production. ThreadSanitizer helps: it remembers in which order mutexes are locked, and reports
+// "lock-order-inversion" as soon as it sees both orders, even when nothing hung this time.
+//
+// YOUR TASK: find the three ways in which this bank can hang, and repair them. Every access to a balance
+// must still be protected by the mutex of its account.
+//
+// Check it:  ./cppling check bank_deadlock
+// Stuck?     ./cppling hint bank_deadlock
+
+#pragma once
+
+#include <mutex>
+
+struct Account {
+    explicit Account(long start) : balance(start) {}
+
+    std::mutex mutex;
+    long balance;  // in cents, protected by mutex
+};
+
+inline long balance_of(Account& account) {
+    std::lock_guard lock(account.mutex);
+    return account.balance;
+}
+
+// Moves money. Returns false, and changes nothing, when there isn't enough.
+inline bool transfer(Account& from, Account& to, long amount) {
+    std::lock_guard lock_from(from.mutex);
+    std::lock_guard lock_to(to.mutex);
+    if (from.balance < amount) return false;
+    from.balance -= amount;
+    to.balance += amount;
+    return true;
+}
+
+// Takes all the money out and returns how much it was.
+inline long empty_account(Account& account) {
+    std::lock_guard lock(account.mutex);
+    long all = balance_of(account);
+    account.balance = 0;
+    return all;
+}
+-- exercises/17_concurrency/03_bank_deadlock/bank_deadlock_test.cpp --
+#include "bank_deadlock.hpp"
+
+#include <doctest/doctest.h>
+
+#include <latch>
+#include <thread>
+
+#include "watchdog.hpp"
+
+TEST_CASE("money moves from one account to the other") {
+    Account a(100), b(50);
+    CHECK(transfer(a, b, 30));
+    CHECK(balance_of(a) == 70);
+    CHECK(balance_of(b) == 80);
+    CHECK_FALSE_MESSAGE(transfer(a, b, 71), "there are only 70 left");
+    CHECK(balance_of(a) == 70);
+    CHECK(balance_of(b) == 80);
+}
+
+TEST_CASE("transfers in both directions at the same time") {
+    Watchdog dog("two threads transfer money between a and b, in opposite directions");
+    Account a(10'000), b(10'000);
+    std::latch start(2);
+    {
+        std::jthread there([&] {
+            start.arrive_and_wait();
+            for (int i = 0; i < 2000; ++i) transfer(a, b, 3);
+        });
+        std::jthread back([&] {
+            start.arrive_and_wait();
+            for (int i = 0; i < 2000; ++i) transfer(b, a, 2);
+        });
+    }
+    CHECK_MESSAGE(balance_of(a) + balance_of(b) == 20'000, "money appeared or disappeared");
+}
+
+TEST_CASE("a transfer to the same account changes nothing") {
+    Watchdog dog("transfer(a, a, 10) never returns");
+    Account a(100);
+    CHECK(transfer(a, a, 10));
+    CHECK(balance_of(a) == 100);
+    CHECK_FALSE_MESSAGE(transfer(a, a, 101), "there isn't enough money, even for a transfer to yourself");
+}
+
+TEST_CASE("emptying an account") {
+    Watchdog dog("empty_account never returns");
+    Account a(100);
+    CHECK(empty_account(a) == 100);
+    CHECK(balance_of(a) == 0);
+}
+
+TEST_CASE("nothing gets lost when an account is emptied during transfers") {
+    Watchdog dog("one thread empties an account while another one fills it");
+    Account source(2000), target(0);
+    long taken = 0;
+    std::latch start(2);
+    {
+        std::jthread fill([&] {
+            start.arrive_and_wait();
+            for (int i = 0; i < 2000; ++i) transfer(source, target, 1);
+        });
+        std::jthread drain([&] {
+            start.arrive_and_wait();
+            for (int i = 0; i < 2000; ++i) taken += empty_account(target);
+        });
+    }
+    taken += empty_account(target);
+    CHECK_MESSAGE(taken == 2000, "a transfer slipped in between reading the balance and setting it to 0");
+}
+-- exercises/17_concurrency/03_bank_deadlock/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/04_one_place_mailbox/one_place_mailbox.hpp --
+// one_place_mailbox: You've got mail
+//
+// Sometimes a thread has to wait until another one has done something. Asking again and again burns a whole
+// processor core. A std::condition_variable lets the thread sleep until it is woken up:
+//
+//     std::unique_lock lock(mutex);
+//     bell.wait(lock, [&] { return tea_is_ready; });      // sleeps until the condition is true
+//     // here we hold the lock, and tea_is_ready is true
+//
+// and in the other thread:
+//
+//     { std::lock_guard lock(mutex); tea_is_ready = true; }
+//     bell.notify_one();                                   // or notify_all()
+//
+// wait() unlocks the mutex while it sleeps, otherwise nobody could ever change the condition. Always pass the
+// condition: threads sometimes wake up without a reason, and a notification sent before you wait is not stored.
+//
+// YOUR TASK: write a mailbox with room for exactly one letter. Several threads may put and take.
+//   put       waits while the mailbox is full, then puts the letter in.
+//   take      waits while it is empty, then takes the letter out.
+//   take_for  like take, but gives up after the limit and returns nothing.
+//
+// Check it:  ./cppling check one_place_mailbox
+// Stuck?     ./cppling hint one_place_mailbox
+
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+template <class T>
+class Mailbox {
+public:
+    void put(T letter) {
+        // TODO
+    }
+
+    T take() {
+        // TODO
+        return T{};
+    }
+
+    std::optional<T> take_for(std::chrono::milliseconds limit) {
+        // TODO
+        return std::nullopt;
+    }
+
+private:
+    std::mutex mutex_;
+    std::optional<T> letter_;
+};
+-- exercises/17_concurrency/04_one_place_mailbox/one_place_mailbox_test.cpp --
+#include "one_place_mailbox.hpp"
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+using namespace std::chrono_literals;
+
+TEST_CASE("a letter that is already there") {
+    Watchdog dog("take() with a letter in the box");
+    Mailbox<std::string> box;
+    box.put("hello");
+    CHECK(box.take() == "hello");
+    box.put("again");
+    CHECK_MESSAGE(box.take() == "again", "after take() the box is empty and has room for the next letter");
+}
+
+TEST_CASE("take waits for the letter") {
+    Watchdog dog("take(), while another thread puts a letter in");
+    Mailbox<int> box;
+    int got = 0;
+    {
+        std::jthread reader([&] { got = box.take(); });
+        box.put(42);
+    }
+    CHECK(got == 42);
+}
+
+TEST_CASE("take_for gives up") {
+    Watchdog dog("take_for() on an empty box");
+    Mailbox<int> box;
+    CHECK(box.take_for(20ms) == std::nullopt);
+    box.put(1);
+    CHECK_MESSAGE(box.take_for(20ms) == 1, "there was a letter");
+    CHECK_MESSAGE(box.take_for(0ms) == std::nullopt, "the letter was taken already");
+}
+
+TEST_CASE("take_for returns as soon as there is a letter") {
+    Watchdog dog("take_for(1h), while another thread puts a letter in");
+    Mailbox<int> box;
+    std::optional<int> got;
+    {
+        std::jthread reader([&] { got = box.take_for(1h); });
+        box.put(7);
+    }
+    CHECK(got == 7);
+}
+
+TEST_CASE("put waits until there is room, so no letter is overwritten") {
+    Watchdog dog("1000 letters from one thread to another");
+    Mailbox<int> box;
+    std::vector<int> got;
+    {
+        std::jthread writer([&] {
+            for (int i = 0; i < 1000; ++i) box.put(i);
+        });
+        for (int i = 0; i < 1000; ++i) got.push_back(box.take());
+    }
+    int wrong = 0;
+    for (int i = 0; i < 1000; ++i) wrong += got[i] != i;
+    CHECK_MESSAGE(wrong == 0, "letters are missing, doubled or in the wrong order");
+}
+
+TEST_CASE("letters that can't be copied") {
+    Mailbox<std::unique_ptr<int>> box;
+    box.put(std::make_unique<int>(5));
+    auto p = box.take();
+    REQUIRE(p != nullptr);
+    CHECK(*p == 5);
+}
+
+TEST_CASE("many writers and many readers") {
+    Watchdog dog("3 threads put and 3 threads take. Was the right one woken up?");
+    Mailbox<int> box;
+    std::vector<long> sums(3);
+    {
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 3; ++t) {
+            threads.emplace_back([&] {
+                for (int i = 1; i <= 1000; ++i) box.put(i);
+            });
+            threads.emplace_back([&, t] {
+                for (int i = 1; i <= 1000; ++i) sums[t] += box.take();
+            });
+        }
+    }
+    CHECK(sums[0] + sums[1] + sums[2] == 3 * 500'500L);
+}
+-- exercises/17_concurrency/04_one_place_mailbox/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/05_callback_future/callback_future.hpp --
+// callback_future: I'll get back to you
+//
+// A std::future<T> is a ticket for a result that comes later. get() waits for it, and if the work failed with an
+// exception, get() throws that exception in YOUR thread. The easiest way to get a ticket is std::async:
+//
+//     std::future<int> answer = std::async(std::launch::async, [] { return think_for_years(); });
+//     have_tea();
+//     std::cout << answer.get();
+//
+// The other end of a future is a std::promise<T>. Whoever has the result fulfils the promise with set_value, or
+// breaks the bad news with set_exception(std::make_exception_ptr(some_error)):
+//
+//     std::promise<int> promise;                     promise.set_value(42);   // in any thread, any time
+//     std::future<int> ticket = promise.get_future();
+//
+// Promises are the bridge from libraries with callbacks to code that simply wants a value.
+//
+// YOUR TASK:
+//   total_price  asks for all prices at the same time, one std::async per item, and returns the sum. If one
+//                request fails, the caller gets its exception.
+//   download     wraps Downloader::start (see downloader.hpp). It doesn't wait. The future holds the text, or
+//                throws a DownloadError with the status.
+//
+// Check it:  ./cppling check callback_future
+// Stuck?     ./cppling hint callback_future
+
+#pragma once
+
+#include <functional>
+#include <future>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "downloader.hpp"
+
+struct DownloadError : std::runtime_error {
+    explicit DownloadError(int s) : std::runtime_error("download failed with status " + std::to_string(s)), status(s) {}
+    int status;
+};
+
+inline int total_price(const std::vector<std::string>& items, const std::function<int(const std::string&)>& price_of) {
+    // TODO
+    return 0;
+}
+
+inline std::future<std::string> download(Downloader& downloader, const std::string& url) {
+    // TODO
+    std::promise<std::string> promise;
+    promise.set_value("TODO");
+    return promise.get_future();
+}
+-- exercises/17_concurrency/05_callback_future/callback_future_test.cpp --
+#include "callback_future.hpp"
+
+#include <doctest/doctest.h>
+
+#include <latch>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("the sum of all prices") {
+    auto length = [](const std::string& s) { return static_cast<int>(s.size()); };
+    CHECK(total_price({"tea", "milk", "jam"}, length) == 10);
+    CHECK(total_price({}, length) == 0);
+}
+
+TEST_CASE("all prices are requested at the same time") {
+    Watchdog dog("each of the 4 requests waits until all 4 have started");
+    std::latch all_here(4);
+    auto price = [&](const std::string&) {
+        all_here.arrive_and_wait();
+        return 5;
+    };
+    CHECK(total_price({"a", "b", "c", "d"}, price) == 20);
+}
+
+TEST_CASE("a failed request reaches the caller") {
+    auto price = [](const std::string& item) -> int {
+        if (item == "unicorn") throw std::out_of_range("we don't sell unicorns");
+        return 1;
+    };
+    CHECK_THROWS_AS(total_price({"tea", "unicorn", "jam"}, price), std::out_of_range);
+}
+
+TEST_CASE("a successful download") {
+    Watchdog dog("get() on the future of a download");
+    Downloader net({{"/hello", "Hello, world"}, {"/empty", ""}});
+    auto hello = download(net, "/hello");
+    auto empty = download(net, "/empty");
+    REQUIRE(hello.valid());
+    CHECK(empty.get() == "");
+    CHECK(hello.get() == "Hello, world");
+}
+
+TEST_CASE("a failed download") {
+    Watchdog dog("get() on the future of a failed download");
+    Downloader net({});
+    auto f = download(net, "/missing");
+    int status = 0;
+    try {
+        f.get();
+    } catch (const DownloadError& e) {
+        status = e.status;
+    }
+    CHECK_MESSAGE(status == 404, "get() should throw a DownloadError with the status from the callback");
+}
+-- exercises/17_concurrency/05_callback_future/downloader.hpp --
+// A pretend network library with callbacks, as many C libraries and older C++ libraries have. Nothing to change.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+class Downloader {
+public:
+    using Done = std::function<void(std::string text)>;
+    using Failed = std::function<void(int status)>;
+
+    explicit Downloader(std::map<std::string, std::string> pages) : pages_(std::move(pages)) {}
+
+    // Returns at once. Later, exactly one of the two callbacks is called, from another thread.
+    void start(std::string url, Done done, Failed failed) {
+        threads_.emplace_back([this, url = std::move(url), done = std::move(done), failed = std::move(failed)] {
+            auto page = pages_.find(url);
+            if (page == pages_.end())
+                failed(404);
+            else
+                done(page->second);
+        });
+    }
+
+private:
+    std::map<std::string, std::string> pages_;
+    std::vector<std::jthread> threads_;
+};
+-- exercises/17_concurrency/05_callback_future/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/06_threads_quiz/threads_quiz.hpp --
+// threads_quiz: Quiz: who runs when?
+//
+// Six short programs, six predictions. Think first, then check. Each wrong answer is worth more than a right one.
+//
+// YOUR TASK: replace every -1 with the number the program puts into `answer`.
+//
+// Check it:  ./cppling check threads_quiz
+// Stuck?     ./cppling hint threads_quiz
+
+#pragma once
+
+// 1.  int n = 1;
+//     auto add = [](int x) { x += 10; };
+//     { std::jthread t(add, n); }
+//     int answer = n;
+inline constexpr int question_1 = -1;
+
+// 2.  int n = 1;
+//     auto add = [](int& x) { x += 10; };
+//     { std::jthread t(add, std::ref(n)); }
+//     int answer = n;
+inline constexpr int question_2 = -1;
+
+// 3.  std::atomic<int> calls = 0;
+//     {
+//         auto a = std::async(std::launch::deferred, [&] { ++calls; });
+//         auto b = std::async(std::launch::deferred, [&] { ++calls; });
+//         auto c = std::async(std::launch::async, [&] { ++calls; });
+//         b.get();
+//     }
+//     int answer = calls;
+inline constexpr int question_3 = -1;
+
+// 4.  int answer = 0;
+//     auto f = std::async(std::launch::async, []() -> int { throw 5; });
+//     answer += 1;
+//     try {
+//         answer += f.get();
+//         answer += 10;
+//     } catch (int n) {
+//         answer += n * 100;
+//     }
+inline constexpr int question_4 = -1;
+
+// 5.  std::promise<int> p;
+//     auto f = p.get_future();
+//     p.set_value(3);
+//     int answer = f.get();
+//     if (f.valid()) answer += 10;      // valid(): is there still something to get?
+inline constexpr int question_5 = -1;
+
+// 6.  std::mutex m;
+//     int answer = 0;
+//     {
+//         std::unique_lock first(m);
+//         std::jthread t([&] {
+//             std::unique_lock second(m, std::try_to_lock);
+//             if (second.owns_lock()) answer += 1;
+//             else answer += 2;
+//         });
+//         t.join();
+//         first.unlock();
+//         std::unique_lock third(m, std::try_to_lock);
+//         if (third.owns_lock()) answer += 10;
+//     }
+inline constexpr int question_6 = -1;
+-- exercises/17_concurrency/06_threads_quiz/threads_quiz_test.cpp --
+#include "threads_quiz.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <thread>
+
+TEST_CASE("question 1: arguments of a thread") {
+    int n = 1;
+    auto add = [](int x) { x += 10; };
+    { std::jthread t(add, n); }
+    const bool right = question_1 == n;
+    CHECK_MESSAGE(right, "question 1: wrong. Whose x does the thread change?");
+}
+
+TEST_CASE("question 2: std::ref") {
+    int n = 1;
+    auto add = [](int& x) { x += 10; };
+    { std::jthread t(add, std::ref(n)); }
+    const bool right = question_2 == n;
+    CHECK_MESSAGE(right, "question 2: wrong. What does std::ref change, and when is the thread finished?");
+}
+
+TEST_CASE("question 3: launch policies") {
+    std::atomic<int> calls = 0;
+    {
+        auto a = std::async(std::launch::deferred, [&] { ++calls; });
+        auto b = std::async(std::launch::deferred, [&] { ++calls; });
+        auto c = std::async(std::launch::async, [&] { ++calls; });
+        b.get();
+    }
+    const bool right = question_3 == calls.load();
+    CHECK_MESSAGE(right, "question 3: wrong. When does deferred work run? And what does the destructor of c do?");
+}
+
+TEST_CASE("question 4: exceptions") {
+    int answer = 0;
+    auto f = std::async(std::launch::async, []() -> int { throw 5; });
+    answer += 1;
+    try {
+        answer += f.get();
+        answer += 10;
+    } catch (int n) {
+        answer += n * 100;
+    }
+    const bool right = question_4 == answer;
+    CHECK_MESSAGE(right, "question 4: wrong. Which line throws, and which lines are skipped?");
+}
+
+TEST_CASE("question 5: get") {
+    std::promise<int> p;
+    auto f = p.get_future();
+    p.set_value(3);
+    int answer = f.get();
+    if (f.valid()) answer += 10;
+    const bool right = question_5 == answer;
+    CHECK_MESSAGE(right, "question 5: wrong. How often can you call get() on a std::future?");
+}
+
+TEST_CASE("question 6: try_to_lock") {
+    std::mutex m;
+    int answer = 0;
+    {
+        std::unique_lock first(m);
+        std::jthread t([&] {
+            std::unique_lock second(m, std::try_to_lock);
+            if (second.owns_lock())
+                answer += 1;
+            else
+                answer += 2;
+        });
+        t.join();
+        first.unlock();
+        std::unique_lock third(m, std::try_to_lock);
+        if (third.owns_lock()) answer += 10;
+    }
+    const bool right = question_6 == answer;
+    CHECK_MESSAGE(right, "question 6: wrong. Who holds the mutex at each of the two attempts?");
+}
+-- exercises/17_concurrency/07_stop_politely/stop_politely.hpp --
+// stop_politely: Please stop
+//
+// You can't kill a thread from outside: it could be holding a lock, or be halfway through a change. You can only
+// ask it to stop, and it has to look. That is what std::stop_token is for. A jthread has one built in:
+//
+//     std::jthread painter([](std::stop_token stop) {
+//         while (!stop.stop_requested()) paint_one_metre();
+//     });
+//     painter.request_stop();      // the destructor of jthread does this too, and then joins
+//
+// But a thread that sleeps in a condition variable doesn't look. std::condition_variable_any has a wait that also
+// wakes up on a stop request:
+//
+//     bool ok = bell.wait(lock, stop, [&] { return something_to_do; });    // false: stopped, nothing to do
+//
+// YOUR TASK:
+//   find_first  tests from, from + 1, from + 2 ... and returns the first number that matches. When a stop is
+//               requested it gives up and returns nothing.
+//   Background  runs `job` in its own single thread, once per call of trigger(). trigger() doesn't wait for the
+//               job. The destructor stops the thread soon: a running job is finished, waiting ones may be dropped.
+//
+// Check it:  ./cppling check stop_politely
+// Stuck?     ./cppling hint stop_politely
+
+#pragma once
+
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <thread>
+#include <utility>
+
+inline std::optional<long> find_first(std::stop_token stop, long from, const std::function<bool(long)>& matches) {
+    // TODO
+    return std::nullopt;
+}
+
+class Background {
+public:
+    explicit Background(std::function<void()> job) : job_(std::move(job)) {
+        // TODO
+    }
+
+    void trigger() {
+        // TODO
+    }
+
+private:
+    std::function<void()> job_;
+};
+-- exercises/17_concurrency/07_stop_politely/stop_politely_test.cpp --
+#include "stop_politely.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <latch>
+#include <optional>
+#include <semaphore>
+#include <stop_token>
+#include <thread>
+
+#include "watchdog.hpp"
+
+TEST_CASE("find_first finds the first match") {
+    CHECK(find_first({}, 1, [](long n) { return n * n > 50; }) == 8);
+    CHECK_MESSAGE(find_first({}, 10, [](long n) { return n % 5 == 0; }) == 10, "the start counts too");
+}
+
+TEST_CASE("find_first gives up on request") {
+    Watchdog dog("find_first was asked to stop, but goes on searching");
+    std::stop_source source;
+    std::latch searching(1);
+    std::optional<long> result = 1;
+    {
+        std::jthread t([&] {
+            result = find_first(source.get_token(), 0, [&](long n) {
+                if (n == 100) searching.count_down();
+                return false;
+            });
+        });
+        searching.wait();
+        source.request_stop();
+    }
+    CHECK(result == std::nullopt);
+}
+
+TEST_CASE("the job runs once per trigger, in another thread") {
+    Watchdog dog("waiting until the job has run 3 times");
+    std::atomic<int> runs = 0;
+    std::counting_semaphore<> ran(0);
+    std::thread::id worker;
+    {
+        Background b([&] {
+            worker = std::this_thread::get_id();
+            ++runs;
+            ran.release();
+        });
+        for (int i = 0; i < 3; ++i) b.trigger();
+        for (int i = 0; i < 3; ++i) ran.acquire();
+    }
+    CHECK(runs == 3);
+    CHECK_MESSAGE(worker != std::this_thread::get_id(), "the job ran in the thread that called trigger()");
+}
+
+TEST_CASE("without a trigger, no job") {
+    Watchdog dog("the destructor of a Background that has never done anything");
+    std::atomic<int> runs = 0;
+    { Background b([&] { ++runs; }); }
+    CHECK(runs == 0);
+}
+
+TEST_CASE("trigger doesn't wait for a running job") {
+    Watchdog dog("trigger() while the job is running");
+    std::binary_semaphore started(0), go_on(0);
+    std::atomic<int> runs = 0;
+    Background b([&] {
+        started.release();
+        go_on.acquire();
+        ++runs;
+    });
+    b.trigger();
+    started.acquire();
+    b.trigger();  // the first job is stuck until go_on
+    CHECK(runs == 0);
+    go_on.release();
+    started.acquire();  // the second trigger was not forgotten
+    CHECK(runs == 1);
+    go_on.release();
+}
+
+TEST_CASE("the destructor finishes the running job") {
+    Watchdog dog("the destructor while a job is running");
+    std::latch started(1);
+    int steps = 0;
+    {
+        Background b([&] {
+            started.count_down();
+            for (int i = 0; i < 1000; ++i) ++steps;
+        });
+        b.trigger();
+        started.wait();
+    }
+    CHECK_MESSAGE(steps == 1000, "after the destructor, no job may be running any more");
+}
+-- exercises/17_concurrency/07_stop_politely/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/08_readers_writers/readers_writers.hpp --
+// readers_writers: Library rules
+//
+// Many people can read the same newspaper on the wall at once. Only when somebody replaces it, everyone has to step
+// aside. A std::shared_mutex works like that. It can be locked in two ways:
+//
+//     std::shared_mutex wall;
+//     std::shared_lock reading(wall);     // many threads can hold this at the same time
+//     std::unique_lock writing(wall);     // only one thread, and no readers
+//
+// It costs more than a plain mutex, so it pays off when there are many readers, few writers, and the reading takes
+// some time. Price lists, configurations and caches are the typical cases.
+//
+// There is no way to upgrade a shared lock. You have to let go, and take the other one. In between anything can
+// happen, so check again.
+//
+// YOUR TASK: this price list is correct but slow: only one customer can look at a time. Let readers work side by
+// side. Rules for get_or_load:
+//   - A price that is known is read without shutting out other readers.
+//   - `load` is expensive: it runs once per item, even when several threads ask for a new item together.
+//
+// Check it:  ./cppling check readers_writers
+// Stuck?     ./cppling hint readers_writers
+
+#pragma once
+
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+
+class PriceList {
+public:
+    using Prices = std::map<std::string, int>;
+
+    void set(const std::string& item, int price) {
+        std::lock_guard lock(mutex_);
+        prices_[item] = price;
+    }
+
+    // Lets `visitor` look at all prices. They don't change while it does.
+    void visit(const std::function<void(const Prices&)>& visitor) const {
+        std::lock_guard lock(mutex_);
+        visitor(prices_);
+    }
+
+    // The price of an item. If it isn't known yet, load(item) finds it out, and it is stored.
+    int get_or_load(const std::string& item, const std::function<int(const std::string&)>& load) {
+        std::lock_guard lock(mutex_);
+        auto it = prices_.find(item);
+        if (it == prices_.end()) it = prices_.emplace(item, load(item)).first;
+        return it->second;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    Prices prices_;
+};
+-- exercises/17_concurrency/08_readers_writers/readers_writers_test.cpp --
+#include "readers_writers.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <latch>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("one thread") {
+    PriceList list;
+    list.set("tea", 3);
+    auto load = [](const std::string& item) { return static_cast<int>(item.size()); };
+    CHECK(list.get_or_load("tea", load) == 3);
+    CHECK_MESSAGE(list.get_or_load("chocolate", load) == 9, "an unknown price must be loaded");
+    list.set("chocolate", 4);
+    CHECK_MESSAGE(list.get_or_load("chocolate", load) == 4, "a newer price replaces the loaded one");
+    int items = 0;
+    list.visit([&](const PriceList::Prices& p) { items = static_cast<int>(p.size()); });
+    CHECK(items == 2);
+}
+
+TEST_CASE("three visitors look at the prices at the same time") {
+    Watchdog dog("each of the 3 visitors waits until all 3 are inside, so visitors must not shut each other out");
+    PriceList list;
+    list.set("tea", 3);
+    std::latch all_inside(3);
+    std::atomic<int> sum = 0;
+    {
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < 3; ++i)
+            threads.emplace_back([&] {
+                list.visit([&](const PriceList::Prices& p) {
+                    all_inside.arrive_and_wait();
+                    sum += p.at("tea");
+                });
+            });
+    }
+    CHECK(sum == 9);
+}
+
+TEST_CASE("a known price can be read while somebody visits the list") {
+    Watchdog dog("get_or_load of a known price, while another thread is reading the list");
+    PriceList list;
+    list.set("tea", 3);
+    std::latch inside(1), price_read(1);
+    std::jthread visitor([&] {
+        list.visit([&](const PriceList::Prices&) {
+            inside.count_down();
+            price_read.wait();
+        });
+    });
+    inside.wait();
+    CHECK(list.get_or_load("tea", [](const std::string&) { return -1; }) == 3);
+    price_read.count_down();
+}
+
+TEST_CASE("a new price is loaded once, even if four threads want it") {
+    Watchdog dog("4 threads ask for the same new items");
+    PriceList list;
+    std::atomic<int> loads = 0, wrong = 0;
+    {
+        std::latch start(4);
+        std::vector<std::jthread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                for (int i = 0; i < 300; ++i) {
+                    int price = list.get_or_load("item " + std::to_string(i), [&, i](const std::string&) {
+                        ++loads;
+                        std::this_thread::yield();
+                        return i;
+                    });
+                    if (price != i) ++wrong;
+                }
+            });
+    }
+    CHECK(wrong == 0);
+    CHECK_MESSAGE(loads == 300, "300 items need 300 loads. What can happen between looking and loading?");
+}
+
+TEST_CASE("prices change while others read them") {
+    Watchdog dog("one thread sets prices, two read them");
+    PriceList list;
+    std::atomic<int> wrong = 0;
+    {
+        std::vector<std::jthread> threads;
+        threads.emplace_back([&] {
+            for (int i = 0; i < 500; ++i) list.set("item " + std::to_string(i % 50), i);
+        });
+        for (int t = 0; t < 2; ++t)
+            threads.emplace_back([&] {
+                for (int i = 0; i < 200; ++i)
+                    list.visit([&](const PriceList::Prices& p) {
+                        for (auto& [name, price] : p)
+                            if (name != "item " + std::to_string(price % 50)) ++wrong;
+                    });
+            });
+    }
+    CHECK(wrong == 0);
+}
+-- exercises/17_concurrency/08_readers_writers/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/09_meeting_points/meeting_points.hpp --
+// meeting_points: Meeting points
+//
+// Three small tools for the moments when threads have to wait for each other. All of them could be built from a
+// mutex and a condition variable, but these are shorter, faster and hard to get wrong.
+//
+//     std::latch gate(3);                 // counts down to 0 once: "wait until all 3 are here"
+//     gate.arrive_and_wait();
+//
+//     std::barrier lap(3, on_complete);   // a latch that starts again: "all wait here at the end of every lap".
+//     lap.arrive_and_wait();              // on_complete runs once per lap, before anybody goes on
+//
+//     std::counting_semaphore seats(5);   // 5 permits: "at most 5 at a time"
+//     seats.acquire();                    // takes one, and waits when none is left
+//     seats.release();                    // gives it back
+//
+// Games and simulations use barriers (compute, exchange, next step). Semaphores protect limited resources, such as
+// connections to a database.
+//
+// YOUR TASK:
+//   simulate      starts `workers` threads. Each calls step(worker, round) for all rounds, 0 to rounds - 1. Nobody may
+//                 begin a round before everybody has finished the previous one and round_done(round) has run, once.
+//   run_limited   runs every job in a thread of its own, but at most `limit` jobs are active at the same time.
+//                 A job may throw. The exception is swallowed, and must not make the others wait for ever.
+//
+// Check it:  ./cppling check meeting_points
+// Stuck?     ./cppling hint meeting_points
+
+#pragma once
+
+#include <functional>
+#include <thread>
+#include <vector>
+
+inline void simulate(int workers, int rounds, const std::function<void(int worker, int round)>& step,
+                     const std::function<void(int round)>& round_done) {
+    // TODO: the workers don't wait for each other yet
+    std::vector<std::jthread> threads;
+    for (int w = 0; w < workers; ++w)
+        threads.emplace_back([&, w] {
+            for (int r = 0; r < rounds; ++r) step(w, r);
+        });
+}
+
+inline void run_limited(const std::vector<std::function<void()>>& jobs, int limit) {
+    // TODO: no limit yet
+    std::vector<std::jthread> threads;
+    for (const auto& job : jobs) threads.emplace_back([&job] { job(); });
+}
+-- exercises/17_concurrency/09_meeting_points/meeting_points_test.cpp --
+#include "meeting_points.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <barrier>
+#include <functional>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("round_done runs once after every round") {
+    Watchdog dog("a simulation with 3 workers and 4 rounds");
+    std::atomic<int> steps = 0;
+    std::vector<int> rounds, steps_so_far;
+    simulate(3, 4, [&](int, int) { ++steps; },
+             [&](int round) {
+                 rounds.push_back(round);
+                 steps_so_far.push_back(steps);
+             });
+    CHECK(rounds == std::vector<int>{0, 1, 2, 3});
+    const std::vector<int> expected{3, 6, 9, 12};
+    CHECK_MESSAGE(steps_so_far == expected,
+                  "round_done must run after all steps of its round, and before the first step of the next");
+}
+
+TEST_CASE("workers use what their neighbours computed in the previous round") {
+    Watchdog dog("a simulation with 4 workers and 100 rounds");
+    // Every cell becomes the maximum of itself and its left neighbour. The 7 travels around the circle.
+    std::vector<int> now{7, 0, 0, 0}, next(4);
+    simulate(4, 100, [&](int w, int) { next[w] = std::max(now[w], now[(w + 3) % 4]) + 1; }, [&](int) { now = next; });
+    CHECK(now == std::vector<int>{107, 107, 107, 107});
+}
+
+TEST_CASE("at most 3 jobs are active, and all 3 permits are used") {
+    Watchdog dog("9 jobs with limit 3, which meet in groups of 3");
+    std::barrier group(3);
+    std::atomic<int> active = 0, too_many = 0, finished = 0;
+    std::vector<std::function<void()>> jobs(9, [&] {
+        if (++active > 3) ++too_many;
+        group.arrive_and_wait();
+        --active;
+        ++finished;
+    });
+    run_limited(jobs, 3);
+    CHECK(finished == 9);
+    CHECK_MESSAGE(too_many == 0, "more than 3 jobs were active at the same time");
+}
+
+TEST_CASE("with limit 1 the jobs never overlap") {
+    Watchdog dog("20 jobs with limit 1");
+    int unprotected = 0;  // no atomic, no mutex: the limit is the protection
+    run_limited(std::vector<std::function<void()>>(20, [&] { ++unprotected; }), 1);
+    CHECK(unprotected == 20);
+}
+
+TEST_CASE("a job that throws gives its permit back") {
+    Watchdog dog("5 jobs throw, with limit 2. Then 5 more jobs want a permit");
+    std::atomic<int> finished = 0;
+    std::vector<std::function<void()>> jobs(5, [] { throw std::runtime_error("oops"); });
+    jobs.insert(jobs.end(), 5, [&] { ++finished; });
+    run_limited(jobs, 2);
+    CHECK(finished == 5);
+}
+-- exercises/17_concurrency/09_meeting_points/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/10_double_check/double_check.hpp --
+// double_check: Bug hunt: the double check that isn't
+//
+// Some things are expensive to create, so you make them on first use. With threads, two of them can be "first". A
+// lock helps, but then everybody needs it for ever, although it only matters once. So people invented the "double-
+// checked locking" pattern, and got it wrong for decades, in C++ and in Java.
+//
+// C++ has two tools that do it right. A static variable inside a function is initialised exactly once, and other
+// threads wait for it:
+//
+//     const Atlas& atlas() {
+//         static const Atlas a = draw_the_whole_world();
+//         return a;
+//     }
+//
+// And std::call_once does the same for anything else, such as members of a class:
+//
+//     std::once_flag flag;                               // one per thing, stored next to it
+//     std::call_once(flag, [&] { hoist_the_sails(); });  // only the first call runs it. All return when it is done
+//
+// YOUR TASK: Lazy and app_config both try to be clever. Repair them: `make` and `load` run once, no data race, no
+// memory leak. Keep the interface.
+//
+// Check it:  ./cppling check double_check
+// Stuck?     ./cppling hint double_check
+
+#pragma once
+
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+// A value that is made when somebody asks for it for the first time.
+template <class T>
+class Lazy {
+public:
+    explicit Lazy(std::function<T()> make) : make_(std::move(make)) {}
+
+    const T& get() {
+        if (!ready_) {
+            std::lock_guard lock(mutex_);
+            value_ = make_();
+            ready_ = true;
+        }
+        return *value_;
+    }
+
+private:
+    std::function<T()> make_;
+    std::optional<T> value_;
+    std::mutex mutex_;
+    bool ready_ = false;
+};
+
+struct Config {
+    std::string name;
+    int port;
+};
+
+// The configuration of the whole program. The first call loads it, all others get the same object.
+inline const Config& app_config(Config (*load)()) {
+    static const Config* config = nullptr;
+    if (config == nullptr) config = new Config(load());
+    return *config;
+}
+-- exercises/17_concurrency/10_double_check/double_check_test.cpp --
+#include "double_check.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <functional>
+#include <latch>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+void together(int n, const std::function<void(int)>& f) {
+    std::latch start(n);
+    std::vector<std::jthread> threads;
+    for (int i = 0; i < n; ++i)
+        threads.emplace_back([&, i] {
+            start.arrive_and_wait();
+            f(i);
+        });
+}
+
+std::atomic<int> loads = 0;
+Config load_config() {
+    ++loads;
+    std::this_thread::yield();
+    return {"a server with a rather long name, so that the string lives on the heap", 8080};
+}
+}  // namespace
+
+TEST_CASE("nothing is made before somebody asks") {
+    int made = 0;
+    Lazy<std::string> lazy([&] {
+        ++made;
+        return std::string("hello");
+    });
+    CHECK(made == 0);
+    CHECK(lazy.get() == "hello");
+    CHECK(lazy.get() == "hello");
+    CHECK(made == 1);
+}
+
+TEST_CASE("four threads ask at the same time, and the value is made once") {
+    for (int round = 0; round < 50; ++round) {
+        std::atomic<int> made = 0;
+        Lazy<std::string> lazy([&] {
+            ++made;
+            std::this_thread::yield();
+            return std::string("a text that is too long for the small buffer inside std::string");
+        });
+        std::vector<const std::string*> seen(4);
+        std::vector<std::size_t> sizes(4);
+        together(4, [&](int i) {
+            const auto& s = lazy.get();
+            seen[i] = &s;
+            sizes[i] = s.size();
+        });
+        CAPTURE(round);
+        REQUIRE_MESSAGE(made == 1, "the value was made more than once: what did the waiting threads do when they got the lock?");
+        for (int i = 0; i < 4; ++i) {
+            REQUIRE(seen[i] == &lazy.get());
+            REQUIRE(sizes[i] == lazy.get().size());
+        }
+    }
+}
+
+TEST_CASE("two Lazy objects are independent") {
+    Lazy<int> a([] { return 1; }), b([] { return 2; });
+    CHECK(a.get() == 1);
+    CHECK(b.get() == 2);
+}
+
+TEST_CASE("the configuration is loaded once") {
+    std::vector<const Config*> seen(4);
+    std::vector<int> ports(4);
+    together(4, [&](int i) {
+        const Config& c = app_config(load_config);
+        seen[i] = &c;
+        ports[i] = c.port;
+    });
+    CHECK(loads == 1);
+    for (int i = 0; i < 4; ++i) {
+        CHECK_MESSAGE(seen[i] == &app_config(load_config), "everybody should get the same object");
+        CHECK(ports[i] == 8080);
+    }
+}
+-- exercises/17_concurrency/11_closable_queue/closable_queue.hpp --
+// closable_queue: The conveyor belt
+//
+// The most useful building block of concurrent programs is a queue between threads. Some threads produce work,
+// others consume it, and none of them knows the others:
+//
+//     producer --\                        /--> consumer
+//                 >--> [ job | job | job ] --> consumer
+//     producer --/                        \--> consumer
+//
+// Two questions decide whether it survives in production:
+//   What if the producers are faster?  Without a limit the queue eats all your memory. With one, push has to wait
+//                                      ("back pressure"), and the producers slow down by themselves.
+//   How does it end?                   Somebody closes the queue. Consumers still get what is left, and then learn
+//                                      that nothing more will come.
+//
+// YOUR TASK: write the queue.
+//   push   waits while the queue is full. Returns false, without storing anything, if the queue is closed, also
+//          when that happens during the waiting.
+//   pop    waits while the queue is empty. Returns nothing when it is closed AND empty.
+//   close  wakes up everybody who waits. Closing twice is fine.
+//
+// Check it:  ./cppling check closable_queue
+// Stuck?     ./cppling hint closable_queue
+
+#pragma once
+
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+template <class T>
+class ClosableQueue {
+public:
+    explicit ClosableQueue(std::size_t capacity) : capacity_(capacity) {}
+
+    bool push(T value) {
+        // TODO
+        return false;
+    }
+
+    std::optional<T> pop() {
+        // TODO
+        return std::nullopt;
+    }
+
+    void close() {
+        // TODO
+    }
+
+private:
+    std::size_t capacity_;
+    std::mutex mutex_;
+    std::deque<T> items_;
+    bool closed_ = false;
+};
+-- exercises/17_concurrency/11_closable_queue/closable_queue_test.cpp --
+#include "closable_queue.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("first in, first out") {
+    Watchdog dog("push and pop in a single thread");
+    ClosableQueue<int> q(3);
+    CHECK(q.push(1));
+    CHECK(q.push(2));
+    CHECK(q.push(3));
+    q.close();  // so that a pop too many doesn't wait
+    CHECK(q.pop() == 1);
+    CHECK(q.pop() == 2);
+    CHECK_MESSAGE(q.pop() == 3, "items that were in the queue before close() are still delivered");
+    CHECK_MESSAGE(q.pop() == std::nullopt, "closed and empty");
+    CHECK(q.pop() == std::nullopt);
+}
+
+TEST_CASE("a closed queue takes nothing") {
+    Watchdog dog("push after close");
+    ClosableQueue<int> q(3);
+    q.close();
+    q.close();
+    CHECK_FALSE(q.push(1));
+    CHECK(q.pop() == std::nullopt);
+}
+
+TEST_CASE("pop waits for an item") {
+    Watchdog dog("pop(), while another thread pushes");
+    ClosableQueue<int> q(1);
+    std::optional<int> got;
+    {
+        std::jthread consumer([&] { got = q.pop(); });
+        CHECK(q.push(9));
+    }
+    CHECK(got == 9);
+}
+
+TEST_CASE("the queue never holds more than its capacity") {
+    Watchdog dog("a fast producer, and a consumer that counts");
+    // `pushed` is raised after each push, `popped` before each pop. So pushed - popped never exceeds the number of
+    // items in the queue, and that number may not exceed the capacity.
+    ClosableQueue<int> q(2);
+    std::atomic<int> pushed = 0, popped = 0;
+    int most = 0;
+    std::jthread producer([&] {
+        for (int i = 0; i < 1000; ++i) {
+            q.push(i);
+            ++pushed;
+        }
+        q.close();
+    });
+    // Give the producer every chance to go too far before we take the first item.
+    while (pushed < 2) std::this_thread::yield();
+    for (int i = 0; i < 2000; ++i) {
+        std::this_thread::yield();
+        most = std::max(most, pushed.load());
+    }
+    CHECK_MESSAGE(most == 2, "with capacity 2, the third push has to wait until somebody pops");
+    int wrong = 0;
+    for (int i = 0; i < 1000; ++i) {
+        ++popped;
+        wrong += q.pop() != i;
+        most = std::max(most, pushed - popped);
+    }
+    CHECK(wrong == 0);
+    CHECK(most == 2);
+}
+
+TEST_CASE("close wakes up all consumers") {
+    Watchdog dog("3 consumers wait at an empty queue, then it is closed");
+    ClosableQueue<int> q(1);
+    std::atomic<int> got_nothing = 0;
+    {
+        std::vector<std::jthread> consumers;
+        for (int i = 0; i < 3; ++i)
+            consumers.emplace_back([&] {
+                if (!q.pop()) ++got_nothing;
+            });
+        for (int i = 0; i < 2000; ++i) std::this_thread::yield();
+        q.close();
+    }
+    CHECK(got_nothing == 3);
+}
+
+TEST_CASE("close wakes up producers that wait at a full queue") {
+    Watchdog dog("2 producers wait at a full queue, then it is closed");
+    ClosableQueue<int> q(1);
+    CHECK(q.push(1));
+    std::atomic<int> refused = 0;
+    {
+        std::vector<std::jthread> producers;
+        for (int i = 0; i < 2; ++i)
+            producers.emplace_back([&] {
+                if (!q.push(2)) ++refused;
+            });
+        for (int i = 0; i < 2000; ++i) std::this_thread::yield();
+        q.close();
+    }
+    CHECK(refused == 2);
+    CHECK(q.pop() == 1);
+    CHECK_MESSAGE(q.pop() == std::nullopt, "a refused item must not end up in the queue");
+}
+
+TEST_CASE("items that can't be copied") {
+    Watchdog dog("push and pop a unique_ptr");
+    ClosableQueue<std::unique_ptr<int>> q(1);
+    CHECK(q.push(std::make_unique<int>(5)));
+    q.close();
+    auto p = q.pop();
+    REQUIRE(p.has_value());
+    CHECK(**p == 5);
+}
+
+TEST_CASE("many producers and many consumers") {
+    Watchdog dog("3 producers, 3 consumers, 3000 items");
+    ClosableQueue<int> q(4);
+    std::atomic<long> sum = 0;
+    std::atomic<int> count = 0;
+    {
+        std::vector<std::jthread> consumers;
+        for (int i = 0; i < 3; ++i)
+            consumers.emplace_back([&] {
+                while (auto v = q.pop()) {
+                    sum += *v;
+                    ++count;
+                }
+            });
+        {
+            std::vector<std::jthread> producers;
+            for (int i = 0; i < 3; ++i)
+                producers.emplace_back([&] {
+                    for (int n = 1; n <= 1000; ++n) q.push(n);
+                });
+        }
+        q.close();
+    }
+    CHECK(count == 3000);
+    CHECK(sum == 3 * 500'500L);
+}
+-- exercises/17_concurrency/11_closable_queue/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/12_thread_pool/thread_pool.hpp --
+// thread_pool: Hire them once
+//
+// Starting a thread costs time (tens of microseconds) and memory. For many small jobs you hire a few workers once,
+// and give them a queue of jobs:
+//
+//     submit(job) --> [ job | job | job ] --> worker 1, worker 2, ... worker n
+//          |                                         |
+//          '--> std::future  <------ result ---------'
+//
+// Every web server, database and game engine has one of these inside.
+//
+// The queue holds jobs of one single type, std::function<void()>, but users submit functions with all kinds of
+// results. std::packaged_task<R()> helps: it wraps a function, and calling it puts the result, or the exception,
+// into a future.
+//
+//     std::packaged_task<int()> task([] { return 6 * 7; });
+//     std::future<int> answer = task.get_future();
+//     task();                           // answer.get() is now 42
+//
+// YOUR TASK: write the pool.
+//   submit        queues the job and returns a future for its result, whatever the type. It may be called from
+//                 several threads, and from inside a job.
+//   ~ThreadPool   finishes all jobs that were submitted, then ends the workers.
+//   A job that throws doesn't harm its worker. The exception is in the future.
+//   Jobs start in the order in which they were submitted.
+//
+// Check it:  ./cppling check thread_pool
+// Stuck?     ./cppling hint thread_pool
+
+#pragma once
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+class ThreadPool {
+public:
+    explicit ThreadPool(int workers) {
+        // TODO
+    }
+
+    template <class F>
+    auto submit(F job) -> std::future<std::invoke_result_t<F&>> {
+        // TODO: this runs the job in the thread of the caller
+        std::packaged_task<std::invoke_result_t<F&>()> task(std::move(job));
+        task();
+        return task.get_future();
+    }
+
+private:
+    // TODO
+};
+-- exercises/17_concurrency/12_thread_pool/thread_pool_test.cpp --
+#include "thread_pool.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <future>
+#include <latch>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+TEST_CASE("results of different types") {
+    Watchdog dog("get() on the futures of three jobs");
+    ThreadPool pool(2);
+    auto number = pool.submit([] { return 42; });
+    auto text = pool.submit([] { return std::string("done"); });
+    bool ran = false;
+    auto nothing = pool.submit([&] { ran = true; });
+    CHECK(number.get() == 42);
+    CHECK(text.get() == "done");
+    nothing.get();
+    CHECK(ran);
+}
+
+TEST_CASE("submit doesn't wait for the job") {
+    Watchdog dog("submit() of a job that waits for something that happens after submit()");
+    ThreadPool pool(1);
+    std::latch go(1);
+    auto f = pool.submit([&] {
+        go.wait();
+        return 1;
+    });
+    go.count_down();
+    CHECK(f.get() == 1);
+}
+
+TEST_CASE("all workers work at the same time, and there are no more than asked for") {
+    Watchdog dog("3 jobs meet, so 3 workers must be active at once");
+    std::set<std::thread::id> ids;
+    std::mutex m;
+    {
+        ThreadPool pool(3);
+        std::latch all_here(3);
+        for (int i = 0; i < 3; ++i) pool.submit([&] { all_here.arrive_and_wait(); });
+        for (int i = 0; i < 200; ++i)
+            pool.submit([&] {
+                std::lock_guard lock(m);
+                ids.insert(std::this_thread::get_id());
+            });
+    }
+    CHECK(ids.size() <= 3);
+    CHECK_MESSAGE(!ids.contains(std::this_thread::get_id()), "a job ran in the thread that called submit()");
+}
+
+TEST_CASE("jobs start in order") {
+    std::vector<int> order;  // one worker, so no protection needed
+    {
+        Watchdog dog("the destructor of a pool with one worker and 100 jobs");
+        ThreadPool pool(1);
+        for (int i = 0; i < 100; ++i) pool.submit([&order, i] { order.push_back(i); });
+    }
+    REQUIRE_MESSAGE(order.size() == 100, "the destructor finishes all submitted jobs");
+    for (int i = 0; i < 100; ++i) REQUIRE(order[i] == i);
+}
+
+TEST_CASE("the destructor lets a slow start finish") {
+    Watchdog dog("the destructor while 50 jobs are waiting");
+    std::atomic<int> finished = 0;
+    std::latch go(1);
+    std::jthread starter;
+    {
+        ThreadPool pool(2);
+        for (int i = 0; i < 50; ++i)
+            pool.submit([&] {
+                go.wait();
+                ++finished;
+            });
+        starter = std::jthread([&] { go.count_down(); });
+    }
+    CHECK(finished == 50);
+}
+
+TEST_CASE("an exception travels to the future, and the worker survives") {
+    Watchdog dog("a job after a job that threw");
+    ThreadPool pool(1);
+    auto bad = pool.submit([]() -> int { throw std::invalid_argument("no"); });
+    auto good = pool.submit([] { return 1; });
+    CHECK_THROWS_AS(bad.get(), std::invalid_argument);
+    CHECK(good.get() == 1);
+}
+
+TEST_CASE("a job can submit another job") {
+    Watchdog dog("submit() from inside a job");
+    ThreadPool pool(1);
+    auto outer = pool.submit([&] { return pool.submit([] { return 7; }); });
+    CHECK(outer.get().get() == 7);
+}
+
+TEST_CASE("jobs that own something that can't be copied") {
+    Watchdog dog("a job with a unique_ptr");
+    ThreadPool pool(1);
+    auto f = pool.submit([p = std::make_unique<int>(3)] { return *p; });
+    CHECK(f.get() == 3);
+}
+
+TEST_CASE("submitting from several threads") {
+    Watchdog dog("4 threads submit 250 jobs each");
+    std::atomic<int> sum = 0;
+    {
+        ThreadPool pool(3);
+        std::vector<std::jthread> clients;
+        for (int t = 0; t < 4; ++t)
+            clients.emplace_back([&] {
+                for (int i = 0; i < 250; ++i) pool.submit([&] { ++sum; });
+            });
+    }
+    CHECK(sum == 1000);
+}
+-- exercises/17_concurrency/12_thread_pool/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}
+-- exercises/17_concurrency/13_checkpoint_crawler/checkpoint_crawler.hpp --
+// checkpoint_crawler: Checkpoint: a web crawler
+//
+// A search engine finds pages by following links: read a page, collect its links, read those pages, and so on.
+// Reading a page means waiting for a server, so it pays to read many at once.
+//
+//              start
+//             /     \           Pages can link to each other in circles.
+//          about --- news       Two workers can find the same link at the same moment.
+//             \     /           And the tricky one: when is the work finished?
+//             contact
+//
+// An empty list of pages to read does NOT mean that you're done. Another worker may still be reading a page, and is
+// about to add ten new links. It is over when the list is empty and nobody is reading.
+//
+// YOUR TASK: write crawl().
+//   - Start with `start` and follow all links. fetch(url) returns the links on a page. It may be slow.
+//   - Fetch every page exactly once.
+//   - At most `workers` calls of fetch at the same time, and really that many when there is enough to do.
+//   - If fetch throws a std::exception, put its what() in errors[url] and go on with the other pages.
+//   - `pages` holds everything that was fetched successfully.
+//   - When a stop is requested, start no more fetches, wait for the running ones, and return what you have.
+//
+// Workers that have nothing to do must sleep, not spin.
+//
+// Check it:  ./cppling check checkpoint_crawler
+// Stuck?     ./cppling hint checkpoint_crawler
+
+#pragma once
+
+#include <functional>
+#include <map>
+#include <set>
+#include <stop_token>
+#include <string>
+#include <vector>
+
+struct CrawlResult {
+    std::set<std::string> pages;
+    std::map<std::string, std::string> errors;
+};
+
+using Fetch = std::function<std::vector<std::string>(const std::string& url)>;
+
+inline CrawlResult crawl(const std::string& start, const Fetch& fetch, int workers, std::stop_token stop = {}) {
+    // TODO
+    return {};
+}
+-- exercises/17_concurrency/13_checkpoint_crawler/checkpoint_crawler_test.cpp --
+#include "checkpoint_crawler.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <latch>
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "watchdog.hpp"
+
+namespace {
+
+// A pretend web that counts how often each page is fetched.
+struct Web {
+    std::map<std::string, std::vector<std::string>> pages;
+    std::map<std::string, int> fetched{};
+    std::mutex m{};
+
+    Fetch fetch() {
+        return [this](const std::string& url) {
+            {
+                std::lock_guard lock(m);
+                ++fetched[url];
+            }
+            std::this_thread::yield();
+            auto it = pages.find(url);
+            if (it == pages.end()) throw std::runtime_error("404: " + url);
+            return it->second;
+        };
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a single page") {
+    Watchdog dog("a web with one page and 3 workers. Do the idle workers notice the end?");
+    Web web{{{"home", {}}}};
+    auto r = crawl("home", web.fetch(), 3);
+    CHECK(r.pages == std::set<std::string>{"home"});
+    CHECK(r.errors.empty());
+}
+
+TEST_CASE("pages in a circle") {
+    Watchdog dog("pages that link to each other");
+    const std::set<std::string> reachable{"home", "about", "news", "contact"};
+    for (int workers : {1, 2, 4}) {
+        CAPTURE(workers);
+        Web web{{{"home", {"about", "news", "home"}},
+                 {"about", {"contact", "news"}},
+                 {"news", {"contact", "about"}},
+                 {"contact", {"home"}},
+                 {"island", {"home"}}}};
+        auto r = crawl("home", web.fetch(), workers);
+        CHECK_MESSAGE(r.pages == reachable, "every page that can be reached from the start, and no other");
+        for (auto& [url, times] : web.fetched) {
+            CAPTURE(url);
+            CHECK_MESSAGE(times == 1, "no page may be fetched twice");
+        }
+    }
+}
+
+TEST_CASE("a broken link doesn't stop the crawl") {
+    Watchdog dog("a web with a broken link");
+    Web web{{{"home", {"missing", "news"}}, {"news", {"missing", "old"}}, {"old", {}}}};
+    auto r = crawl("home", web.fetch(), 2);
+    CHECK(r.pages == std::set<std::string>{"home", "news", "old"});
+    CHECK(r.errors == std::map<std::string, std::string>{{"missing", "404: missing"}});
+    CHECK(web.fetched["missing"] == 1);
+}
+
+TEST_CASE("the workers really work side by side") {
+    Watchdog dog("4 pages which can only be read together, with 4 workers. Was somebody sent home too early?");
+    std::latch together(4);
+    auto r = crawl(
+        "home",
+        [&](const std::string& url) -> std::vector<std::string> {
+            if (url == "home") return {"a", "b", "c", "d"};
+            together.arrive_and_wait();
+            return {};
+        },
+        4);
+    CHECK(r.pages.size() == 5);
+}
+
+TEST_CASE("never more fetches at once than workers") {
+    Watchdog dog("60 pages and 3 workers");
+    std::atomic<int> active = 0, most = 0;
+    auto r = crawl(
+        "0",
+        [&](const std::string& url) -> std::vector<std::string> {
+            int now = ++active;
+            for (int m = most; now > m && !most.compare_exchange_weak(m, now);) {
+            }
+            for (int i = 0; i < 20; ++i) std::this_thread::yield();
+            --active;
+            int n = std::stoi(url);
+            if (n >= 20) return {};
+            return {std::to_string(3 * n + 1), std::to_string(3 * n + 2), std::to_string(3 * n + 3)};
+        },
+        3);
+    CHECK(r.pages.size() == 61);
+    CHECK(most <= 3);
+}
+
+TEST_CASE("a big web") {
+    Watchdog dog("a web with 1500 pages");
+    Web web;
+    for (int i = 0; i < 1500; ++i)
+        web.pages[std::to_string(i)] = {std::to_string((i + 1) % 1500), std::to_string(i * 2 % 1500), std::to_string(i * 7 % 1500)};
+    auto r = crawl("0", web.fetch(), 4);
+    CHECK(r.pages.size() == 1500);
+    int twice = 0;
+    for (auto& [url, times] : web.fetched) twice += times > 1;
+    CHECK_MESSAGE(twice == 0, "some pages were fetched twice");
+}
+
+TEST_CASE("a stop request ends an endless crawl") {
+    Watchdog dog("every page links to two new ones. After 50 fetches a stop is requested");
+    std::stop_source source;
+    std::atomic<int> fetches = 0;
+    auto r = crawl(
+        "x",
+        [&](const std::string& url) -> std::vector<std::string> {
+            if (++fetches == 50) source.request_stop();
+            return {url + "a", url + "b"};
+        },
+        3, source.get_token());
+    CHECK(fetches >= 50);
+    CHECK_MESSAGE(fetches <= 53, "after the stop request no new fetch may start");
+    CHECK_MESSAGE(static_cast<int>(r.pages.size()) == fetches, "pages that were already fetched belong to the result");
+}
+
+TEST_CASE("a stop request wakes up workers that wait for links") {
+    Watchdog dog("one worker is fetching, two are waiting, then a stop is requested");
+    std::stop_source source;
+    auto r = crawl(
+        "home",
+        [&](const std::string&) -> std::vector<std::string> {
+            source.request_stop();
+            return {"more"};
+        },
+        3, source.get_token());
+    CHECK(r.pages == std::set<std::string>{"home"});
+}
+-- exercises/17_concurrency/13_checkpoint_crawler/watchdog.hpp --
+// Used by the tests: ends the program with a clear message when something hangs.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <source_location>
+#include <string>
+#include <thread>
+#include <utility>
+
+class Watchdog {
+public:
+    explicit Watchdog(std::string what, std::source_location where = std::source_location::current())
+        : thread_([this, what = std::move(what), where] {
+              std::unique_lock lock(m_);
+              if (cv_.wait_for(lock, std::chrono::seconds(8), [this] { return done_; })) return;
+              std::cout << "\n  ✗ " << where.file_name() << ":" << where.line() << "\n    still waiting after 8 seconds: " << what
+                        << "\n"
+                        << std::flush;
+              std::_Exit(1);
+          }) {}
+    Watchdog(const Watchdog&) = delete;
+    Watchdog& operator=(const Watchdog&) = delete;
+    ~Watchdog() {
+        {
+            std::lock_guard lock(m_);
+            done_ = true;
+        }
+        cv_.notify_one();
+        thread_.join();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool done_ = false;
+    std::thread thread_;  // last, so that everything it uses exists before it starts
+};
+
+// ThreadSanitizer can't look inside the precompiled standard library. When the last owner of an exception frees it, it
+// misses how the library synchronises that, and reports a race that isn't there. This silences that single case.
+extern "C" const char* __tsan_default_suppressions();
+extern "C" const char* __tsan_default_suppressions() {
+    return "race:exception_ptr::_M_release\nrace:exception_ptr::~exception_ptr\n";
+}

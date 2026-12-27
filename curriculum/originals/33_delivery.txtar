@@ -1,0 +1,1750 @@
+-- exercises/33_delivery/01_dockerfile_multistage/Dockerfile --
+# dockerfile_multistage: From 1.4 GB to a few MB
+#
+# A container image holds your program and everything it needs to run. A
+# Dockerfile is the recipe. Each instruction adds a LAYER, and Docker keeps every
+# layer in a cache. If one changes, all layers after it are built again.
+#
+# The recipe below works. But the image contains a compiler, the source code and
+# a password, it runs as root, and each small change of the code installs
+# everything again. A MULTI-STAGE build has several FROM lines. Only the last
+# stage becomes the image, and it copies what it needs from the others:
+#
+#     FROM node:22 AS assets
+#     RUN npm run build
+#
+#     FROM nginx:1.27
+#     COPY --from=assets /app/dist /usr/share/nginx/html
+#
+# YOUR TASK: rewrite the recipe. The tests read this file, you don't need Docker.
+#   1. two stages. The first has a name and builds the program. The last starts
+#      from debian:bookworm-slim, or another small image without a compiler
+#   2. every base image has a fixed version, no "latest"
+#   3. the last stage copies only the finished program from the first stage,
+#      nothing from your computer
+#   4. install the packages before you copy the source code, and copy src as the
+#      last thing before the build. So a change in src doesn't install them again
+#   5. `apt-get update` and `apt-get install` belong in one RUN. Otherwise the cache
+#      keeps an old list of packages. In the same RUN, use
+#      --no-install-recommends and delete /var/lib/apt/lists/*
+#   6. build with -DCMAKE_BUILD_TYPE=Release
+#   7. no secrets: whatever is in a layer can be read by everybody who has the
+#      image, also if a later layer deletes it
+#   8. the last stage has a USER that isn't root
+#   9. ENTRYPOINT in the JSON form: ["program", "argument"]. The other form starts a
+#      shell, which doesn't pass SIGTERM on: no graceful shutdown
+#
+# Check it:  ./cppling check dockerfile_multistage
+# Stuck?     ./cppling hint dockerfile_multistage
+
+FROM gcc:latest
+WORKDIR /app
+COPY . .
+ENV DB_PASSWORD=hunter2
+RUN apt-get update
+RUN apt-get install -y cmake ninja-build
+RUN cmake -S . -B build -G Ninja
+RUN cmake --build build
+EXPOSE 8080
+ENTRYPOINT ./build/server --port 8080
+-- exercises/33_delivery/01_dockerfile_multistage/dockerfile_multistage_test.cpp --
+// Reads the Dockerfile the way Docker does: comments are ignored, and a line that
+// ends with a backslash goes on in the next one.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <fstream>
+#include <iterator>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Instruction {
+    std::string word;  // in capitals: RUN
+    std::string args;
+    int line = 0;
+};
+struct Stage {
+    std::string image, name;
+    std::vector<Instruction> steps;
+};
+
+std::string trim(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    std::size_t i = 0;
+    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    return s.substr(i);
+}
+
+std::vector<Stage> read() {
+    std::ifstream in("Dockerfile");
+    std::vector<Instruction> all;
+    std::string line, joined;
+    int number = 0, start = 0;
+    while (std::getline(in, line)) {
+        ++number;
+        line = trim(line);
+        if (line.empty() || line[0] == '#') continue;
+        if (joined.empty()) start = number;
+        const bool more = line.back() == '\\';
+        if (more) line.pop_back();
+        joined += line + " ";
+        if (more) continue;
+        joined = trim(joined);
+        const auto space = std::min(joined.find(' '), joined.size());
+        std::string word = joined.substr(0, space);
+        std::ranges::transform(word, word.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        all.push_back({word, trim(joined.substr(space)), start});
+        joined.clear();
+    }
+    std::vector<Stage> stages;
+    static const std::regex as(R"((\S+)(\s+[aA][sS]\s+(\S+))?)");
+    for (auto& i : all) {
+        if (i.word == "FROM") {
+            std::string args = std::regex_replace(i.args, std::regex(R"(--platform=\S+\s+)"), "");
+            std::smatch m;
+            if (std::regex_match(args, m, as)) stages.push_back({m[1], m[3], {}});
+            else stages.push_back({args, "", {}});
+        } else if (!stages.empty()) {
+            stages.back().steps.push_back(i);
+        }
+    }
+    return stages;
+}
+
+bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
+bool is_builder(const std::string& image) { return std::regex_search(image, std::regex("(^|/)(gcc|clang|silkeh/clang|buildpack-deps|cmake)")); }
+
+}  // namespace
+
+TEST_CASE("1. there is a stage for building and one for running") {
+    const auto s = read();
+    REQUIRE_MESSAGE(s.size() >= 2, "found ", s.size(), " FROM line(s), a multi-stage build has at least two");
+    CHECK_MESSAGE(!s.front().name.empty(), "give the first stage a name: FROM image AS name");
+    CHECK_MESSAGE(!is_builder(s.back().image), "the last stage starts from ", s.back().image, ", which brings a whole compiler");
+    for (auto& i : s.back().steps) {
+        CAPTURE(i.line);
+        CHECK_MESSAGE(!(i.word == "RUN" && std::regex_search(i.args, std::regex(R"(\b(cmake|ninja|make|g\+\+|gcc|clang)\b)"))), "nothing is built in the last stage");
+    }
+}
+
+TEST_CASE("2. every image has a fixed version") {
+    const auto stages = read();
+    for (auto& s : stages) {
+        const bool earlier = std::ranges::any_of(stages, [&](auto& o) { return o.name == s.image; });
+        if (earlier || s.image == "scratch") continue;
+        CAPTURE(s.image);
+        const auto tag = s.image.find(':', s.image.rfind('/') == std::string::npos ? 0 : s.image.rfind('/'));
+        CHECK_MESSAGE((tag != std::string::npos || has(s.image, "@sha256:")), "without a tag you get whatever is the newest today");
+        CHECK_MESSAGE(!s.image.ends_with(":latest"), "\"latest\" is another image next month");
+    }
+}
+
+TEST_CASE("3. the image gets the finished program and nothing else") {
+    const auto s = read();
+    REQUIRE(s.size() >= 2);
+    int copies = 0;
+    for (auto& i : s.back().steps) {
+        if (i.word != "COPY" && i.word != "ADD") continue;
+        CAPTURE(i.line);
+        CAPTURE(i.args);
+        std::smatch m;
+        REQUIRE_MESSAGE(std::regex_search(i.args, m, std::regex(R"(--from=(\S+)\s+(\S+))")), "copy from the build stage with --from, not from your computer");
+        const std::string from = m[1], what = m[2];
+        CHECK_MESSAGE(std::ranges::any_of(s, [&](auto& o) { return !o.name.empty() && o.name == from; }), "there is no stage with this name");
+        CHECK_MESSAGE(has(what, "server"), "only the program is needed: the file build/server");
+        ++copies;
+    }
+    CHECK_MESSAGE(copies >= 1, "the program has to get from the first stage into the last one: COPY --from=...");
+}
+
+TEST_CASE("4. a change in the source code doesn't install the packages again") {
+    const auto s = read();
+    REQUIRE_FALSE(s.empty());
+    int install = 0, first_copy = 0, src_copy = 0, build = 0, src_copies = 0;
+    for (auto& i : s.front().steps) {
+        if (i.word == "RUN" && has(i.args, "apt-get install")) install = i.line;
+        if (i.word == "COPY" || i.word == "ADD") {
+            if (!first_copy) first_copy = i.line;
+            src_copy = i.line;
+            ++src_copies;
+            CHECK_MESSAGE((has(i.args, "src") || src_copies == 1), "after src nothing else should be copied, line ", i.line);
+        }
+        if (i.word == "RUN" && has(i.args, "cmake") && !has(i.args, "apt-get") && !build) build = i.line;
+    }
+    REQUIRE_MESSAGE(install, "the first stage has to install cmake with apt-get install");
+    REQUIRE_MESSAGE(first_copy, "the first stage needs the source code");
+    REQUIRE_MESSAGE(build, "the first stage has to run cmake");
+    CHECK_MESSAGE(install < first_copy, "line ", first_copy, " changes with every commit, so all layers after it are built again");
+    CHECK_MESSAGE(src_copy < build, "the source code has to be there before the build");
+}
+
+TEST_CASE("5. apt-get is used in one clean step") {
+    for (auto& s : read())
+        for (auto& i : s.steps) {
+            if (i.word != "RUN" || !has(i.args, "apt-get")) continue;
+            CAPTURE(i.line);
+            CHECK_MESSAGE((has(i.args, "apt-get update") && has(i.args, "apt-get install")), "update and install belong in the same RUN");
+            CHECK_MESSAGE(has(i.args, "--no-install-recommends"), "recommended packages are rarely needed");
+            CHECK_MESSAGE(has(i.args, "rm -rf /var/lib/apt/lists"), "deleting the lists in a later RUN doesn't make the image smaller");
+        }
+}
+
+TEST_CASE("6. it is a release build") {
+    const auto s = read();
+    REQUIRE_FALSE(s.empty());
+    bool release = false, builds = false;
+    for (auto& i : s.front().steps) {
+        release = release || (i.word == "RUN" && has(i.args, "-DCMAKE_BUILD_TYPE=Release"));
+        builds = builds || (i.word == "RUN" && has(i.args, "cmake --build"));
+    }
+    CHECK_MESSAGE(release, "without a build type CMake doesn't optimise");
+    CHECK_MESSAGE(builds, "the program has to be built with cmake --build");
+}
+
+TEST_CASE("7. there are no secrets in any layer") {
+    static const std::regex secret("(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|hunter2)", std::regex::icase);
+    for (auto& s : read())
+        for (auto& i : s.steps) {
+            CAPTURE(i.line);
+            CHECK_MESSAGE(!std::regex_search(i.args, secret), "hand secrets over when the container starts, not when the image is built");
+        }
+}
+
+TEST_CASE("8. the program doesn't run as root") {
+    const auto s = read();
+    REQUIRE_FALSE(s.empty());
+    std::string user;
+    for (auto& i : s.back().steps)
+        if (i.word == "USER") user = i.args;
+    CHECK_MESSAGE(!user.empty(), "the last stage needs a USER");
+    CHECK_MESSAGE(!std::regex_match(user, std::regex("(root|0)(:.*)?")), "USER ", user, " is the administrator");
+}
+
+TEST_CASE("9. the program gets the signals itself") {
+    const auto s = read();
+    REQUIRE_FALSE(s.empty());
+    std::string entry;
+    for (auto& i : s.back().steps)
+        if (i.word == "ENTRYPOINT") entry = i.args;
+    CAPTURE(entry);
+    REQUIRE_MESSAGE(!entry.empty(), "the last stage needs an ENTRYPOINT");
+    CHECK_MESSAGE(std::regex_match(entry, std::regex(R"re(\[\s*"[^"]+"(\s*,\s*"[^"]*")*\s*\])re")), "use the JSON form, with double quotes");
+    CHECK_MESSAGE(has(entry, "server"), "it should start the server");
+    CHECK_MESSAGE(!std::regex_search(entry, std::regex(R"("(/bin/)?(ba)?sh")")), "a shell in between keeps the signals for itself");
+}
+-- exercises/33_delivery/02_ci_matrix/ci.yml --
+# ci_matrix: The build that never sleeps
+#
+# "It works on my computer" isn't enough for a C++ program: your colleagues have
+# another compiler, and your customers another system. CONTINUOUS INTEGRATION builds
+# and tests every change on fresh machines. With GitHub Actions it is a YAML file in
+# .github/workflows. YAML nests with spaces, and "-" starts an item of a list:
+#
+#     jobs:
+#       greet:
+#         runs-on: ubuntu-24.04
+#         strategy:
+#           matrix:
+#             name: [Ada, Bob]            # two values: the job runs twice
+#         steps:
+#           - uses: actions/checkout@v4   # a ready-made step, with its version
+#           - run: echo "Hi ${{ matrix.name }}"
+#
+# A MATRIX with two lists runs one job for each combination.
+#
+# YOUR TASK: complete the workflow.
+#   1. it runs for each pull request, and for each push to the branch main
+#   2. the job `test` has a matrix: `os` with ubuntu-24.04 and macos-15, and
+#      `build_type` with Debug and Release. It runs on the system of the matrix.
+#      If one combination fails, the others go on (fail-fast)
+#   3. its steps: check out the code, configure with cmake and the build type of the
+#      matrix, build, and run ctest with --output-on-failure
+#   4. a job `sanitizers` on ubuntu-24.04: the same steps, but cmake gets
+#      -DCMAKE_CXX_FLAGS with -fsanitize=address,undefined
+#   5. a job that hangs costs money: both have timeout-minutes, 30 at most
+#   6. the workflow only has to read the code: permissions, contents: read
+#   7. a new push to the same branch cancels the run that is out of date
+#      (concurrency, with cancel-in-progress). The group contains the branch,
+#      otherwise the branches would cancel each other: github.ref
+#
+# Check it:  ./cppling check ci_matrix
+# Stuck?     ./cppling hint ci_matrix
+
+name: CI
+
+on: push
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@master
+      - run: cmake -S . -B build
+      - run: cmake --build build
+-- exercises/33_delivery/02_ci_matrix/ci_matrix_test.cpp --
+#include "yaml_lite.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
+#include <regex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+Yaml workflow() { return YamlReader::file("ci.yml"); }
+
+std::set<std::string> texts(const Yaml& y) {
+    std::set<std::string> out;
+    if (y.kind == Yaml::Kind::Text && !y.text.empty()) out.insert(y.text);
+    for (auto& i : y.list) out.insert(i.text);
+    for (auto& [k, _] : y.map) out.insert(k);
+    return out;
+}
+
+// All commands of a job in one text, with a line for each.
+std::string commands(const Yaml& job) {
+    std::string out;
+    for (auto& s : job["steps"].list) out += s["run"].text + "\n";
+    return std::regex_replace(out, std::regex(R"(\\\n\s*)"), " ");
+}
+
+std::size_t position(const Yaml& job, const std::string& pattern) {
+    std::smatch m;
+    const std::string all = commands(job);
+    return std::regex_search(all, m, std::regex(pattern)) ? static_cast<std::size_t>(m.position()) : std::string::npos;
+}
+
+void check_steps(const Yaml& job) {
+    const auto& steps = job["steps"].list;
+    REQUIRE_MESSAGE(!steps.empty(), "the job has no steps");
+    const auto checkout = std::ranges::find_if(steps, [](auto& s) { return s["uses"].text.starts_with("actions/checkout@"); });
+    REQUIRE_MESSAGE(checkout != steps.end(), "the machine is empty at first: it needs actions/checkout");
+    const auto first_run = std::ranges::find_if(steps, [](auto& s) { return static_cast<bool>(s["run"]); });
+    CHECK_MESSAGE(checkout < first_run, "check out the code before the first command");
+    const auto configure = position(job, R"(cmake\s+(?!--build)[^\n]*-B)"), build = position(job, R"(cmake\s+--build)"),
+               test = position(job, R"(ctest\b[^\n]*--output-on-failure)");
+    CHECK_MESSAGE(configure != std::string::npos, "a step has to configure: cmake -S . -B ...");
+    CHECK_MESSAGE(build != std::string::npos, "a step has to build: cmake --build ...");
+    CHECK_MESSAGE(test != std::string::npos, "a step has to run ctest with --output-on-failure, otherwise the log doesn't say why a test failed");
+    CHECK_MESSAGE((configure < build && build < test), "the order is: configure, build, test");
+}
+
+}  // namespace
+
+TEST_CASE("the file is correct YAML") {
+    std::string error;
+    try {
+        (void)workflow();
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    CHECK_MESSAGE(error.empty(), error);
+}
+
+TEST_CASE("1. it runs for pull requests, and for pushes to main") {
+    const auto w = workflow();
+    const auto events = texts(w["on"]);
+    CHECK_MESSAGE(events.contains("pull_request"), "`on` has no pull_request");
+    REQUIRE_MESSAGE(events.contains("push"), "`on` has no push");
+    CHECK_MESSAGE((texts(w["on"]["push"]["branches"]) == std::set<std::string>{"main"}), "push should have `branches` with only main");
+}
+
+TEST_CASE("2. the matrix has every combination") {
+    const auto w = workflow();
+    const auto& job = w["jobs"]["test"];
+    const auto& matrix = job["strategy"]["matrix"];
+    CHECK_MESSAGE((texts(matrix["os"]) == std::set<std::string>{"ubuntu-24.04", "macos-15"}), "matrix.os should be ubuntu-24.04 and macos-15");
+    CHECK_MESSAGE((texts(matrix["build_type"]) == std::set<std::string>{"Debug", "Release"}), "matrix.build_type should be Debug and Release");
+    CHECK_MESSAGE(std::regex_match(job["runs-on"].text, std::regex(R"(\$\{\{\s*matrix\.os\s*\}\})")), "runs-on is \"", job["runs-on"].text,
+                  "\", so the matrix has no influence on the system");
+    CHECK_MESSAGE(job["strategy"]["fail-fast"].text == "false", "by default the first failure cancels all others");
+}
+
+TEST_CASE("3. the job test does its work") {
+    const auto w = workflow();
+    check_steps(w["jobs"]["test"]);
+    CHECK_MESSAGE(position(w["jobs"]["test"], R"(-DCMAKE_BUILD_TYPE=["']?\$\{\{\s*matrix\.build_type\s*\}\})") != std::string::npos,
+                  "cmake has to get the build type of the matrix, or the same thing is built twice");
+}
+
+TEST_CASE("4. the job sanitizers") {
+    const auto w = workflow();
+    const auto& job = w["jobs"]["sanitizers"];
+    REQUIRE_MESSAGE(static_cast<bool>(job), "there is no job with the name sanitizers");
+    CHECK(job["runs-on"].text == "ubuntu-24.04");
+    check_steps(job);
+    CHECK_MESSAGE(position(job, R"(-DCMAKE_CXX_FLAGS=[^\n]*-fsanitize=(address,undefined|undefined,address))") != std::string::npos,
+                  "the sanitizers aren't switched on for the compiler");
+}
+
+TEST_CASE("5. no job can hang for hours") {
+    const auto w = workflow();
+    REQUIRE(static_cast<bool>(w["jobs"]));
+    for (auto& [name, job] : w["jobs"].map) {
+        CAPTURE(name);
+        const int minutes = std::atoi(job["timeout-minutes"].text.c_str());
+        CHECK_MESSAGE((minutes >= 1 && minutes <= 30), "timeout-minutes should be 1 to 30. Without it, it's 6 hours");
+    }
+}
+
+TEST_CASE("6. the workflow may only read") {
+    const auto w = workflow();
+    const auto& p = w["permissions"];
+    REQUIRE_MESSAGE(static_cast<bool>(p), "there are no permissions at the top level");
+    CHECK(p["contents"].text == "read");
+    CHECK_MESSAGE(p.map.size() == 1, "nothing else is needed");
+}
+
+TEST_CASE("7. a new push cancels the old run of the same branch") {
+    const auto w = workflow();
+    const auto& c = w["concurrency"];
+    CHECK_MESSAGE(c["group"].text.find("github.ref") != std::string::npos, "the group has to contain the branch");
+    CHECK(c["cancel-in-progress"].text == "true");
+}
+
+TEST_CASE("every action has a fixed version") {
+    const auto w = workflow();
+    for (auto& [name, job] : w["jobs"].map)
+        for (auto& s : job["steps"].list) {
+            if (!s["uses"]) continue;
+            CAPTURE(s["uses"].text);
+            CHECK_MESSAGE(std::regex_search(s["uses"].text, std::regex("@(v[0-9]+[0-9.]*|[0-9a-f]{40})$")), "a branch such as master can change every day");
+        }
+}
+-- exercises/33_delivery/02_ci_matrix/yaml_lite.hpp --
+// A small reader for the part of YAML that workflow files use: maps, lists,
+// [inline, lists], texts, and blocks that begin with |. Not part of the task.
+#pragma once
+
+#include <cstddef>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Yaml {
+    enum class Kind { Missing, Text, List, Map } kind = Kind::Missing;
+    std::string text;
+    std::vector<Yaml> list;
+    std::vector<std::pair<std::string, Yaml>> map;
+
+    explicit operator bool() const { return kind != Kind::Missing; }
+    // A missing key gives an empty Yaml, so lookups can be chained.
+    const Yaml& operator[](const std::string& key) const {
+        static const Yaml missing;
+        for (auto& [k, v] : map)
+            if (k == key) return v;
+        return missing;
+    }
+};
+
+class YamlReader {
+public:
+    static Yaml file(const std::string& path) {
+        std::ifstream in(path);
+        if (!in) throw std::runtime_error("can't open " + path);
+        YamlReader r;
+        std::string line;
+        for (int n = 1; std::getline(in, line); ++n) r.lines_.push_back({0, line, n});
+        for (auto& l : r.lines_) {
+            while (!l.text.empty() && (l.text.back() == ' ' || l.text.back() == '\r')) l.text.pop_back();
+            const auto indent = l.text.find_first_not_of(' ');
+            l.blank = indent == std::string::npos || l.text[indent] == '#';
+            l.indent = l.blank ? 0 : indent;
+            if (!l.blank && l.text[indent] == '\t') fail(l, "use spaces, YAML doesn't allow tabs here");
+        }
+        r.skip();
+        if (r.at_ == r.lines_.size()) return {};
+        Yaml y = r.node(r.lines_[r.at_].indent);
+        r.skip();
+        if (r.at_ < r.lines_.size()) fail(r.lines_[r.at_], "the indentation doesn't fit to the lines above");
+        return y;
+    }
+
+private:
+    struct Line {
+        std::size_t indent;
+        std::string text;
+        int number;
+        bool blank = false;
+    };
+
+    [[noreturn]] static void fail(const Line& l, const std::string& why) {
+        throw std::runtime_error("line " + std::to_string(l.number) + ": " + why + ": " + l.text);
+    }
+    void skip() {
+        while (at_ < lines_.size() && lines_[at_].blank) ++at_;
+    }
+    static std::string strip(std::string s) {
+        // Cuts off a comment, but not inside of quotes.
+        char quote = 0;
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            if (quote) quote = s[i] == quote ? 0 : quote;
+            else if (s[i] == '"' || s[i] == '\'') quote = s[i];
+            else if (s[i] == '#' && (i == 0 || s[i - 1] == ' ')) { s.resize(i); break; }
+        }
+        const auto b = s.find_first_not_of(' ');
+        if (b == std::string::npos) return "";
+        return s.substr(b, s.find_last_not_of(' ') - b + 1);
+    }
+    static std::string unquote(const std::string& s) {
+        if (s.size() >= 2 && (s[0] == '"' || s[0] == '\'') && s.back() == s[0]) return s.substr(1, s.size() - 2);
+        return s;
+    }
+    static std::size_t colon(const std::string& s) {
+        char quote = 0;
+        for (std::size_t i = 0; i < s.size(); ++i) {
+            if (quote) quote = s[i] == quote ? 0 : quote;
+            else if ((s[i] == '"' || s[i] == '\'') && i == 0) quote = s[i];
+            else if (s[i] == ':' && (i + 1 == s.size() || s[i + 1] == ' ')) return i;
+        }
+        return std::string::npos;
+    }
+    static Yaml scalar(const std::string& s) {
+        Yaml y;
+        if (s.size() >= 2 && s[0] == '[' && s.back() == ']') {
+            y.kind = Yaml::Kind::List;
+            std::string item;
+            for (char c : s.substr(1, s.size() - 2) + ",") {
+                if (c != ',') { item += c; continue; }
+                if (!strip(item).empty()) y.list.push_back(scalar(strip(item)));
+                item.clear();
+            }
+            return y;
+        }
+        y.kind = Yaml::Kind::Text;
+        y.text = unquote(s);
+        return y;
+    }
+
+    Yaml value(const std::string& rest, std::size_t parent, bool in_map) {
+        if (rest.starts_with("|") || rest.starts_with(">")) {
+            Yaml y;
+            y.kind = Yaml::Kind::Text;
+            while (at_ < lines_.size()) {
+                auto& t = lines_[at_].text;
+                const auto i = t.find_first_not_of(' ');
+                if (i != std::string::npos && i <= parent) break;
+                y.text += (i == std::string::npos ? "" : t.substr(i)) + "\n";
+                ++at_;
+            }
+            return y;
+        }
+        if (!rest.empty()) return scalar(rest);
+        skip();
+        if (at_ < lines_.size()) {
+            auto& l = lines_[at_];
+            const bool list = l.text[l.indent] == '-';
+            if (l.indent > parent || (in_map && list && l.indent == parent)) return node(l.indent);
+        }
+        return scalar("");
+    }
+
+    Yaml node(std::size_t indent) {
+        Yaml y;
+        for (skip(); at_ < lines_.size() && lines_[at_].indent == indent; skip()) {
+            Line l = lines_[at_];
+            const std::string body = l.text.substr(indent);
+            if (body == "-" || body.starts_with("- ")) {
+                if (y.kind == Yaml::Kind::Map) break;
+                y.kind = Yaml::Kind::List;
+                const std::string rest = strip(body.substr(1));
+                if (colon(rest) != std::string::npos && rest[0] != '[') {
+                    // "- name: x" starts a map. Pretend that the dash is a space.
+                    lines_[at_].text[indent] = ' ';
+                    lines_[at_].indent = lines_[at_].text.find_first_not_of(' ');
+                    y.list.push_back(node(lines_[at_].indent));
+                } else {
+                    ++at_;
+                    y.list.push_back(value(rest, indent, false));
+                }
+                continue;
+            }
+            if (y.kind == Yaml::Kind::List) break;
+            y.kind = Yaml::Kind::Map;
+            const auto c = colon(body);
+            if (c == std::string::npos) fail(l, "expected \"key: value\"");
+            const std::string key = unquote(strip(body.substr(0, c)));
+            if (y[key]) fail(l, "the key \"" + key + "\" is there twice");
+            ++at_;
+            y.map.emplace_back(key, value(strip(body.substr(c + 1)), indent, true));
+        }
+        skip();
+        if (at_ < lines_.size() && lines_[at_].indent > indent) fail(lines_[at_], "this line is indented too far");
+        return y;
+    }
+
+    std::vector<Line> lines_;
+    std::size_t at_ = 0;
+};
+-- exercises/33_delivery/03_semver_changelog/semver_changelog.hpp --
+// semver_changelog: What does 2.0.0 promise?
+//
+// A version number is a promise to everybody who uses your library. SEMANTIC
+// VERSIONING gives each part a meaning: MAJOR.MINOR.PATCH
+//
+//     1.4.2 -> 1.4.3   a bug is fixed, update without fear
+//     1.4.2 -> 1.5.0   something new, the old things still work
+//     1.4.2 -> 2.0.0   something you use may be gone: read before you update
+//
+// A version can have a pre-release: 2.0.0-rc.1 comes BEFORE 2.0.0.
+//
+// If the commit messages follow a simple form ("Conventional Commits"), a program
+// can choose the next number, and write the changelog too:
+//
+//     fix: don't crash on empty files
+//     feat(parser): read hexadecimal numbers
+//     feat!: remove the function open_file          the "!" means: breaking change
+//
+// YOUR TASK: three functions.
+//   parse(text)     strict: three numbers without leading zeros, perhaps "-" and a
+//                   pre-release: parts separated by dots, each one made of letters,
+//                   digits and "-", not empty. A part of digits only has no leading
+//                   zero. Everything else is std::nullopt
+//   operator<=>     major, minor, patch as numbers. Without a pre-release is greater
+//                   than with one. Pre-releases are compared part by part: numbers
+//                   as numbers, texts by their bytes, a number is less than a text,
+//                   and if all are the same, more parts are greater
+//   release(v, commits)   the next version and its changelog
+//                   breaking -> major, feat -> minor, fix or perf -> patch. The
+//                   strongest one wins. Nothing of it: std::nullopt, no release.
+//                   As long as major is 0, breaking changes only raise minor. The
+//                   next version of a pre-release is the same version without it
+//     The text has the sections in this order; empty ones are left out:
+//         ## 1.5.0
+//
+//         ### Breaking changes
+//         - remove the function open_file
+//
+//         ### Features
+//         - parser: read hexadecimal numbers
+//
+//         ### Fixes
+//         - don't crash on empty files
+//     perf belongs to the fixes. A breaking commit is only in the first section.
+//     Other types (docs, chore, ...) appear only if they are breaking. Commits
+//     without this form are ignored. There is a line break after each line, and no
+//     empty line at the end
+//
+// Check it:  ./cppling check semver_changelog
+// Stuck?     ./cppling hint semver_changelog
+
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <optional>
+#include <regex>
+#include <string>
+#include <vector>
+
+struct Version {
+    long major = 0, minor = 0, patch = 0;
+    std::vector<std::string> pre;  // {"rc", "1"}
+
+    std::string text() const {
+        std::string s = std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch);
+        for (std::size_t i = 0; i < pre.size(); ++i) s += (i ? "." : "-") + pre[i];
+        return s;
+    }
+};
+
+inline std::optional<Version> parse(const std::string& text) {
+    // TODO
+    return std::nullopt;
+}
+
+inline std::strong_ordering operator<=>(const Version& a, const Version& b) {
+    // TODO
+    return a.major <=> b.major;
+}
+inline bool operator==(const Version& a, const Version& b) { return (a <=> b) == 0; }
+
+struct Release {
+    Version version;
+    std::string changelog;
+};
+
+inline std::optional<Release> release(const Version& current, const std::vector<std::string>& commits) {
+    // TODO
+    return std::nullopt;
+}
+-- exercises/33_delivery/03_semver_changelog/semver_changelog_test.cpp --
+#include "semver_changelog.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+static std::string round_trip(const std::string& s) {
+    auto v = parse(s);
+    return v ? v->text() : "not a version";
+}
+static std::string next(const std::string& v, const std::vector<std::string>& commits) {
+    auto p = parse(v);
+    REQUIRE_MESSAGE(p.has_value(), "parse has to work first");
+    auto r = release(*p, commits);
+    return r ? r->version.text() : "no release";
+}
+
+TEST_CASE("good versions") {
+    for (std::string v : {"0.0.0", "1.2.3", "10.20.30", "1.0.0-rc.1", "1.0.0-alpha", "1.0.0-x-y.0.z9", "1.0.0--"}) CHECK(round_trip(v) == v);
+}
+
+TEST_CASE("bad versions") {
+    for (std::string v : {"", "1", "1.2", "1.2.3.4", "v1.2.3", "01.2.3", "1.02.3", "1.2.3 ", "1.2.x", "-1.2.3", "1.2.3-", "1.2.3-a..b", "1.2.3-01",
+                          "1.2.3-a_b", "1.2.3-a.", "1,2,3"}) {
+        CAPTURE(v);
+        CHECK(round_trip(v) == "not a version");
+    }
+}
+
+TEST_CASE("each version is less than all that follow") {
+    const std::vector<std::string> sorted{"0.9.10", "1.0.0-1",         "1.0.0-2",       "1.0.0-10",    "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",
+                                          "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",       "1.0.2",         "1.0.10",
+                                          "1.2.0",      "1.10.0",       "2.0.0-rc",      "2.0.0"};
+    for (std::size_t i = 0; i < sorted.size(); ++i)
+        for (std::size_t j = 0; j < sorted.size(); ++j) {
+            auto a = parse(sorted[i]), b = parse(sorted[j]);
+            REQUIRE(a.has_value());
+            REQUIRE(b.has_value());
+            CAPTURE(sorted[i]);
+            CAPTURE(sorted[j]);
+            CHECK((*a < *b) == (i < j));
+            CHECK((*a == *b) == (i == j));
+        }
+}
+
+TEST_CASE("the strongest change decides") {
+    CHECK(next("1.4.2", {"fix: a"}) == "1.4.3");
+    CHECK(next("1.4.2", {"perf: a"}) == "1.4.3");
+    CHECK(next("1.4.2", {"fix: a", "feat: b", "docs: c"}) == "1.5.0");
+    CHECK(next("1.4.2", {"feat: b", "fix(io)!: a"}) == "2.0.0");
+    CHECK_MESSAGE(next("1.4.2", {"chore!: needs C++23 now"}) == "2.0.0", "every type can be breaking");
+}
+
+TEST_CASE("before 1.0.0 nothing is promised yet") {
+    CHECK(next("0.4.2", {"feat!: new names"}) == "0.5.0");
+    CHECK(next("0.4.2", {"feat: a"}) == "0.5.0");
+    CHECK(next("0.4.2", {"fix: a"}) == "0.4.3");
+}
+
+TEST_CASE("a pre-release becomes the real release") {
+    CHECK(next("2.0.0-rc.3", {"fix: a"}) == "2.0.0");
+    CHECK(next("2.0.0-rc.3", {"feat!: a"}) == "2.0.0");
+    CHECK(next("2.0.0-rc.3", {"docs: a"}) == "no release");
+}
+
+TEST_CASE("without a relevant commit there is no release") {
+    CHECK(next("1.0.0", {}) == "no release");
+    CHECK(next("1.0.0", {"docs: a", "chore(ci): b", "Fixed stuff", "feature: x", "feat:no space", "feat : x", "feat: "}) == "no release");
+}
+
+TEST_CASE("the changelog") {
+    auto v = parse("1.4.2");
+    REQUIRE(v.has_value());
+    auto r = release(*v, {"feat(parser): read hexadecimal numbers", "docs: typing mistake", "fix: don't crash: ever", "feat!: remove open_file",
+                          "perf(io): read in blocks", "feat: write JSON"});
+    REQUIRE(r.has_value());
+    CHECK(r->changelog ==
+          "## 2.0.0\n\n"
+          "### Breaking changes\n- remove open_file\n\n"
+          "### Features\n- parser: read hexadecimal numbers\n- write JSON\n\n"
+          "### Fixes\n- don't crash: ever\n- io: read in blocks\n");
+    r = release(*v, {"fix: a"});
+    REQUIRE(r.has_value());
+    CHECK(r->changelog == "## 1.4.3\n\n### Fixes\n- a\n");
+}
+-- exercises/33_delivery/04_hardening_flags/CMakeLists.txt --
+# Not part of the task. It links `hardening` and looks at the result.
+cmake_minimum_required(VERSION 3.25)
+project(hardening_demo LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(Hardening.cmake)
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE hardening)
+
+add_executable(other other.cpp)  # doesn't use hardening
+
+# What do the settings mean for a release build and for a debug build? The project
+# is configured a second time by the tests, as Debug.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/flags.txt" CONTENT
+"compile $<JOIN:$<TARGET_PROPERTY:app,COMPILE_OPTIONS>, >
+define $<JOIN:$<TARGET_PROPERTY:app,COMPILE_DEFINITIONS>, >
+link $<JOIN:$<TARGET_PROPERTY:app,LINK_OPTIONS>, >
+")
+
+enable_testing()
+add_test(NAME the_program_is_hardened COMMAND app)
+add_test(NAME other_targets_are_not_affected COMMAND other)
+add_test(NAME the_settings_are_complete
+         COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_BINARY_DIR} -DSYSTEM=${CMAKE_SYSTEM_NAME} -DTYPE=${CMAKE_BUILD_TYPE}
+                 -P ${CMAKE_SOURCE_DIR}/check_flags.cmake)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_test(NAME configure_as_debug COMMAND ${CMAKE_COMMAND} -S ${CMAKE_SOURCE_DIR} -B ${CMAKE_BINARY_DIR}/debug
+             -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
+    add_test(NAME a_debug_build_has_no_fortify
+             COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_BINARY_DIR}/debug -DSYSTEM=${CMAKE_SYSTEM_NAME} -DTYPE=Debug
+                     -P ${CMAKE_SOURCE_DIR}/check_flags.cmake)
+    set_tests_properties(a_debug_build_has_no_fortify PROPERTIES DEPENDS configure_as_debug)
+endif()
+-- exercises/33_delivery/04_hardening_flags/Hardening.cmake --
+# hardening_flags: Seat belts from the compiler
+#
+# Even good teams make mistakes with memory. Compilers can add seat belts to the
+# finished program: they turn many attacks into a simple crash, and cost only a
+# few percent of speed. Linux distributions build everything this way:
+#
+#   -fstack-protector-strong   a secret value guards the return address
+#   -D_FORTIFY_SOURCE=3        memcpy & co. check the size of the target, where the
+#                              compiler knows it. Works only with optimisation
+#   -D_GLIBCXX_ASSERTIONS      v[7] of a vector with 3 elements stops the program
+#                              (GCC's library). For Clang's library it is
+#                              -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST
+#   -Wformat -Wformat-security printf(text_of_the_user) becomes a warning
+#
+# The second subject is REPRODUCIBLE BUILDS: the same source gives the same bytes,
+# on every computer. Then anybody can check that a program really comes from its
+# source. One enemy is __FILE__, which contains the folder of the person who built
+# it: /home/ada/secret-project/main.cpp. The compiler can replace a prefix:
+#
+#     -ffile-prefix-map=<old>=<new>
+#
+# In CMake such settings live in an INTERFACE library. It has no source files, only
+# demands on everybody who links it:
+#
+#     add_library(warnings INTERFACE)
+#     target_compile_options(warnings INTERFACE -Wall)
+#     target_link_libraries(app PRIVATE warnings)      # now app has -Wall
+#
+# YOUR TASK: fill the INTERFACE library `hardening`. CMakeLists.txt links it.
+#   1. the four groups of flags above. Some systems define _FORTIFY_SOURCE already,
+#      so put -U_FORTIFY_SOURCE directly before the new definition
+#   2. _FORTIFY_SOURCE only if the build isn't Debug: without optimisation it only
+#      gives warnings. Use a generator expression: $<$<NOT:$<CONFIG:Debug>>:...>
+#   3. __FILE__ doesn't contain the source folder any more: "./main.cpp", or
+#      "main.cpp"
+#   4. on Linux, the linker options -Wl,-z,relro and -Wl,-z,now: the table with the
+#      addresses of library functions becomes read-only
+#   5. nothing global: no add_compile_options, no CMAKE_CXX_FLAGS. Other targets
+#      must not be affected
+#
+# Check it:  ./cppling check hardening_flags
+# Stuck?     ./cppling hint hardening_flags
+
+add_library(hardening INTERFACE)
+-- exercises/33_delivery/04_hardening_flags/check_flags.cmake --
+# Not part of the task. Reads the final settings of the target `app`.
+file(READ "${DIR}/flags.txt" flags)
+set(problems "")
+
+function(need text why)
+    string(FIND "${flags}" "${text}" at)
+    if(at EQUAL -1)
+        set(problems "${problems}\n  - ${why}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+need("-fstack-protector-strong" "the stack protector is missing")
+need("-Wformat-security" "the warning about dangerous printf calls is missing")
+need("_GLIBCXX_ASSERTIONS" "the assertions of GCC's library are missing")
+need("_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST" "the hardening mode of Clang's library is missing")
+need("-ffile-prefix-map=" "the source folder is still part of the program")
+
+string(REGEX MATCH "_FORTIFY_SOURCE=3" fortify "${flags}")
+if(TYPE STREQUAL "Debug")
+    if(fortify)
+        string(APPEND problems "\n  - _FORTIFY_SOURCE is set in a Debug build, where nothing is optimised")
+    endif()
+else()
+    if(NOT fortify)
+        string(APPEND problems "\n  - _FORTIFY_SOURCE=3 is missing in a ${TYPE} build")
+    elseif(NOT flags MATCHES "-U_FORTIFY_SOURCE[ ]+-D_FORTIFY_SOURCE=3")
+        string(APPEND problems "\n  - put -U_FORTIFY_SOURCE directly before -D_FORTIFY_SOURCE=3")
+    endif()
+endif()
+
+if(SYSTEM STREQUAL "Linux")
+    need("-Wl,-z,relro" "the linker option relro is missing")
+    need("-Wl,-z,now" "the linker option now is missing")
+endif()
+
+if(problems)
+    message(FATAL_ERROR "The settings of a ${TYPE} build are not complete:${problems}\n\nThis is what CMake uses:\n${flags}")
+endif()
+-- exercises/33_delivery/04_hardening_flags/main.cpp --
+// Not part of the task. Asks the compiler which settings it was given.
+#include <iostream>
+#include <string_view>
+#include <vector>  // a header of the library, so that its macros are known
+
+int main() {
+    int problems = 0;
+    auto check = [&](bool ok, std::string_view text) {
+        if (!ok) std::cout << "  - " << text << '\n';
+        problems += !ok;
+    };
+
+    const std::string_view file = __FILE__;
+    check(!file.starts_with('/'), "__FILE__ shows where it was built: " __FILE__);
+
+#if defined(__SSP_STRONG__) || defined(__SSP_ALL__)
+    check(true, "");
+#else
+    check(false, "the stack protector is off");
+#endif
+
+#if defined(_GLIBCXX_ASSERTIONS) || defined(_LIBCPP_HARDENING_MODE)
+    check(true, "");
+#else
+    check(false, "v[7] of a vector with 3 elements isn't noticed");
+#endif
+
+    if (problems) std::cout << problems << " seat belts are missing\n";
+    return problems ? 1 : 0;
+}
+-- exercises/33_delivery/04_hardening_flags/other.cpp --
+// Not part of the task. This target doesn't link `hardening`, so it must not get
+// any of the settings.
+#include <iostream>
+
+int main() {
+#if defined(_GLIBCXX_ASSERTIONS)
+    std::cout << "  - this target didn't ask for hardening, but it got it: don't use global settings\n";
+    return 1;
+#else
+    return 0;
+#endif
+}
+-- exercises/33_delivery/05_feature_rollout/feature_rollout.hpp --
+// feature_rollout: Delivered is not released
+//
+// A new version goes to all servers, but the new feature in it is still off. A
+// FEATURE FLAG decides while the program runs who sees it: first your own team, then
+// 1 % of the users, then 10 %, then everybody. If something breaks, you switch the
+// flag off. That takes seconds, a new deployment takes minutes.
+//
+// How do you choose 10 % of the users? Not with a random number: then the feature
+// would come and go with each click. Instead calculate a HASH of the user, which is
+// always the same:
+//
+//     bucket = hash("new-cart" + "/" + "ada") % 100        0 ... 99
+//     on     = bucket < percent
+//
+//     percent = 10   |##........|      going from 10 to 20 only adds users,
+//     percent = 20   |####......|      nobody loses the feature
+//
+// The name of the flag is part of the hash. Otherwise the same unlucky 10 % would
+// get every experiment first.
+//
+// The hash has to give the same result on every server, today and in ten years.
+// std::hash doesn't promise that. FNV-1a is a simple one that does:
+//
+//     h = 14695981039346656037      (64 bits, unsigned)
+//     for each byte b:   h = (h xor b) * 1099511628211
+//
+// YOUR TASK:
+//   fnv1a(text), bucket(flag, user)   as above
+//   Flags::enabled(flag, user), the first rule that fits decides:
+//     - an unknown flag is off
+//     - killed: off for everybody, even for the lists below
+//     - the user is in `deny`: off
+//     - the user is in `allow`: on
+//     - `countries` isn't empty, and the user's country isn't in it: off
+//     - otherwise the percentage
+//   Flags::update(flags)   replaces all flags at once. enabled is called by many
+//     threads meanwhile, and must see either the old or the new state, never a
+//     mix. A flag with a percentage outside of 0 to 100 throws
+//     std::invalid_argument, and then nothing changes
+//
+// Check it:  ./cppling check feature_rollout
+// Stuck?     ./cppling hint feature_rollout
+
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+struct User {
+    std::string id;
+    std::string country;
+};
+
+struct Flag {
+    int percent = 0;
+    bool killed = false;
+    std::set<std::string> allow = {}, deny = {};  // ids of users
+    std::set<std::string> countries = {};
+};
+
+using FlagMap = std::map<std::string, Flag>;
+
+inline std::uint64_t fnv1a(std::string_view text) {
+    // TODO
+    return 0;
+}
+
+inline int bucket(std::string_view flag, std::string_view user) {
+    // TODO
+    return 0;
+}
+
+class Flags {
+public:
+    void update(FlagMap flags) {
+        // TODO
+    }
+
+    bool enabled(const std::string& flag, const User& user) const {
+        // TODO
+        return false;
+    }
+
+private:
+    // TODO
+};
+-- exercises/33_delivery/05_feature_rollout/feature_rollout_test.cpp --
+#include "feature_rollout.hpp"
+
+#include <doctest/doctest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+static User user(int i) { return {"user-" + std::to_string(i), "DE"}; }
+
+TEST_CASE("the hash is the real FNV-1a") {
+    CHECK(fnv1a("") == 14695981039346656037ULL);
+    CHECK(fnv1a("a") == 0xaf63dc4c8601ec8cULL);
+    CHECK(fnv1a("foobar") == 0x85944171f73967e8ULL);
+    CHECK_MESSAGE(fnv1a("\xff") == 0xaf64724c8602eb6eULL, "a byte is 0 to 255, never negative");
+}
+
+TEST_CASE("buckets are spread evenly and depend on the flag") {
+    CHECK(bucket("new-cart", "ada") == static_cast<int>(fnv1a("new-cart/ada") % 100));
+    int below = 0, both = 0;
+    for (int i = 0; i < 10'000; ++i) {
+        const int b = bucket("a", user(i).id);
+        REQUIRE((b >= 0 && b < 100));
+        below += b < 10;
+        both += b < 10 && bucket("b", user(i).id) < 10;
+    }
+    CAPTURE(below);
+    CHECK((below > 850 && below < 1150));
+    CAPTURE(both);
+    CHECK_MESSAGE(both < 200, "two flags should choose different users");
+}
+
+TEST_CASE("the percentage") {
+    Flags f;
+    f.update({{"none", {.percent = 0}}, {"all", {.percent = 100}}, {"some", {.percent = 30}}});
+    int n = 0;
+    for (int i = 0; i < 2000; ++i) {
+        CHECK_FALSE(f.enabled("none", user(i)));
+        CHECK(f.enabled("all", user(i)));
+        CHECK(f.enabled("some", user(i)) == (bucket("some", user(i).id) < 30));
+        n += f.enabled("some", user(i));
+    }
+    CHECK((n > 480 && n < 720));
+    CHECK_FALSE_MESSAGE(f.enabled("unknown", user(1)), "an unknown flag is off");
+}
+
+TEST_CASE("nobody loses a feature when the percentage grows") {
+    Flags f;
+    std::vector<bool> had(1000);
+    for (int percent : {1, 10, 50, 100}) {
+        f.update({{"x", {.percent = percent}}});
+        for (int i = 0; i < 1000; ++i) {
+            const bool now = f.enabled("x", user(i));
+            CHECK((now || !had[static_cast<std::size_t>(i)]));
+            had[static_cast<std::size_t>(i)] = now;
+        }
+    }
+}
+
+TEST_CASE("the first rule that fits decides") {
+    Flags f;
+    f.update({{"x", {.percent = 0, .allow = {"ada", "bob"}, .deny = {"bob"}, .countries = {"FR"}}},
+              {"eu", {.percent = 100, .deny = {"eve"}, .countries = {"DE", "FR"}}},
+              {"dead", {.percent = 100, .killed = true, .allow = {"ada"}}}});
+    CHECK_MESSAGE(f.enabled("x", {"ada", "US"}), "allow comes before the country and the percentage");
+    CHECK_FALSE_MESSAGE(f.enabled("x", {"bob", "FR"}), "deny comes before allow");
+    CHECK_FALSE(f.enabled("x", {"cat", "FR"}));
+    CHECK(f.enabled("eu", {"cat", "DE"}));
+    CHECK_FALSE(f.enabled("eu", {"cat", "US"}));
+    CHECK_FALSE(f.enabled("eu", {"cat", ""}));
+    CHECK_FALSE(f.enabled("eu", {"eve", "DE"}));
+    CHECK_FALSE_MESSAGE(f.enabled("dead", {"ada", "DE"}), "the kill switch is stronger than everything");
+}
+
+TEST_CASE("a bad update changes nothing") {
+    Flags f;
+    f.update({{"x", {.percent = 100}}});
+    CHECK_THROWS_AS(f.update({{"a", {.percent = 5}}, {"x", {.percent = 101}}}), std::invalid_argument);
+    CHECK_THROWS_AS(f.update({{"x", {.percent = -1}}}), std::invalid_argument);
+    CHECK(f.enabled("x", user(1)));
+    f.update({});
+    CHECK_FALSE_MESSAGE(f.enabled("x", user(1)), "an update replaces all flags");
+}
+
+TEST_CASE("updates while others are asking") {
+    Flags f;
+    std::atomic<bool> stop = false;
+    std::atomic<int> wrong = 0;
+    std::vector<std::thread> readers;
+    f.update({{"x", {.percent = 100}}});
+    for (int i = 0; i < 3; ++i)
+        readers.emplace_back([&] {
+            while (!stop)
+                if (!f.enabled("x", {"ada", "DE"})) ++wrong;
+        });
+    for (int i = 0; i < 300; ++i)
+        f.update({{"x", {.percent = i % 2 ? 100 : 0, .allow = i % 2 ? std::set<std::string>{} : std::set<std::string>{"ada"}}}});
+    stop = true;
+    for (auto& t : readers) t.join();
+    CHECK_MESSAGE(wrong == 0, "in both states the flag is on for ada");
+}
+-- exercises/33_delivery/06_canary_gate/canary_gate.hpp --
+// The code under test. Don't change it: the tests are your task.
+#pragma once
+
+struct Group {
+    long requests = 0;
+    long errors = 0;
+    double p99_ms = 0;  // 99 % of the requests were faster than this
+};
+
+enum class Verdict { Wait, Promote, RollBack };
+
+// Compares the canary with the servers that still run the old version.
+//   - fewer than 100 requests on the canary: Wait, there isn't enough data. But 10
+//     errors or more are a clear sign: RollBack, however few requests there are
+//   - the error rate of the canary is more than 1 percentage point above the old
+//     one: RollBack. Exactly 1 point is still fine
+//   - its p99 is more than 1.5 times the old one: RollBack. But a p99 of up to
+//     20 ms is always fast enough
+//   - otherwise: Promote
+inline Verdict judge(const Group& old_version, const Group& canary) {
+    if (canary.requests < 100) {
+        if (canary.errors >= 10) return Verdict::RollBack;
+        return Verdict::Wait;
+    }
+    // a/b - c/d > 1/100, without division: no rounding, and no division by zero
+    const long old_requests = old_version.requests > 0 ? old_version.requests : 1;
+    const long difference = canary.errors * old_requests - old_version.errors * canary.requests;
+    if (difference * 100 > canary.requests * old_requests) return Verdict::RollBack;
+    if (canary.p99_ms > 20 && canary.p99_ms > old_version.p99_ms * 1.5) return Verdict::RollBack;
+    return Verdict::Promote;
+}
+-- exercises/33_delivery/06_canary_gate/canary_gate_test.cpp --
+// canary_gate: The bird in the mine
+//
+// Miners took a canary with them: if the bird fell silent, there was gas, and they
+// had time to leave. A CANARY RELEASE works like that. A few percent of the traffic
+// go to servers with the new version. A program compares both groups and decides:
+// go on, wait, or go back.
+//
+//     users --95%--> old version    0.2 % errors, p99 80 ms
+//           --5%---> canary         3.1 % errors, p99 85 ms    --> roll back!
+//
+// (BLUE/GREEN is the simpler cousin: two complete environments, and a switch that
+// sends all users to the other one, and back if needed.)
+//
+// This decision runs at night, without a human. A bug in it either stops good
+// releases or lets a broken one through to everybody. So it needs very good tests.
+//
+// YOUR TASK: read the rules in canary_gate.hpp, and write tests for `judge`. They
+// have to pass for the real code. Then cppling plants bugs into it, one after the
+// other, and your tests must catch each one. Useful questions:
+//   - what happens exactly AT a limit, and one step next to it?
+//   - are both groups looked at? Vary the old version, too
+//   - which rule wins if two of them apply?
+//
+//     CHECK((judge({.requests = 1000}, {.requests = 1000}) == Verdict::Promote));
+//
+// (The double parentheses are needed because doctest can't print a Verdict.)
+//
+// Check it:  ./cppling check canary_gate
+// Stuck?     ./cppling hint canary_gate
+
+#include "canary_gate.hpp"
+
+#include <doctest/doctest.h>
+
+TEST_CASE("a healthy canary is promoted") {
+    CHECK((judge({.requests = 10'000, .errors = 10, .p99_ms = 80}, {.requests = 500, .errors = 0, .p99_ms = 82}) == Verdict::Promote));
+}
+
+// TODO: more tests
+-- exercises/33_delivery/07_secret_redaction/secret_redaction.hpp --
+// secret_redaction: Bug hunt: the password in the log
+//
+// Nobody writes a password into a log on purpose. It happens by accident: somebody
+// logs a whole config, a URL, or an exception text. Logs are copied to many systems,
+// and many people can read them. If a secret was there once, it has to be replaced.
+//
+// Two protections work together:
+//
+//   1. A TYPE that can't be printed by accident. Only a function whose name catches
+//      the eye in a review hands out the value:
+//          Secret key("abc");
+//          log << key;              prints ***
+//          connect(key.reveal());
+//   2. A FILTER as the last net, which looks for patterns in the finished text:
+//          password=hunter2 user=ada   -->   password=*** user=ada
+//
+// YOUR TASK: both are here, and both have holes. Find them all.
+//   Secret
+//     - neither << nor std::format show the value or its LENGTH: always ***
+//     - it doesn't convert to std::string by itself
+//     - == compares two secrets in a time that doesn't depend on WHERE they differ.
+//       Otherwise an attacker can guess the value byte by byte with a stopwatch.
+//       `comparisons` counts the bytes for the tests: always the longer length
+//   redact(text)
+//     - the names password, passwd, secret, token and api_key, in upper or lower
+//       case, also as the end of a longer name (db_password), followed by = or :
+//       with or without spaces and with or without quotes around the name and
+//       around the value. The value ends at a space, comma, semicolon, & or }, or,
+//       if it begins with a quote, at the next quote. The quotes stay
+//     - "Authorization: Bearer abc" and "Basic abc" become "Authorization: Bearer
+//       ***" and "Basic ***"
+//     - in URLs only the password disappears: postgres://ada:***@db/shop
+//     - every appearance is replaced, not only the first
+//
+// Check it:  ./cppling check secret_redaction
+// Stuck?     ./cppling hint secret_redaction
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <ostream>
+#include <regex>
+#include <string>
+#include <utility>
+
+class Secret {
+public:
+    static inline std::size_t comparisons = 0;
+
+    Secret(std::string value) : value_(std::move(value)) {}
+
+    operator std::string() const { return value_; }
+    const std::string& reveal() const { return value_; }
+
+    friend bool operator==(const Secret& a, const Secret& b) {
+        if (a.value_.size() != b.value_.size()) return false;
+        for (std::size_t i = 0; i < a.value_.size(); ++i) {
+            ++comparisons;
+            if (a.value_[i] != b.value_[i]) return false;
+        }
+        return true;
+    }
+
+    friend std::ostream& operator<<(std::ostream& out, const Secret& s) { return out << std::string(s.value_.size(), '*'); }
+
+private:
+    std::string value_;
+};
+
+template <>
+struct std::formatter<Secret> : std::formatter<std::string> {
+    auto format(const Secret& s, std::format_context& ctx) const { return std::formatter<std::string>::format(s.reveal(), ctx); }
+};
+
+inline std::string redact(const std::string& text) {
+    static const std::regex names(R"((password|token)=(\S+))");
+    return std::regex_replace(text, names, "$1=***", std::regex_constants::format_first_only);
+}
+-- exercises/33_delivery/07_secret_redaction/secret_redaction_test.cpp --
+#include "secret_redaction.hpp"
+
+#include <doctest/doctest.h>
+
+#include <format>
+#include <sstream>
+#include <string>
+#include <type_traits>
+
+TEST_CASE("a Secret never shows itself") {
+    for (const char* value : {"", "x", "a very long secret"}) {
+        CAPTURE(value);
+        const Secret s{std::string(value)};
+        std::ostringstream out;
+        out << s;
+        CHECK_MESSAGE(out.str() == "***", "the length is a hint as well");
+        CHECK(std::format("{}", s) == "***");
+        CHECK(s.reveal() == value);
+    }
+}
+
+TEST_CASE("a Secret doesn't turn into a string, and a string not into a Secret") {
+    CHECK_MESSAGE((!std::is_convertible_v<Secret, std::string>), "std::string text = key; must not compile");
+    CHECK_MESSAGE((!std::is_convertible_v<std::string, Secret>), "make the constructor explicit, so that creating a Secret is a decision");
+}
+
+TEST_CASE("comparing takes the same time wherever the difference is") {
+    const Secret right(std::string("abcdefgh"));
+    auto steps = [&](std::string guess) {
+        Secret::comparisons = 0;
+        CHECK((right == Secret(guess)) == (guess == "abcdefgh"));
+        return Secret::comparisons;
+    };
+    CHECK(steps("abcdefgh") == 8);
+    CHECK_MESSAGE(steps("xbcdefgh") == 8, "a wrong first byte must not be quicker");
+    CHECK(steps("abcdefgx") == 8);
+    CHECK(steps("abc") == 8);
+    CHECK_MESSAGE(steps("abcdefghijkl") == 12, "the longer length counts");
+    CHECK(steps("") == 8);
+    CHECK_FALSE(Secret(std::string("a")) == Secret(std::string("a\0", 2)));
+}
+
+TEST_CASE("names with = are found") {
+    CHECK(redact("password=hunter2 user=ada") == "password=*** user=ada");
+    CHECK(redact("a passwd=1 secret=2 token=3 api_key=4 z") == "a passwd=*** secret=*** token=*** api_key=*** z");
+    CHECK(redact("password=1, password=2; password=3") == "password=***, password=***; password=***");
+    CHECK(redact("/login?token=abc&lang=de") == "/login?token=***&lang=de");
+}
+
+TEST_CASE("upper case and longer names") {
+    CHECK(redact("DB_PASSWORD=hunter2") == "DB_PASSWORD=***");
+    CHECK(redact("Access_Token = x9") == "Access_Token = ***");
+}
+
+TEST_CASE("JSON and YAML") {
+    CHECK(redact(R"({"password":"hun ter2","user":"ada"})") == R"({"password":"***","user":"ada"})");
+    CHECK(redact(R"({"token": 12345})") == R"({"token": ***})");
+    CHECK(redact("api_key: 'a b'") == "api_key: '***'");
+}
+
+TEST_CASE("HTTP headers") {
+    CHECK(redact("Authorization: Bearer eyJhbGciOi.x-y_z") == "Authorization: Bearer ***");
+    CHECK(redact("authorization: basic YWRhOng=, next") == "authorization: basic ***, next");
+}
+
+TEST_CASE("passwords in URLs") {
+    CHECK(redact("connect to postgres://ada:hunter2@db/shop now") == "connect to postgres://ada:***@db/shop now");
+    CHECK(redact("https://example.com:8080/a@b") == "https://example.com:8080/a@b");
+}
+
+TEST_CASE("harmless text stays as it is") {
+    for (std::string s : {"the password was changed", "tokens=5 were used", "user=ada", "secretary: Bob", "a bearer of news", ""}) CHECK(redact(s) == s);
+}
+-- exercises/33_delivery/08_crash_fingerprint/crash_fingerprint.hpp --
+// crash_fingerprint: Ten thousand crashes, three bugs
+//
+// When your program crashes on the computer of a customer, you want to know it. A
+// crash reporter (Sentry, Crashpad, Breakpad) sends the stack trace to your server:
+//
+//     #0 0x00007f3a1c2 in __GI_raise () from /lib/libc.so.6
+//     #1 0x00007f3a1d9 in std::__throw_out_of_range(char const*) ()
+//     #2 0x000055d01a4 in Cart::remove(int) (this=0x7ffc12, i=7) at src/cart.cpp:42
+//     #3 0x000055d0200 in main () at src/main.cpp:9
+//
+// After a release you get ten thousand of them. How many different bugs are that?
+// Reports with the same cause need the same FINGERPRINT. So leave out everything
+// that changes from one crash to the next (addresses, values, line numbers after an
+// unrelated edit), and the functions in which programs always end up when they die
+// (abort, raise, throw helpers).
+//
+// YOUR TASK:
+//   parse_frame(line)     the function of a line, or std::nullopt if the line isn't a
+//                         frame. The form is: spaces, #number, perhaps
+//                         "0x... in ", the name, " (", ... The name ends at the last
+//                         " (" that is followed by the arguments of the CALL. It is
+//                         the first " (" of the line that isn't inside of < > or ( )
+//   normalize(function)   without the parameter types and without template arguments:
+//                         "std::vector<int, A<int> >::at(unsigned long) const" is
+//                         "std::vector::at". operator<, operator<<, operator-> and
+//                         operator() keep their names
+//   fingerprint(trace)    the first 3 frames that tell us something, as
+//                         "Cart::remove|main". Not interesting: names that begin with
+//                         "__" or "std::__", and abort, raise, std::terminate,
+//                         std::rethrow_exception. "??" is not interesting either.
+//                         If nothing is left: "unknown"
+//   group(reports)        fingerprints with their number, the most frequent first, and
+//                         in alphabetical order if the numbers are equal
+//
+// Check it:  ./cppling check crash_fingerprint
+// Stuck?     ./cppling hint crash_fingerprint
+
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+inline std::optional<std::string> parse_frame(std::string_view line) {
+    // TODO
+    return std::nullopt;
+}
+
+inline std::string normalize(std::string_view function) {
+    // TODO
+    return std::string(function);
+}
+
+inline std::string fingerprint(const std::string& trace) {
+    // TODO
+    return "?";
+}
+
+inline std::vector<std::pair<std::string, int>> group(const std::vector<std::string>& reports) {
+    // TODO
+    return {};
+}
+-- exercises/33_delivery/08_crash_fingerprint/crash_fingerprint_test.cpp --
+#include "crash_fingerprint.hpp"
+
+#include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+static std::string frame(std::string_view line) { return parse_frame(line).value_or("(not a frame)"); }
+
+TEST_CASE("frames of a stack trace") {
+    CHECK(frame("#0 0x00007f3a1c2 in __GI_raise () from /lib/libc.so.6") == "__GI_raise");
+    CHECK(frame("#12  0x55d01a4 in Cart::remove(int) (this=0x7ffc12, i=7) at src/cart.cpp:42") == "Cart::remove(int)");
+    CHECK_MESSAGE(frame("  #3  main () at src/main.cpp:9") == "main", "the innermost frame often has no address");
+    CHECK(frame("#4 0x1 in ?? () from /lib/x.so") == "??");
+    CHECK(frame("#5 0x1 in f(char const*, std::map<int, int (*)(int)>) (a=0x0) at a.cpp:1") == "f(char const*, std::map<int, int (*)(int)>)");
+    CHECK(frame("#6 0x1 in Shop::name(int) const (this=0x1) at a.cpp:1") == "Shop::name(int) const");
+}
+
+TEST_CASE("other lines are not frames") {
+    for (const char* l : {"", "Program received signal SIGSEGV", "No symbol table (sorry)", "# comment (x)", "#x f ()", "#1", "#1 0x12 in f"}) {
+        CAPTURE(l);
+        CHECK(frame(l) == "(not a frame)");
+    }
+}
+
+TEST_CASE("names without parameters and template arguments") {
+    CHECK(normalize("main") == "main");
+    CHECK(normalize("Cart::remove(int)") == "Cart::remove");
+    CHECK(normalize("std::vector<int, A<int> >::at(unsigned long) const") == "std::vector::at");
+    CHECK(normalize("run<int (*)(char)>(std::function<void ()>)") == "run");
+    CHECK(normalize("(anonymous namespace)::load(char const*)") == "(anonymous namespace)::load");
+}
+
+TEST_CASE("operators keep their names") {
+    CHECK(normalize("operator<<(std::ostream&, Cart const&)") == "operator<<");
+    CHECK(normalize("Cart::operator<(Cart const&) const") == "Cart::operator<");
+    CHECK(normalize("Box<int>::operator->() const") == "Box::operator->");
+    CHECK(normalize("Less<int>::operator()(int, int) const") == "Less::operator()");
+    CHECK(normalize("operator<< <char>(int)") == "operator<<");
+}
+
+static const std::string crash =
+    "Program terminated with signal SIGABRT\n"
+    "#0 0x00007f3a1c2 in __GI_raise () from /lib/libc.so.6\n"
+    "#1 0x00007f3a1c9 in abort () from /lib/libc.so.6\n"
+    "#2 0x00007f3a1d9 in std::__throw_out_of_range(char const*) () from /lib/libstdc++.so\n"
+    "#3 0x000055d01a4 in std::vector<int, std::allocator<int> >::at(unsigned long) (this=0x7ffc12, n=7) at vector:9\n"
+    "#4 0x000055d01b4 in Cart::remove(int) (this=0x7ffc12, i=7) at src/cart.cpp:42\n"
+    "#5 0x000055d01c4 in ?? ()\n"
+    "#6 0x000055d01d4 in Shop::run() (this=0x1) at src/shop.cpp:5\n"
+    "#7 0x000055d0200 in main () at src/main.cpp:9\n";
+
+TEST_CASE("the first three interesting frames") {
+    CHECK(fingerprint(crash) == "std::vector::at|Cart::remove|Shop::run");
+    CHECK(fingerprint("#0 f () at a.cpp:1\n#1 0x1 in main () at a.cpp:2") == "f|main");
+    CHECK(fingerprint("#0 0x1 in ?? ()\n#1 0x1 in std::terminate() ()\n#2 0x1 in std::rethrow_exception(std::__exception_ptr::exception_ptr) ()\n") == "unknown");
+    CHECK(fingerprint("") == "unknown");
+    CHECK_MESSAGE(fingerprint("#0 0x1 in abort_order(int) (i=1)\n") == "abort_order", "only the exact name abort is boring");
+}
+
+TEST_CASE("another address or line is still the same bug") {
+    std::string other = crash;
+    for (auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{"0x000055d01b4", "0x0000abcd"}, {"i=7", "i=99"}, {"cart.cpp:42", "cart.cpp:57"}})
+        other.replace(other.find(from), from.size(), to);
+    CHECK(fingerprint(other) == fingerprint(crash));
+}
+
+TEST_CASE("groups, the biggest first") {
+    const std::string b = "#0 b () at x:1", a = "#0 a () at x:1", c = "#0 c () at x:1";
+    std::string out;
+    for (auto& [f, n] : group({b, c, a, c, "nonsense", b, c})) out += f + "=" + std::to_string(n) + " ";
+    CHECK(out == "c=3 b=2 a=1 unknown=1 ");
+    CHECK(group({}).empty());
+}
+-- exercises/33_delivery/09_checkpoint_release_pipeline/checkpoint_release_pipeline.hpp --
+// checkpoint_release_pipeline: Checkpoint: from a commit to all users
+//
+// Now you write the machine that delivers. A PIPELINE is a graph: each step says
+// which others have to be done before it ("needs"). What isn't connected could run
+// at the same time.
+//
+//          +--> test --------+
+//     build                  +--> package --> deploy
+//          +--> sanitizers --+
+//
+// Then the new version goes out in stages, and it goes back by itself if it isn't
+// healthy. All real work is done by functions that you get, so nothing has to be
+// installed.
+//
+// YOUR TASK:
+//
+// 1. plan(steps): the steps in "waves". The first wave has all steps that need
+//    nothing, the next one all steps whose needs are done by then, and so on. Each
+//    wave is sorted by name. Throws std::invalid_argument with the text
+//        duplicate step "x"
+//        step "x" needs unknown "y"
+//        circle: "x", "y"          all steps that can't run, sorted
+//    If there are several mistakes, report the first kind in this list, and of that
+//    the first one in the order of the steps
+//
+// 2. run(steps, execute): runs the steps wave by wave, in the order of the plan.
+//    execute(name) returns false if it failed. Then all steps that need it, directly
+//    or through others, are Skipped, but all others still run. A step with
+//    `retries` is tried up to that many times more. An exception from execute is a
+//    failure as well. The result has a Status for each step
+//
+// 3. rollout(target, stages): stages are percentages, such as {1, 10, 50, 100}. For
+//    each one: target.shift(percent), then target.healthy(). If it isn't healthy, or
+//    one of them throws: target.shift(0), and the result is false. If the shift back
+//    throws, try it again, up to 3 times in total. If that fails too, throw
+//    std::runtime_error("rollback failed"): now a human is needed
+//    The stages must go up strictly and end with 100, otherwise throw
+//    std::invalid_argument before anything happens
+//
+// Check it:  ./cppling check checkpoint_release_pipeline
+// Stuck?     ./cppling hint checkpoint_release_pipeline
+
+#pragma once
+
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+struct Step {
+    std::string name;
+    std::vector<std::string> needs;
+    int retries = 0;
+};
+
+enum class Status { Passed, Failed, Skipped };
+
+struct Target {
+    virtual ~Target() = default;
+    virtual void shift(int percent) = 0;  // how much of the traffic the new version gets
+    virtual bool healthy() = 0;
+};
+
+inline std::vector<std::vector<std::string>> plan(const std::vector<Step>& steps) {
+    // TODO
+    return {};
+}
+
+inline std::map<std::string, Status> run(const std::vector<Step>& steps, const std::function<bool(const std::string&)>& execute) {
+    // TODO
+    return {};
+}
+
+inline bool rollout(Target& target, const std::vector<int>& stages) {
+    // TODO
+    return false;
+}
+-- exercises/33_delivery/09_checkpoint_release_pipeline/checkpoint_release_pipeline_test.cpp --
+#include "checkpoint_release_pipeline.hpp"
+
+#include <doctest/doctest.h>
+
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+const std::vector<Step> pipeline{{"deploy", {"package"}}, {"package", {"test", "sanitizers"}}, {"sanitizers", {"build"}},
+                                 {"test", {"build"}},     {"docs", {}},                         {"build", {}}};
+
+std::string waves(const std::vector<Step>& steps) {
+    std::string out;
+    try {
+        for (auto& w : plan(steps)) {
+            for (auto& s : w) out += s + " ";
+            out += "| ";
+        }
+    } catch (const std::invalid_argument& e) {
+        return e.what();
+    }
+    return out;
+}
+
+// Runs the steps. Those in `bad` fail as often as the number says.
+struct Machine {
+    std::map<std::string, int> bad;
+    std::string log;
+    std::string run(const std::vector<Step>& steps) {
+        auto result = ::run(steps, [this](const std::string& s) {
+            log += s + " ";
+            if (bad[s] > 0) {
+                --bad[s];
+                if (s == "explode") throw std::runtime_error("boom");
+                return false;
+            }
+            return true;
+        });
+        std::string out;
+        for (auto& [name, status] : result) out += name + (status == Status::Passed ? "+ " : status == Status::Failed ? "- " : "o ");
+        return out;
+    }
+};
+
+struct Cloud : Target {
+    std::string log;
+    int sick_at = -1, shift_throws_at = -1, broken_rollbacks = 0;
+    bool health_throws = false;
+    int now = 0;
+    void shift(int percent) override {
+        log += std::to_string(percent) + " ";
+        if (percent == shift_throws_at) throw std::runtime_error("API error");
+        if (percent == 0 && broken_rollbacks-- > 0) throw std::runtime_error("API error");
+        now = percent;
+    }
+    bool healthy() override {
+        log += "h ";
+        if (now != sick_at) return true;
+        if (health_throws) throw std::runtime_error("no metrics");
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("1. plan: waves, sorted by name") {
+    CHECK(waves(pipeline) == "build docs | sanitizers test | package | deploy | ");
+    CHECK(waves({}) == "");
+    CHECK_MESSAGE(waves({{"c", {"a", "b"}}, {"b", {"a"}}, {"a", {}}}) == "a | b | c | ", "c needs a and b, so it waits for the later one");
+    CHECK(waves({{"b", {"a", "a"}}, {"a", {}}}) == "a | b | ");
+}
+
+TEST_CASE("1. plan: mistakes in the pipeline") {
+    CHECK(waves({{"a", {"zzz"}}, {"b", {}}, {"b", {}}}) == "duplicate step \"b\"");
+    CHECK(waves({{"a", {"b"}}, {"b", {"a", "zzz"}}}) == "step \"b\" needs unknown \"zzz\"");
+    CHECK(waves({{"ok", {}}, {"y", {"x"}}, {"x", {"y", "ok"}}}) == "circle: \"x\", \"y\"");
+    CHECK(waves({{"self", {"self"}}}) == "circle: \"self\"");
+    CHECK_MESSAGE(waves({{"after", {"x"}}, {"x", {"x"}}}) == "circle: \"after\", \"x\"", "what needs a circle can't run either");
+}
+
+TEST_CASE("2. run: everything in the right order") {
+    Machine m;
+    CHECK(m.run(pipeline) == "build+ deploy+ docs+ package+ sanitizers+ test+ ");
+    CHECK(m.log == "build docs sanitizers test package deploy ");
+}
+
+TEST_CASE("2. run: what depends on a failure is skipped, the rest goes on") {
+    Machine m;
+    m.bad = {{"sanitizers", 1}};
+    CHECK(m.run(pipeline) == "build+ deployo docs+ packageo sanitizers- test+ ");
+    CHECK(m.log == "build docs sanitizers test ");
+}
+
+TEST_CASE("2. run: retries") {
+    Machine m;
+    m.bad = {{"flaky", 2}, {"hopeless", 9}, {"explode", 1}};
+    CHECK(m.run({{"flaky", {}, 2}, {"hopeless", {}, 1}, {"explode", {}, 1}, {"last", {"explode"}}}) == "explode+ flaky+ hopeless- last+ ");
+    CHECK(m.log == "explode explode flaky flaky flaky hopeless hopeless last ");
+    Machine n;
+    n.bad = {{"explode", 1}};
+    CHECK_MESSAGE(n.run({{"explode", {}}}) == "explode- ", "an exception is a failure");
+}
+
+TEST_CASE("2. run: a broken pipeline doesn't even start") {
+    Machine m;
+    CHECK_THROWS_AS(m.run({{"a", {}}, {"b", {"b"}}}), std::invalid_argument);
+    CHECK(m.log == "");
+}
+
+TEST_CASE("3. rollout: stage by stage") {
+    Cloud c;
+    CHECK(rollout(c, {1, 10, 50, 100}));
+    CHECK(c.log == "1 h 10 h 50 h 100 h ");
+}
+
+TEST_CASE("3. rollout: back to zero if it isn't healthy") {
+    Cloud c;
+    c.sick_at = 10;
+    CHECK_FALSE(rollout(c, {1, 10, 100}));
+    CHECK(c.log == "1 h 10 h 0 ");
+    CHECK(c.now == 0);
+    Cloud d;
+    d.sick_at = 100;
+    d.health_throws = true;
+    CHECK_FALSE_MESSAGE(rollout(d, {50, 100}), "no metrics means: we don't know, so go back");
+    CHECK(d.log == "50 h 100 h 0 ");
+    Cloud e;
+    e.shift_throws_at = 50;
+    CHECK_FALSE(rollout(e, {50, 100}));
+    CHECK(e.log == "50 0 ");
+}
+
+TEST_CASE("3. rollout: the way back is tried three times") {
+    Cloud c;
+    c.sick_at = 1;
+    c.broken_rollbacks = 2;
+    CHECK_FALSE(rollout(c, {1, 100}));
+    CHECK(c.log == "1 h 0 0 0 ");
+    CHECK(c.now == 0);
+    Cloud d;
+    d.sick_at = 1;
+    d.broken_rollbacks = 99;
+    CHECK_THROWS_WITH_AS(rollout(d, {1, 100}), "rollback failed", std::runtime_error);
+    CHECK(d.log == "1 h 0 0 0 ");
+}
+
+TEST_CASE("3. rollout: strange stages are refused before anything happens") {
+    for (const std::vector<int>& bad : std::vector<std::vector<int>>{{}, {1, 10}, {10, 10, 100}, {50, 10, 100}, {0, 100}, {-5, 100}, {100, 101}}) {
+        Cloud c;
+        CHECK_THROWS_AS(rollout(c, bad), std::invalid_argument);
+        CHECK(c.log == "");
+    }
+}

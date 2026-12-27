@@ -1,0 +1,213 @@
+id = "24_databases"
+title = "Databases with SQLite"
+part = "Popular libraries"
+summary = 'Data that survives the end of the program. SQL, transactions, migrations, indexes and connection pools, with the most widely used database in the world.'
+
+[[exercise]]
+id = "sqlite_open"
+dir = "01_sqlite_open"
+title = "A database in one file"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["sqlite_open.hpp"]
+libs = ["sqlite3"]
+concepts = ["SQLite", "RAII", "wrapping a C library", "custom exceptions"]
+docs = ["https://www.sqlite.org/cintro.html", "https://www.sqlite.org/c3ref/open.html", "https://en.cppreference.com/w/cpp/language/raii"]
+hints = [
+  'Start with the constructor: `sqlite3_open(path.c_str(), &db_)` returns a code. If it is not SQLITE_OK, throw.',
+  'If a constructor throws, the destructor of the same object does not run. Close the database yourself before you throw.',
+  'The text of `sqlite3_errmsg` belongs to the connection. Copy it into a std::string before you close.',
+  'Moving: `db_(std::exchange(other.db_, nullptr))`. For the assignment, swapping the two pointers is enough.',
+]
+
+[[exercise]]
+id = "sqlite_statements"
+dir = "02_sqlite_statements"
+title = "Questions with gaps"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["sqlite_statements.hpp"]
+libs = ["sqlite3"]
+concepts = ["prepared statements", "binding values", "NULL and std::optional", "RAII"]
+docs = ["https://www.sqlite.org/c3ref/stmt.html", "https://www.sqlite.org/c3ref/bind_blob.html", "https://www.sqlite.org/c3ref/column_blob.html"]
+hints = [
+  'Write a small private function that throws an SqlError if a code is not SQLITE_OK. `sqlite3_db_handle(statement_)` gives you the database for the message.',
+  '`step` has three outcomes: SQLITE_ROW is true, SQLITE_DONE is false, everything else is an error.',
+  'An empty std::string_view may have a null pointer inside, and SQLite takes that for NULL. Pass "" in that case.',
+  '`sqlite3_column_text` returns a null pointer for NULL. Otherwise build a std::string from the pointer (reinterpret_cast to const char*) and `sqlite3_column_bytes`.',
+  '`add_books`: create the Statement before the loop. In the loop: three times bind, then step, then reset.',
+]
+
+[[exercise]]
+id = "sql_quiz"
+dir = "03_sql_quiz"
+title = "Quiz: surprises in SQL"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["sql_quiz.hpp"]
+libs = ["sqlite3"]
+concepts = ["NULL", "JOIN", "GROUP BY", "aggregate functions"]
+docs = ["https://www.sqlite.org/nulls.html", "https://www.sqlite.org/lang_select.html", "https://www.sqlite.org/lang_aggfunc.html"]
+hints = [
+  'Replace NULL by the word "unknown" and read the condition aloud. WHERE keeps a row only if the answer is a clear yes.',
+  'For the joins, write down all pairs of a pet and a visit that belong together. How often does Rex appear?',
+  'A LEFT JOIN gives the same pairs, plus one row for each pet that found no partner.',
+  'Question 7: which groups are there, and how many members does each have?',
+]
+
+[[exercise]]
+id = "sql_injection"
+dir = "04_sql_injection"
+title = "Bug hunt: the open back door"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["sql_injection.hpp"]
+libs = ["sqlite3"]
+concepts = ["SQL injection", "prepared statements", "LIKE and ESCAPE", "allow lists"]
+docs = ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html", "https://www.sqlite.org/lang_expr.html"]
+hints = [
+  'Look for every place where a parameter of the function is glued into the SQL with +. None of them may stay.',
+  'In `search`, the wildcards belong to the value: bind "%" + term + "%".',
+  'A column name cannot be a `?`. Compare `sort_by` with "age", and choose one of two texts that you wrote yourself.',
+  '''For % and _ in the search text: put a backslash in front of %, _ and the backslash itself, and write `LIKE ? ESCAPE '\'` in the SQL.''',
+  'In `ages`, build as many `?` as there are names: "?, ?, ?". Then use `bind_all`.',
+]
+
+[[exercise]]
+id = "sqlite_transactions"
+dir = "05_sqlite_transactions"
+title = "All or nothing"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["sqlite_transactions.hpp"]
+libs = ["sqlite3"]
+concepts = ["transactions", "scope guard", "rollback", "constraints"]
+docs = ["https://www.sqlite.org/lang_transaction.html", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii"]
+hints = [
+  'The guard needs a bool that says whether the commit has worked. The destructor rolls back if it has not.',
+  'Set the bool only after COMMIT has succeeded. If it throws, the transaction is still open.',
+  'The destructor must not throw. Call `sqlite3_exec(db_.get(), "ROLLBACK", nullptr, nullptr, nullptr)` and ignore the result.',
+  'An UPDATE that finds no row is not an error. `db.changes()` tells how many rows were changed.',
+  'Both `transfer` and `pay_all` need a transaction, but they cannot be nested. Put the work itself into a third function without one.',
+]
+
+[[exercise]]
+id = "sqlite_migrations"
+dir = "06_sqlite_migrations"
+title = "The table that grows with the program"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["sqlite_migrations.hpp"]
+libs = ["sqlite3"]
+concepts = ["schema migrations", "PRAGMA user_version", "transactions"]
+docs = ["https://www.sqlite.org/pragma.html#pragma_user_version", "https://www.sqlite.org/lang_altertable.html"]
+hints = [
+  '`schema_version` is a Statement with "PRAGMA user_version", one step, and column 0.',
+  'Do all the checks first: the numbers in the list, then "is the database newer than the last migration?".',
+  'For each missing step: BEGIN, its SQL, the new user_version, COMMIT. All of it in one try block.',
+  'The number must go into the text of the PRAGMA: `"PRAGMA user_version = " + std::to_string(m.version)`.',
+  'In the catch block, roll back without throwing (`sqlite3_exec`), then throw the MigrationError with number, name and `e.what()`.',
+]
+
+[[exercise]]
+id = "sqlite_repository"
+dir = "07_sqlite_repository"
+title = "SQL in its own room"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["sqlite_repository.hpp"]
+libs = ["sqlite3"]
+concepts = ["repository pattern", "dependency injection", "upsert", "fakes in tests"]
+docs = ["https://martinfowler.com/eaaCatalog/repository.html", "https://www.sqlite.org/lang_upsert.html"]
+hints = [
+  'Start with SqliteLoans. Most of the SQL already exists in Lending and only has to move.',
+  'For `save`, SQL has "INSERT ... ON CONFLICT (book) DO UPDATE SET person = excluded.person, ...".',
+  'Then change the member and the constructor of Lending to `LoanRepository&`. The compiler shows you every place that still speaks SQL.',
+  'Two of the rules can be answered from one call of `of_person`: is any of these loans late, and how many are there?',
+]
+
+[[exercise]]
+id = "sqlite_index"
+dir = "08_sqlite_index"
+title = "Look it up instead of reading the whole book"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["sqlite_index.hpp"]
+libs = ["sqlite3"]
+concepts = ["indexes", "EXPLAIN QUERY PLAN", "composite index", "partial index"]
+docs = ["https://www.sqlite.org/eqp.html", "https://www.sqlite.org/queryplanner.html", "https://www.sqlite.org/partialindex.html"]
+hints = [
+  'The first two queries both start with "customer = ?". One index can serve them both.',
+  'In an index with several columns, those that are compared with = come first. The column to sort by comes after them.',
+  'In `orders_in_year` the column is inside of a function. Say it differently: the day lies between the first and the last day of the year.',
+  '''A parameter can be used twice if you give it a number, and || joins texts: `day >= ?1 || '-01-01'`.''',
+  'The open orders need "state" first and then the day. Or look up "partial index": an index with a WHERE.',
+]
+
+[[exercise]]
+id = "sqlite_n_plus_one"
+dir = "09_sqlite_n_plus_one"
+title = "One question instead of a thousand"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["sqlite_n_plus_one.hpp"]
+libs = ["sqlite3"]
+concepts = ["N+1 problem", "LEFT JOIN", "GROUP BY", "bulk insert"]
+docs = ["https://www.sqlite.org/lang_select.html", "https://www.sqlite.org/lang_insert.html"]
+hints = [
+  '`catalogue`: one LEFT JOIN gives a row per book. Sort by name, id and title, then the rows of one author follow each other.',
+  'While reading, compare the id with that of the previous row. A different id starts a new Author. An author without books has NULL as the title.',
+  '`top_authors`: GROUP BY authors.id with sum(sold), then ORDER BY and LIMIT. Without books, the sum is NULL: `coalesce(sum(books.sold), 0)`.',
+  '`add_books`: build "(?, ?, 0), (?, ?, 0), ..." with one pair per title, and a vector with all the values in the same order.',
+  'Do not run an INSERT without rows. And count(*) counts without fetching.',
+]
+
+[[exercise]]
+id = "sqlite_pool"
+dir = "10_sqlite_pool"
+title = "Connections to borrow"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["sqlite_pool.hpp"]
+libs = ["sqlite3"]
+sanitize = "thread"
+timeout = 40
+concepts = ["connection pool", "std::condition_variable", "RAII lease", "resource limits"]
+docs = ["https://en.cppreference.com/w/cpp/thread/condition_variable/wait_for", "https://www.sqlite.org/threadsafe.html"]
+hints = [
+  'The pool needs one more member: the number of connections that exist, lent out or free. You may go on if a connection is free, or if this number is below `size_`.',
+  'Count the new connection while you still hold the lock, then unlock and open it. If opening throws, lock again, subtract one, and wake up somebody.',
+  'The lease: after a move its unique_ptr is empty. So the destructor gives back only if there is something in it.',
+  'For the move assignment, swap both members. The other lease then gives back the old connection.',
+  '`give_back`: roll back if `sqlite3_get_autocommit` is 0, lock, put the connection into `free_`, unlock, `notify_one`.',
+]
+
+[[exercise]]
+id = "sqlite_job_queue"
+dir = "11_sqlite_job_queue"
+title = "Checkpoint: a job queue that survives crashes"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["sqlite_job_queue.hpp"]
+libs = ["sqlite3"]
+timeout = 40
+concepts = ["job queue", "leases and tokens", "atomic UPDATE", "idempotency"]
+docs = ["https://www.sqlite.org/lang_returning.html", "https://www.sqlite.org/lang_upsert.html", "https://www.sqlite.org/lang_update.html"]
+hints = [
+  'One table is enough: id, key, kind, payload, state, a time, attempts, token, error. Store NULL for an empty key: a UNIQUE column accepts many NULLs.',
+  'Give the time one meaning per state: ready since, or end of the lease. Then "can be claimed" is `at <= now` for both states.',
+  '`claim` must choose and mark in one step: `UPDATE jobs SET ... WHERE id = (SELECT id ... ORDER BY at, id LIMIT 1) RETURNING id, ...`. Before it, turn the jobs whose last lease is over into dead ones.',
+  '`finish` and `fail` put their condition into the UPDATE: `WHERE id = ? AND token = ? AND state = ...`. Whether it worked is told by `db_.changes()`.',
+  'The token only ever grows. Do not reset it in `retry_dead`, only the attempts. The pause is `10 << (attempts - 1)`, also in SQL.',
+]
