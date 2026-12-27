@@ -32,7 +32,7 @@ You need Git and a compiler for C++23: GCC 13 or newer, or Clang 19 or newer. A 
 | Ubuntu 24.04, Debian 13 | `sudo apt install git g++ cmake` |
 | Fedora | `sudo dnf install git gcc-c++ libasan libubsan libtsan cmake` |
 | Arch Linux | `sudo pacman -S git gcc cmake` |
-| macOS | `brew install git gcc cmake` |
+| macOS | `brew install git llvm cmake` |
 | Windows | [WSL](https://learn.microsoft.com/windows/wsl/install), then the Ubuntu line |
 
 The course is tested on Linux with GCC 13. The other systems and compilers are expected to work; if one doesn't, please [open an issue](https://github.com/Nitesh000/cppling/issues).

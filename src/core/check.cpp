@@ -277,6 +277,7 @@ Built build(const Workspace& w, CheckResult& r) {
         cmd.insert(cmd.end(), objects.begin(), objects.end());
         for (auto* l : libs) std::ranges::copy(library_objects(w.course, e, *l), std::back_inserter(cmd));
         for (auto* l : libs) std::ranges::copy(l->link, std::back_inserter(cmd));
+        std::ranges::copy(toolchain().link, std::back_inserter(cmd));
         if (toolchain().libcxx && !std::string(toolchain().version).contains("Apple")) cmd.push_back("-lc++experimental");
         cmd.insert(cmd.end(), {"-o", binary});
         auto p = run_process(cmd, {.cwd = w.dir, .env = compiler_env()});
@@ -486,6 +487,15 @@ const Toolchain& toolchain() {
         t.version = v.substr(0, v.find('\n'));
         t.clang = v.contains("clang");
         t.libcxx = run_process({t.cxx, "-std=c++23", "-x", "c++", "-E", "-dM", "-include", "version", "/dev/null"}).output.contains("_LIBCPP_VERSION");
+#ifdef __APPLE__
+        // Homebrew's LLVM needs to be told to use its own standard library.
+        std::istringstream dirs(t.cxx.contains('/') ? "" : std::getenv("PATH"));
+        fs::path binary = t.cxx;
+        for (std::string d; !binary.has_parent_path() && std::getline(dirs, d, ':');)
+            if (have_program(d + "/" + t.cxx)) binary = fs::path(d) / t.cxx;
+        if (auto lib = binary.parent_path().parent_path() / "lib" / "c++"; fs::exists(lib / "libc++.dylib"))
+            t.link = {"-L" + lib.string(), "-Wl,-rpath," + lib.string()};
+#endif
         t.cc = t.cxx;
         if (auto at = t.cc.rfind("clang++"); at != std::string::npos) t.cc.replace(at, 7, "clang");
         else if (at = t.cc.rfind("g++"); at != std::string::npos) t.cc.replace(at, 3, "gcc");

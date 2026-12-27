@@ -11,15 +11,84 @@ root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
 bin=$root/.cppling/bin/cppling
 stamp=$root/.cppling/bin/compiler
 
-find_compiler() {
-    for c in ${CPPLING_CXX:-} g++-15 g++-14 g++ g++-13 clang++-21 clang++-20 clang++-19 clang++ c++; do
-        command -v "$c" >/dev/null 2>&1 || continue
-        if printf '#include <expected>\n#include <format>\nstd::expected<int,int> e = 1; auto s = std::format("{}", 1);\nint main() {}\n' |
-            "$c" -std=c++23 -x c++ -fsyntax-only - >/dev/null 2>&1; then
-            echo "$c"
-            return
+# Homebrew's LLVM needs to be told to use its own standard library.
+link_flags() {
+    [ "$(uname)" = Darwin ] || return 0
+    lib=$(dirname "$(dirname "$(command -v "$1")")")/lib/c++
+    [ -f "$lib/libc++.dylib" ] && echo "-L$lib -Wl,-rpath,$lib"
+    return 0
+}
+
+# Runs a program, but stops it after 20 seconds. On some systems a program with
+# sanitizers never gets as far as main.
+runs() {
+    "$1" >/dev/null 2>&1 &
+    pid=$!
+    i=0
+    while kill -0 "$pid" 2>/dev/null; do
+        i=$((i + 1))
+        if [ $i -gt 200 ]; then
+            kill -9 "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null || true
+            return 1
         fi
+        sleep 0.1
     done
+    wait "$pid"
+}
+
+# Prints the first compiler that can do everything the course needs. If there is
+# none, the first one that at least knows C++23.
+find_compiler() {
+    tmp=$(mktemp -d)
+    cat >"$tmp/basic.cpp" <<'CPP'
+#include <expected>
+#include <format>
+int main() {
+    std::expected<int, int> e = 1;
+    return std::format("{}", *e) == "1" ? 0 : 1;
+}
+CPP
+    cat >"$tmp/full.cpp" <<'CPP'
+#include <expected>
+#include <format>
+#include <iostream>
+#include <map>
+#include <string>
+#include <thread>
+int main() {
+    std::expected<int, int> e = 1;
+    std::map<std::string, int> m{{"a", 1}};
+    std::jthread t([&](std::stop_token) { m["b"] = 2; });
+    t.join();
+    std::cout << std::format("{}", *e + m["b"]) << '\n';
+}
+CPP
+    brewed=
+    if [ "$(uname)" = Darwin ]; then
+        for dir in /opt/homebrew/opt /usr/local/opt; do
+            for v in llvm llvm@22 llvm@21 llvm@20; do brewed="$brewed $dir/$v/bin/clang++"; done
+        done
+        brewed="$brewed clang++"
+    fi
+    fallback=
+    for c in ${CPPLING_CXX:-} $brewed g++-15 g++-14 g++ g++-13 clang++-21 clang++-20 clang++-19 clang++ c++; do
+        command -v "$c" >/dev/null 2>&1 || continue
+        "$c" -std=c++23 $(link_flags "$c") "$tmp/basic.cpp" -o "$tmp/basic" >/dev/null 2>&1 || continue
+        runs "$tmp/basic" || continue
+        [ -n "$fallback" ] || fallback=$c
+        for extra in "" -fexperimental-library; do
+            "$c" -std=c++23 $extra -fsanitize=address,undefined -c "$tmp/full.cpp" -o "$tmp/full.o" >/dev/null 2>&1 || continue
+            "$c" $(link_flags "$c") -fsanitize=address,undefined -pthread "$tmp/full.o" -o "$tmp/full" >/dev/null 2>&1 || continue
+            if runs "$tmp/full"; then
+                rm -rf "$tmp"
+                echo "$c"
+                return
+            fi
+        done
+    done
+    rm -rf "$tmp"
+    echo "$fallback"
 }
 
 if [ ! -x "$bin" ] || [ ! -f "$stamp" ] || [ -n "$(find "$root/src" -type f -newer "$bin" -print 2>/dev/null | head -n 1)" ] ||
@@ -32,7 +101,7 @@ cppling needs a C++23 compiler: GCC 13 or newer, or Clang 19 or newer.
   Ubuntu 24.04 / Debian 13   sudo apt install g++
   Fedora                     sudo dnf install gcc-c++
   Arch                       sudo pacman -S gcc
-  macOS                      xcode-select --install   (Xcode 16 or newer), or: brew install gcc
+  macOS                      brew install llvm
   Windows                    use WSL (wsl --install), then the Ubuntu line
 
 If you have one under another name: CPPLING_CXX=/path/to/g++ ./cppling
@@ -52,7 +121,7 @@ MSG
     ok=1
     for p in $pids; do wait "$p" || ok=0; done
     [ $ok = 1 ] || { echo "cppling could not be built. Please report this: https://github.com/Nitesh000/cppling/issues" >&2; exit 1; }
-    "$cxx" "$work"/*.o -pthread -o "$work/cppling"
+    "$cxx" $(link_flags "$cxx") "$work"/*.o -pthread -o "$work/cppling"
     mv "$work/cppling" "$bin"
     echo "$cxx" >"$stamp"
     rm -rf "$work"

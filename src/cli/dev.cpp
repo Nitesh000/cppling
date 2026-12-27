@@ -161,6 +161,7 @@ int run_tests(const Course& c, const Strings& args) {
                 std::scoped_lock l(m);
                 if (!r.output.empty()) std::cout << r.output << std::flush;
                 if (!r.ok()) {
+                    std::cout << "Could not compile " << todo[k].first.string() << "\n";
                     ok = false;
                     std::error_code ec;
                     fs::remove(todo[k].second, ec);
@@ -170,19 +171,22 @@ int run_tests(const Course& c, const Strings& args) {
     for (auto& p : pool) p.get();
     if (!ok) return 1;
     auto binary = (dir / "tests").string();
+    std::ranges::copy(toolchain().link, std::back_inserter(link));
     link.insert(link.end(), {"-o", binary});
     if (auto r = run_process(link); !r.ok()) {
-        std::cout << r.output;
+        std::cout << r.output << "The tests could not be linked\n";
         return 1;
     }
     Strings cmd{binary};
     cmd.insert(cmd.end(), args.begin(), args.end());
     ProcessOptions o;
     o.cwd = c.root;
-    o.timeout = std::chrono::seconds(900);
+    o.timeout = std::chrono::seconds(300);
     o.fixed_addresses = true;
     auto r = run_process(cmd, o);
     std::cout << r.output << std::flush;
+    if (r.timed_out) std::cout << "The tests were stopped after " << o.timeout.count() << " seconds\n";
+    if (r.signal) std::cout << "The tests crashed with signal " << r.signal << "\n";
     return r.ok() ? 0 : 1;
 }
 

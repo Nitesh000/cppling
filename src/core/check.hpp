@@ -47,6 +47,7 @@ struct Toolchain {
     std::string version;   // first line of --version
     bool clang = false;    // clang or Apple clang
     bool libcxx = false;   // uses LLVM's standard library
+    std::vector<std::string> link;  // extra flags that every link command needs
 };
 // Uses $CPPLING_CXX, then the compiler ./cppling was built with, then PATH.
 const Toolchain& toolchain();

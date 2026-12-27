@@ -265,6 +265,7 @@ public:
             write_file(dir / (name + ".cpp"), source);
             Strings cmd{t.cxx, "-std=c++23", "-g", "-pthread"};
             cmd.insert(cmd.end(), flags.begin(), flags.end());
+            cmd.insert(cmd.end(), t.link.begin(), t.link.end());
             cmd.insert(cmd.end(), {name + ".cpp", "-o", name});
             ProcessOptions o;
             o.cwd = dir;
