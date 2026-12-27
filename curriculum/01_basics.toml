@@ -22,3 +22,179 @@ expect = '''
 Hello, C++!
 Let's build something fast.
 '''
+
+[[exercise]]
+id = "variables"
+dir = "02_variables"
+title = "Boxes with names"
+kind = "fix"
+mode = "run"
+level = 1
+edit = ["variables.cpp"]
+concepts = ["variables", "initialisation", "int", "double"]
+docs = ["https://en.cppreference.com/w/cpp/language/initialization", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#es20-always-initialize-an-object"]
+hints = [
+  'Compare each line with the examples at the top. When a box is created, it needs a type, a name and a first value.',
+  '`lives` never got a type. `speed` never got a value. And the score is created twice.',
+  'To change an existing variable, write its name without the type: `apples = apples + 1;`.',
+]
+expect = '''
+Player: Mia
+Lives: 3
+Speed: 1.5
+Score: 100
+Score after the bonus: 150
+'''
+
+[[exercise]]
+id = "auto_const"
+dir = "03_auto_const"
+title = "The bus with 60 seats"
+kind = "fix"
+mode = "run"
+level = 1
+edit = ["auto_const.cpp"]
+concepts = ["const", "auto"]
+docs = ["https://en.cppreference.com/w/cpp/language/auto", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#con1-by-default-make-objects-immutable"]
+hints = [
+  'Look at each compiler error and ask: is the const wrong here, or is the line that changes the value wrong?',
+  'Passengers get on, so `booked` can change. A bus never grows, so one line has no place in this program.',
+  '`auto` works out the type from the first value, so the first value must be on the same line: `auto name = calculation;`.',
+]
+expect = '''
+Seats: 60
+Booked: 45
+Free: 15
+'''
+
+[[exercise]]
+id = "narrowing"
+dir = "04_narrowing"
+title = "The lost fraction"
+kind = "fix"
+mode = "test"
+level = 1
+edit = ["narrowing.hpp"]
+concepts = ["integer division", "narrowing", "static_cast", "std::lround"]
+docs = ["https://en.cppreference.com/w/cpp/language/implicit_conversion", "https://en.cppreference.com/w/cpp/numeric/math/round", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#es46-avoid-lossy-narrowing-truncating-arithmetic-conversions"]
+hints = [
+  'In a calculation with only ints, the fraction is lost at the division, before `return` turns the result into a double.',
+  'Make one side of the division a double: write 2.0 instead of 2, or use static_cast<double>(part).',
+  'In to_cents the multiplication is fine. What happens when its result goes into an int? The comment at the top shows a function that rounds.',
+  'std::lround(x) returns a long. To make an int of it on purpose: static_cast<int>(std::lround(x)).',
+]
+
+[[exercise]]
+id = "printing"
+dir = "05_printing"
+title = "Neat tables with std::format"
+kind = "complete"
+mode = "run"
+level = 1
+edit = ["printing.cpp"]
+concepts = ["std::format", "format specifiers"]
+docs = ["https://en.cppreference.com/w/cpp/utility/format/format", "https://en.cppreference.com/w/cpp/utility/format/spec"]
+hints = [
+  'Take one column at a time. The line for the header shows how widths look in a pattern.',
+  'For the quantity, {:5} is enough, because numbers go to the right on their own. For the price you need the width and the digits after the point together.',
+  'Width 9 with 3 digits is {:9.3f}. You need width 8 with 2 digits.',
+  'For the order number, look at the last example in the list: a 0 in front of the width fills up with zeros.',
+]
+expect = '''
+Item      |  Qty|   Price
+Tea       |    3|    2.50
+Croissant |   12|    1.95
+Order no. 0042
+'''
+
+[[exercise]]
+id = "scope"
+dir = "06_scope"
+title = "Bug hunt: the money that vanished"
+kind = "debug"
+mode = "run"
+level = 1
+edit = ["scope.cpp"]
+concepts = ["blocks", "scope", "shadowing"]
+docs = ["https://en.cppreference.com/w/cpp/language/scope", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#es12-do-not-reuse-names-in-nested-scopes"]
+hints = [
+  'How many variables called `spent` does this program create? Look for a type in front of the name.',
+  'A new variable in an inner block hides the outer one and disappears at the closing brace, together with its value.',
+  'In both blocks, add to the outer variable, without a type: `spent = spent + ...;`. The breakfast needs a variable with a name of its own.',
+]
+expect = '''
+Breakfast: 8
+Lunch: 15
+Spent: 23
+Left: 27
+'''
+
+[[exercise]]
+id = "input"
+dir = "07_input"
+title = "Listening to the user"
+kind = "complete"
+mode = "run"
+level = 1
+edit = ["input.cpp"]
+concepts = ["std::cin", "std::getline", "std::ws"]
+docs = ["https://en.cppreference.com/w/cpp/io/cin", "https://en.cppreference.com/w/cpp/string/basic_string/getline", "https://en.cppreference.com/w/cpp/io/manip/ws"]
+input = "Grace Hopper\n1906\nNew York City\n"
+hints = [
+  '`std::cin >> name` stops at the first space. Which of the two ways of reading takes a whole line?',
+  'Read in the order of the input: the name with std::getline, the year with >>, the city with std::getline.',
+  'Is the city empty? Then you met the trap: the newline after 1906 was still waiting. Use std::ws in the getline that comes after >>.',
+]
+expect = '''
+Name: Grace Hopper
+City: New York City
+Age in 2000: 94
+'''
+
+[[exercise]]
+id = "quiz_types"
+dir = "08_quiz_types"
+title = "Quiz: what is in the box?"
+kind = "predict"
+mode = "test"
+level = 1
+edit = ["quiz_types.hpp"]
+concepts = ["integer division", "conversions", "auto", "char"]
+docs = ["https://en.cppreference.com/w/cpp/language/operator_arithmetic", "https://en.cppreference.com/w/cpp/language/implicit_conversion"]
+hints = [
+  'Ask two questions for each line: which types are calculated with, and which type stores the result?',
+  'The right-hand side is always calculated completely before anything is stored. The type on the left has no influence on it.',
+  'For the rest of a negative division: first divide and cut towards zero, multiply back, and look at what is missing.',
+  'In question 10, auto sees a whole number and chooses int. Every later value has to fit into that int.',
+]
+
+[[exercise]]
+id = "coffee_receipt"
+dir = "09_coffee_receipt"
+title = "Checkpoint: the coffee machine"
+kind = "project"
+mode = "run"
+level = 2
+edit = ["coffee_receipt.cpp"]
+concepts = ["input and output", "std::format", "integer arithmetic", "rounding"]
+docs = ["https://en.cppreference.com/w/cpp/utility/format/spec", "https://en.cppreference.com/w/cpp/numeric/math/round"]
+input = "Ada Lovelace\n3 1.35\n10\n"
+hints = [
+  'Start with reading: a whole line for the name, then `std::cin >> cups >> price >> paid;`. Print the values to see that they arrive.',
+  'The text "3 cups" has to be 12 wide as a whole. Build it with one std::format, and use the result as a value in a second one: {:12}{:8.2f}.',
+  'For the coins, work with whole cents: cents / 200 says how many 2 euro coins fit, and cents % 200 says what is left for the smaller ones.',
+  'Is one coin missing? A double can be a tiny bit too small, and an int cuts off the fraction. The exercise `narrowing` had a cure for that: std::lround.',
+]
+expect = '''
+Receipt for Ada Lovelace
+------------------------
+3 cups          4.05
+Paid           10.00
+Change          5.95
+------------------------
+2 euro: 2
+1 euro: 1
+50 cent: 1
+10 cent: 4
+5 cent: 1
+'''

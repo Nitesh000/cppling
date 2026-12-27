@@ -1,0 +1,52 @@
+name: CI
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Learners who fork the course and push their half-solved exercises
+  # shouldn't get a failure mail every time, so nothing runs in forks.
+  runner:
+    if: github.repository == 'Nitesh000/cppling'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./cppling dev test
+      - run: ./cppling dev snapshot-check
+
+  # Splits the chapters over parallel jobs, a few per job.
+  chapters:
+    if: github.repository == 'Nitesh000/cppling'
+    runs-on: ubuntu-24.04
+    outputs:
+      groups: ${{ steps.split.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: split
+        run: |
+          groups=$(basename -s .toml curriculum/*.toml | jq -Rnc '[[inputs | "/" + . + "/"] | _nwise(3) | join(" ")]')
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+
+  # Every exercise starts unsolved, and every solution passes.
+  course:
+    needs: chapters
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.chapters.outputs.groups) }}
+    name: course ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./cppling dev verify ${{ matrix.group }}

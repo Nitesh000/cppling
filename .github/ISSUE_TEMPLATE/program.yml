@@ -1,0 +1,15 @@
+name: cppling itself doesn't work
+description: It doesn't start, crashes or shows something odd
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What did you do, and what happened?
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of ./cppling doctor
+      render: text
+    validations: { required: true }

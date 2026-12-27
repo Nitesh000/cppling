@@ -1,0 +1,160 @@
+id = "11_templates"
+title = "Templates"
+part = "Core C++"
+summary = 'Write a function or a class once and let the compiler make a fast version for every type. This is how the standard library is built.'
+
+[[exercise]]
+id = "function_templates"
+dir = "01_function_templates"
+title = "Write it once"
+kind = "refactor"
+mode = "test"
+level = 2
+edit = ["function_templates.hpp"]
+concepts = ["function templates", "template argument deduction"]
+docs = ["https://en.cppreference.com/w/cpp/language/function_template"]
+hints = [
+  'Take one of the versions of largest, put `template <typename T>` in front of it, and write T where the type was. Then delete the other versions.',
+  'One test uses a type that has < but not >. `v > best` and `best < v` mean the same.',
+  '''If count_equal(words, "a") fails, read the note "deduced conflicting types". One argument says that T is std::string, the other one says that it is an array of characters.''',
+  'Give the second parameter of count_equal a type of its own: `template <typename T, typename U>`.',
+]
+
+[[exercise]]
+id = "class_templates"
+dir = "02_class_templates"
+title = "A container for anything"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["class_templates.hpp"]
+concepts = ["class templates", "members defined outside of the class", "std::optional"]
+docs = ["https://en.cppreference.com/w/cpp/language/class_template", "https://en.cppreference.com/w/cpp/language/default_comparisons"]
+hints = [
+  'The end of the vector is the top of the stack: push_back, back and pop_back do most of the work.',
+  'std::unique_ptr can only be moved. Use std::move(value) in push, and std::move(items_.back()) in pop.',
+  'Outside of the class: `template <typename T>`, then `std::optional<T> Stack<T>::pop() { ... }`.',
+  'A comparison of all members can be written by the compiler: `bool operator==(const Stack& other) const = default;`.',
+]
+
+[[exercise]]
+id = "non_type_params"
+dir = "03_non_type_params"
+title = "Numbers as template parameters"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["non_type_params.hpp"]
+concepts = ["non-type template parameters", "std::array", "ring buffer", "static_assert"]
+docs = ["https://en.cppreference.com/w/cpp/language/template_parameters", "https://en.cppreference.com/w/cpp/container/array"]
+hints = [
+  'Three members are enough: `std::array<T, N> values_{};`, the position for the next value, and the number of values in use.',
+  'push: store the value at next_, then `next_ = (next_ + 1) % N;`. The size grows until it is N.',
+  'The oldest value is size_ steps behind next_. These numbers are unsigned, so add N before you subtract: `(next_ + N - size_ + index) % N`.',
+  'last_of takes a reference to an array: `template <typename T, std::size_t N> RingBuffer<T, N> last_of(const T (&array)[N])`.',
+]
+
+[[exercise]]
+id = "specialization"
+dir = "04_specialization"
+title = "Exceptions to the rule"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["specialization.hpp"]
+concepts = ["full specialization", "partial specialization", "customisation points"]
+docs = ["https://en.cppreference.com/w/cpp/language/template_specialization", "https://en.cppreference.com/w/cpp/language/partial_specialization"]
+hints = [
+  'Start with the simplest one: `template <> struct JsonWriter<bool> { static std::string write(bool value) { ... } };`.',
+  'For vectors, the element type stays open: `template <typename T> struct JsonWriter<std::vector<T>> { ... };`.',
+  'Inside of the vector version call to_json(item) for each element. It finds the right writer by itself, so nested types need no extra work.',
+  '''Only the vector of bool fails? Its elements are not real bools but small helper objects. `for (const T& item : values)` converts them, `const auto&` doesn't.''',
+  'For maps, write the keys with to_json as well. Then quotes in keys are escaped too.',
+]
+
+[[exercise]]
+id = "dependent_names"
+dir = "05_dependent_names"
+title = "Bug hunt: names the compiler can't guess"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["dependent_names.hpp"]
+concepts = ["dependent names", "typename", "this-> in templates", "two-phase lookup"]
+docs = ["https://en.cppreference.com/w/cpp/language/dependent_name", "https://en.cppreference.com/w/cpp/language/two-phase_lookup"]
+hints = [
+  'The first error is about `Container::const_iterator`. Rule 1 in the comment is for that case.',
+  'The second error is in read_port. The compiler takes the < for "less than". Look at rule 2.',
+  'Now the messages. Inside of Downloader, which functions called `log` can the compiler see before it knows what Sink is?',
+  'Rule 3: tell the compiler that `log` is a member, by writing `this->` in front of it.',
+]
+
+[[exercise]]
+id = "fold_expressions"
+dir = "06_fold_expressions"
+title = "Any number of arguments"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["fold_expressions.hpp"]
+concepts = ["parameter packs", "fold expressions", "perfect forwarding"]
+docs = ["https://en.cppreference.com/w/cpp/language/fold", "https://en.cppreference.com/w/cpp/language/parameter_pack"]
+hints = [
+  'sum: take the example with `1 * ...` and think about which operator and which start value a sum needs.',
+  'is_one_of: `value == options` is the part that is repeated. Put it into parentheses, and combine the results with ||.',
+  'push_all: repeat a call with the comma operator. For each argument: `list.push_back(std::forward<Args>(args))`.',
+  'join: write a lambda that prints one value, and the separator before it unless it is the first one. Then call the lambda for every argument: `(print(args), ...);`.',
+]
+
+[[exercise]]
+id = "deduction_quiz"
+dir = "07_deduction_quiz"
+title = "Quiz: which type is it?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["deduction_quiz.hpp"]
+concepts = ["template argument deduction", "CTAD", "deduction guides", "array decay"]
+docs = ["https://en.cppreference.com/w/cpp/language/template_argument_deduction", "https://en.cppreference.com/w/cpp/language/class_template_argument_deduction"]
+hints = [
+  'Part 1: put your T into the parameter and look at the result. Is this parameter able to accept the argument, and does T contain nothing superfluous?',
+  '''The literal "hi" is an array of three const characters. By value it turns into a pointer to its first character. A reference can keep the whole array: its type is then written as char[3].''',
+  'Part 2: vectors take the type of their elements. pair and array store copies, so the rules for passing by value apply.',
+  '2e: with a single vector in the braces, copying is preferred to building a vector of vectors.',
+  'Part 3: a deduction guide is used if its left side fits the arguments. The type on its right side is the result.',
+]
+
+[[exercise]]
+id = "if_constexpr"
+dir = "08_if_constexpr"
+title = "Branches that disappear"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["if_constexpr.hpp"]
+concepts = ["if constexpr", "type traits", "variable templates"]
+docs = ["https://en.cppreference.com/w/cpp/language/if", "https://en.cppreference.com/w/cpp/header/type_traits"]
+hints = [
+  'Each `if` in the function decides about types. One additional word after it makes the decision at compile time. Every `else if` needs it too.',
+  'For std::optional and std::pair you need tests like is_vector. Copy its two definitions and change the type in the second one.',
+  'A pair has two types: `template <typename A, typename B> inline constexpr bool is_pair<std::pair<A, B>> = true;`.',
+  'In the new branches call packed_size again: for *value if the optional has one, and for value.first and value.second.',
+]
+
+[[exercise]]
+id = "matrix"
+dir = "09_matrix"
+title = "Checkpoint: a matrix that knows its shape"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["matrix.hpp"]
+concepts = ["class templates", "shapes in the type", "fold expressions", "partial specialization"]
+docs = ["https://en.cppreference.com/w/cpp/types/result_of", "https://en.cppreference.com/w/cpp/language/template_argument_deduction"]
+hints = [
+  'Begin with a private helper `position(r, c)` that checks both numbers and returns r * C + c. Both versions of operator() use it.',
+  'map: the element type of the result is `std::decay_t<std::invoke_result_t<F&, const T&>>`. Create a `Matrix<Result, R, C>` and fill it.',
+  'Multiplication needs three loops: r up to R, c up to C, i up to N, and in the middle `result(r, c) += a(r, i) * b(i, c);`.',
+  'trace: use the same number twice in the parameter: `template <typename T, std::size_t N> T trace(const Matrix<T, N, N>& m)`.',
+  'product: `template <typename First, typename... Rest>`, and the body is a fold with *, which starts with `first`.',
+]

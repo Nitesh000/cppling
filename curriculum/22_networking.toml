@@ -1,0 +1,282 @@
+id = "22_networking"
+title = "Networking"
+part = "Popular libraries"
+summary = 'Programs that talk to each other. From single bytes and system calls to event loops, Asio and a chat server of your own.'
+
+[[exercise]]
+id = "byte_order"
+dir = "01_byte_order"
+title = "Which end first?"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["byte_order.hpp"]
+concepts = ["big endian", "std::byte", "bit shifts", "binary protocols"]
+docs = ["https://en.cppreference.com/w/cpp/types/byte", "https://en.cppreference.com/w/cpp/language/operator_arithmetic"]
+hints = [
+  'The biggest byte of a 32 bit number is what is left after shifting it 24 places to the right. The next one needs 16 places, and so on.',
+  'Reading is the other way round: start with 0. For each byte, move everything 8 places to the left and put the new byte at the end with `|`.',
+  '`std::to_integer<std::uint32_t>(b)` turns a byte into a number that is wide enough to be shifted.',
+  'In `decode`, check `in.size() < 8` before you read a byte. `std::span(out).last<4>()` and `in.subspan<4, 4>()` give you the four bytes of the length.',
+]
+
+[[exercise]]
+id = "sockets_quiz"
+dir = "02_sockets_quiz"
+title = "Quiz: what the network promises"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["sockets_quiz.hpp"]
+concepts = ["TCP", "UDP", "recv", "half-close"]
+docs = ["https://man7.org/linux/man-pages/man2/recv.2.html", "https://man7.org/linux/man-pages/man7/udp.7.html"]
+hints = [
+  'TCP is a pipe for bytes. UDP is a letter box for postcards. Most answers follow from that.',
+  'Question 3: the postcard has been taken out of the letter box, even if you only copied a part of it.',
+  'Question 4: how does reading a file report its end? It is not an error, so it is not -1.',
+  'Question 6: big endian means the biggest part first. How large is the biggest part of the number 1?',
+]
+
+[[exercise]]
+id = "socket_raii"
+dir = "03_socket_raii"
+title = "A socket that cleans up"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["socket_raii.hpp"]
+concepts = ["RAII", "file descriptors", "move-only types", "std::system_error"]
+docs = ["https://en.cppreference.com/w/cpp/language/raii", "https://en.cppreference.com/w/cpp/utility/exchange", "https://en.cppreference.com/w/cpp/error/system_error"]
+hints = [
+  'Write `release` first: it sets the member to -1 and returns the old value. `reset`, the destructor and both move operations can all use it.',
+  'Move assignment has three steps: take the descriptor from the other object, close your own, store the new one. This order also works for `a = std::move(a)`.',
+  '`Socket(const Socket&) = delete;` forbids copying. Do the same for the assignment.',
+  'The error: `throw std::system_error(errno, std::generic_category(), "socketpair");`',
+]
+
+[[exercise]]
+id = "tcp_echo"
+dir = "04_tcp_echo"
+title = "Your first server"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["tcp_echo.hpp"]
+concepts = ["TCP", "bind and listen", "accept", "send and recv"]
+docs = ["https://man7.org/linux/man-pages/man7/ip.7.html", "https://man7.org/linux/man-pages/man2/accept.2.html", "https://beej.us/guide/bgnet/html/"]
+hints = [
+  'Work through the drawing from top to bottom. `Socket s(::socket(AF_INET, SOCK_STREAM, 0));` is the first line of two of the functions.',
+  'For `bind`, use the address `loopback(0)`. After `listen`, call `getsockname` with a `sockaddr_in` and a `socklen_t` size. `ntohs` turns `sin_port` into the normal order.',
+  '`send_all` is a loop: send, then `data.remove_prefix(n)`, until `data` is empty.',
+  '`serve_one_client`: `Socket client(::accept(listener.socket.fd(), nullptr, nullptr));`, then recv into a buffer until it returns 0. Send only the n bytes that you got.',
+]
+
+[[exercise]]
+id = "short_reads"
+dir = "05_short_reads"
+title = "Bug hunt: the message that came in halves"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["short_reads.hpp"]
+concepts = ["framing", "partial reads", "EINTR", "input limits"]
+docs = ["https://man7.org/linux/man-pages/man2/read.2.html", "https://en.cppreference.com/w/cpp/error/system_error"]
+hints = [
+  'The code ignores what `read` and `write` return. Both may do only a part of the work.',
+  'Write a helper `read_full(stream, buffer, size)` that reads until `size` bytes are there or the stream ends, and returns how many it got. Write the same for writing.',
+  'EINTR belongs in these helpers: `if (n < 0 && errno == EINTR) continue;`',
+  'For the length there are three cases: 0 bytes (a clean end), 1 to 3 bytes (an error), 4 bytes (go on).',
+  'Compare the length with `max_message` before you create the string.',
+]
+
+[[exercise]]
+id = "line_decoder_tests"
+dir = "06_line_decoder_tests"
+title = "Test the line cutter"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["line_decoder_tests_test.cpp"]
+concepts = ["testing protocols", "sans I/O", "boundary values"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md", "https://sans-io.readthedocs.io/"]
+hints = [
+  'Go through the comment in line_decoder.hpp sentence by sentence. Each one is a promise, and each promise needs a check.',
+  'Feed several lines in one piece, then one line in several pieces. Also cut between the "\r" and the "\n".',
+  'Put a "\r" in the middle of a line, and two of them at the end.',
+  'For the limit, test exactly max_length and one more. Do it with "\n" and with "\r\n", and also without any ending.',
+]
+
+[[exercise.mutant]]
+desc = 'only the first line of each piece is returned'
+file = "line_decoder.hpp"
+old = "lines.push_back(line);"
+new = "if (lines.empty()) lines.push_back(line);"
+
+[[exercise.mutant]]
+desc = 'the beginning of an unfinished line is forgotten'
+file = "line_decoder.hpp"
+old = "pending_ += bytes;"
+new = "pending_ = bytes;"
+
+[[exercise.mutant]]
+desc = 'finished lines stay in the memory and come out again'
+file = "line_decoder.hpp"
+old = "pending_.erase(0, start);"
+new = "if (start == pending_.size()) pending_.clear();"
+
+[[exercise.mutant]]
+desc = 'empty lines are swallowed'
+file = "line_decoder.hpp"
+old = "lines.push_back(line);"
+new = "if (!line.empty()) lines.push_back(line);"
+
+[[exercise.mutant]]
+desc = 'the "\r" stays at the end of the line'
+file = "line_decoder.hpp"
+old = '''if (line.ends_with('\r')) line.pop_back();'''
+new = ""
+
+[[exercise.mutant]]
+desc = 'every "\r" at the end is removed, not only the one of the ending'
+file = "line_decoder.hpp"
+old = '''if (line.ends_with('\r')) line.pop_back();'''
+new = '''while (line.ends_with('\r')) line.pop_back();'''
+
+[[exercise.mutant]]
+desc = 'everything after a "\r" is cut off, even in the middle of a line'
+file = "line_decoder.hpp"
+old = '''if (line.ends_with('\r')) line.pop_back();'''
+new = '''if (auto r = line.find('\r'); r != std::string::npos) line.resize(r);'''
+
+[[exercise.mutant]]
+desc = 'a line of exactly max_length characters is refused'
+file = "line_decoder.hpp"
+old = "if (line.size() > max_length_)"
+new = "if (line.size() >= max_length_)"
+
+[[exercise.mutant]]
+desc = 'a complete line may be too long'
+file = "line_decoder.hpp"
+old = "if (line.size() > max_length_)"
+new = "if (false)"
+
+[[exercise.mutant]]
+desc = 'an endless line without an ending fills the memory'
+file = "line_decoder.hpp"
+old = "if (length > max_length_)"
+new = "if (false)"
+
+[[exercise.mutant]]
+desc = 'a line of maximal length is refused if the "\r" arrives before the "\n"'
+file = "line_decoder.hpp"
+old = '''(pending_.ends_with('\r') ? 1 : 0)'''
+new = "0"
+
+[[exercise]]
+id = "poll_loop"
+dir = "07_poll_loop"
+title = "One thread, many clients"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["poll_loop.hpp"]
+concepts = ["poll", "event loop", "non-blocking sockets", "outbox"]
+docs = ["https://man7.org/linux/man-pages/man2/poll.2.html", "https://man7.org/linux/man-pages/man2/send.2.html"]
+hints = [
+  'Build a `std::vector<pollfd>`: first the listener, then one entry per client. After `poll`, entry i + 1 belongs to client i, as long as you add and remove nobody.',
+  'Handle the clients first, remove the dead ones, and accept new ones last. Then the numbers always fit.',
+  'Reading: `n > 0` goes to the outbox, `n == 0` means gone, and for `n < 0` look at errno: EAGAIN, EWOULDBLOCK and EINTR are harmless.',
+  'Sending: `send` returns how much it took. Erase that much from the front of the outbox and keep the rest.',
+  'The events for a client: `c.outbox.empty() ? POLLIN : POLLIN | POLLOUT`. Remove dead clients from the back to the front.',
+]
+
+[[exercise]]
+id = "udp_ask"
+dir = "08_udp_ask"
+title = "Questions on postcards"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["udp_ask.hpp"]
+concepts = ["UDP", "retries", "deadlines", "request ids"]
+docs = ["https://man7.org/linux/man-pages/man7/udp.7.html", "https://en.cppreference.com/w/cpp/chrono/steady_clock"]
+hints = [
+  'You need two loops. The outer one counts the attempts: send, then wait. The inner one receives packets until the right one comes or the time is up.',
+  'Before the inner loop, compute `deadline = steady_clock::now() + timeout`. Each `poll` gets only the time that is left.',
+  'Compare the start of the packet with the id *and* the space: `answer.starts_with("17 ")`.',
+  'If `recv` fails, nobody listens. Sleep until the deadline (`std::this_thread::sleep_until`), then go on with the next attempt.',
+]
+
+[[exercise]]
+id = "socket_deadlines"
+dir = "09_socket_deadlines"
+title = "The slowest client in the world"
+kind = "fix"
+mode = "test"
+level = 4
+edit = ["socket_deadlines.hpp"]
+concepts = ["deadlines", "Slowloris", "non-blocking connect", "SO_ERROR"]
+docs = ["https://man7.org/linux/man-pages/man2/connect.2.html", "https://man7.org/linux/man-pages/man2/poll.2.html", "https://en.cppreference.com/w/cpp/utility/expected"]
+hints = [
+  'Where does the time for the next byte start in `read_line`? Compute the deadline once, before the loop.',
+  'Both functions need the same thing: wait for an event until a deadline. Write one helper for it, for example `bool wait_until(int fd, short events, Clock::time_point deadline)`.',
+  '`connect` has three outcomes: 0 (connected), -1 with EINPROGRESS (wait), -1 with something else (failed already).',
+  'After waiting, ask for SO_ERROR as in the comment. A value other than 0 is the error code of the connection.',
+  'Finally make the socket blocking again: keep the result of `fcntl(fd, F_GETFL, 0)` from before `set_nonblocking`, and set it again with F_SETFL.',
+]
+
+[[exercise]]
+id = "asio_lifetime"
+dir = "10_asio_lifetime"
+title = "Bug hunt: the session that died too early"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["asio_lifetime.hpp"]
+timeout = 30
+concepts = ["Asio", "std::enable_shared_from_this", "asynchronous lifetime", "buffers"]
+docs = ["https://en.cppreference.com/w/cpp/memory/enable_shared_from_this", "https://think-async.com/Asio/asio-1.30.2/doc/asio/tutorial.html", "https://think-async.com/Asio/asio-1.30.2/doc/asio/reference/async_write.html"]
+hints = [
+  'Follow one session. Who owns it after `accept` has returned? And when does the handler of `read` run?',
+  'Derive Session from `std::enable_shared_from_this<Session>` and create it with `std::make_shared`.',
+  'Each handler has to keep the session alive: `[this, self = shared_from_this()](...)`.',
+  'Now the second question. `answer` returns before the text has been sent. Where does the text live? Make it a member.',
+]
+
+[[exercise]]
+id = "asio_coroutines"
+dir = "11_asio_coroutines"
+title = "Waiting without blocking"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["asio_coroutines.hpp"]
+timeout = 30
+concepts = ["asio::awaitable", "co_await", "asio::steady_timer", "cancellation"]
+docs = ["https://think-async.com/Asio/asio-1.30.2/doc/asio/overview/composition/cpp20_coroutines.html", "https://think-async.com/Asio/asio-1.30.2/doc/asio/reference/steady_timer.html"]
+hints = [
+  '`serve` is a loop: `tcp::socket socket = co_await acceptor.async_accept(asio::use_awaitable);`, then `co_spawn` a `talk` for it.',
+  '`read_line`: create the timer with `co_await asio::this_coro::executor` and `idle`. Then await `async_read_until(...) || timer.async_wait(...)`.',
+  '`std::get<0>(result)` is the length of the line with its "\n". Take that much out of the buffer and leave the rest.',
+  'Parsing: `std::istringstream in(line);` and `in >> command >> a >> b`. Then try to read one more word: if that works, there was too much.',
+  'Put a try block around the loop in `talk` and catch `asio::system_error`: the client has gone.',
+]
+
+[[exercise]]
+id = "chat_server"
+dir = "12_chat_server"
+title = "Checkpoint: a chat server"
+kind = "project"
+mode = "test"
+level = 4
+timeout = 30
+edit = ["chat_server.hpp"]
+concepts = ["event loop", "line protocol", "backpressure", "separating network and logic"]
+docs = ["https://man7.org/linux/man-pages/man2/poll.2.html", "https://www.rfc-editor.org/rfc/rfc1459"]
+hints = [
+  'Start with your solution of poll_loop. Replace "put it in the outbox" with "put it in the inbox, then cut out complete lines".',
+  'Separate two worlds: functions that move bytes (accept, receive, flush), and functions that know the chat (`handle(client, line)`, `tell`, `tell_others`). The second kind makes no system calls.',
+  '`tell` appends to an outbox. If that grows above max_outbox, it only sets `gone = true`. The same for /quit and lines that are too long.',
+  'Remove clients in one function at the end of `run_once`. The message "* NAME left" goes to the others, and one of them may then be over the limit: repeat until nobody is marked.',
+  'Messages must go out soon: after handling all input, try to send every outbox with something in it. POLLOUT is only for what did not fit.',
+]

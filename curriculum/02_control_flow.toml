@@ -1,0 +1,180 @@
+id = "02_control_flow"
+title = "Control flow"
+part = "Foundations"
+summary = 'Decisions and loops: if, switch, for and while. With them, programs stop being a list of steps and start to react.'
+
+[[exercise]]
+id = "if_else"
+dir = "01_if_else"
+title = "What does the ticket cost?"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["if_else.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["if", "else", "&& and ||", "bool"]
+docs = ["https://en.cppreference.com/w/cpp/language/if", "https://en.cppreference.com/w/cpp/language/operator_logical"]
+hints = [
+  'Write the rules as ifs in the same order as in the comment. The first one that fits returns its price.',
+  'Mind the borders: "under 6" is `age < 6`, and "from 65 years on" is `age >= 65`.',
+  'The rule for 8 euros has two ways to be true, so join them with ||: under 18, or a student.',
+  'For is_cheap you need || for the two days and && for the hour. Put the two days in parentheses.',
+]
+
+[[exercise]]
+id = "loops"
+dir = "02_loops"
+title = "Again, and again, and again"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["loops.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["for", "while", "do-while", "nested loops"]
+docs = ["https://en.cppreference.com/w/cpp/language/for", "https://en.cppreference.com/w/cpp/language/while", "https://en.cppreference.com/w/cpp/language/do"]
+hints = [
+  'All four have the same shape: a variable for the result before the loop, a loop that changes it, and a `return` after the loop.',
+  'count_digits: count one digit, divide n by 10, and go on as long as something is left. Which kind of loop counts a digit even for 0?',
+  'fizzbuzz: a number can be divided by 3 if `i % 3 == 0`. Ask for "by both" first, otherwise "Fizz" always wins. Add the space before each entry, except when i is 1.',
+  'triangle: the outer loop counts the lines from 1 to height. The inner loop adds as many stars as the number of the line. After the inner loop, add a newline.',
+]
+
+[[exercise]]
+id = "range_for"
+dir = "03_range_for"
+title = "One after the other"
+kind = "fix"
+mode = "test"
+level = 1
+edit = ["range_for.hpp"]
+concepts = ["range-based for", "references in loops", "out of bounds"]
+docs = ["https://en.cppreference.com/w/cpp/language/range-for", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#es71-prefer-a-range-for-statement-to-a-for-statement-when-there-is-a-choice"]
+hints = [
+  'raise_all changes something in each round, but not the list. The comment at the top shows the one character that makes the difference.',
+  'total: a list with 3 elements has the positions 0, 1 and 2. Which positions does this loop visit? A loop without an index avoids the question.',
+  'count_vowels: play it through for "banana", with pen and paper. What happens at the end of the very first round?',
+  'The counter has to be created before the loop, and the `return` belongs after it.',
+]
+
+[[exercise]]
+id = "switch_enum"
+dir = "04_switch_enum"
+title = "A new light"
+kind = "fix"
+mode = "test"
+level = 1
+edit = ["switch_enum.hpp"]
+concepts = ["enum class", "switch", "-Wswitch"]
+docs = ["https://en.cppreference.com/w/cpp/language/enum", "https://en.cppreference.com/w/cpp/language/switch", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#enum3-prefer-class-enums-over-plain-enums"]
+flags = ["-Werror=switch"]
+hints = [
+  'The compiler names the value it misses and the line of each switch that misses it.',
+  'Each of the three functions needs one more case, in the same style as the others.',
+  'A case looks like this: `case Light::yellow: return 3;`. In `next`, the result is a Light, so it is written `Light::...` as well.',
+]
+
+[[exercise]]
+id = "fallthrough"
+dir = "05_fallthrough"
+title = "Bug hunt: the greedy vending machine"
+kind = "debug"
+mode = "test"
+level = 1
+edit = ["fallthrough.hpp"]
+concepts = ["switch", "break", "[[fallthrough]]"]
+docs = ["https://en.cppreference.com/w/cpp/language/switch", "https://en.cppreference.com/w/cpp/language/attributes/fallthrough"]
+hints = [
+  'Put your finger on the case for the capital A and follow the program line by line. It only stops at a break, a return or the closing brace.',
+  'In price, every drink needs a break after its price is set. One break is there already, but in the wrong place.',
+  'In benefits it is the other way round: level 3 should also collect the text of 2 and 1. Which breaks have to go, and which one is missing?',
+  'Where you want to fall through, write `[[fallthrough]];` in the place of the break.',
+]
+
+[[exercise]]
+id = "break_continue"
+dir = "06_break_continue"
+title = "Leaving early"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["break_continue.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["break", "continue", "early return", "nested loops"]
+docs = ["https://en.cppreference.com/w/cpp/language/break", "https://en.cppreference.com/w/cpp/language/continue"]
+hints = [
+  'sale_total: one of the special numbers needs `break`, the other one `continue`.',
+  'smallest_divisor: start with 2 and count upwards until `n % divisor` is 0.',
+  'has_pair: two loops with an index, one inside the other. If the inner one starts one place after the outer one, no number meets itself.',
+  'Use `return true;` as soon as a pair is found. You can only be sure that there is none when both loops are finished.',
+]
+
+[[exercise]]
+id = "leap_year"
+dir = "07_leap_year"
+title = "Your turn to test"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["leap_year_test.cpp"]
+concepts = ["TEST_CASE", "CHECK", "edge cases"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/tutorial.md", "https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md"]
+hints = [
+  'There are four kinds of years: not divisible by 4, divisible by 4, by 100, and by 400. Test one of each.',
+  'Good years are 2023, 2024, 1900 and 2000. An even year such as 2022 is useful as well.',
+  'For days_in_month: `CHECK(days_in_month(4, 2023) == 30);`. Test February in two different years, and all of the other months: there are only eleven.',
+  'What about months that do not exist, such as 0 and 13?',
+]
+
+[[exercise.mutant]]
+desc = 'every even year counts as a leap year'
+file = "leap_year.hpp"
+old = "year % 4 == 0"
+new = "year % 2 == 0"
+
+[[exercise.mutant]]
+desc = 'the exception for years ending in 00 is forgotten'
+file = "leap_year.hpp"
+old = "return false;"
+new = "return true;"
+
+[[exercise.mutant]]
+desc = 'the 400 year rule is forgotten'
+file = "leap_year.hpp"
+old = "return true;"
+new = "return false;"
+
+[[exercise.mutant]]
+desc = 'February always has 28 days'
+file = "leap_year.hpp"
+old = "? 29 : 28"
+new = "? 28 : 28"
+
+[[exercise.mutant]]
+desc = 'one of the months with 30 days suddenly has 31'
+file = "leap_year.hpp"
+old = "case 4: case 6: case 9: case 11: return 30;"
+new = "case 4: case 6: case 11: return 30; case 9:"
+
+[[exercise.mutant]]
+desc = 'months that do not exist have 31 days'
+file = "leap_year.hpp"
+old = "default: return 0;"
+new = "default: return 31;"
+
+[[exercise]]
+id = "robot_vacuum"
+dir = "08_robot_vacuum"
+title = "Checkpoint: the robot vacuum cleaner"
+kind = "project"
+mode = "test"
+level = 2
+edit = ["robot_vacuum.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["loops", "switch", "state", "characters"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string", "https://en.cppreference.com/w/cpp/language/switch"]
+hints = [
+  'Go in small steps: first only R, L and C, then the walls, then Q, and the numbers last. The tests are in the same order.',
+  'Before the loop, create a variable for the position. In the loop over the commands, a switch decides what to do. floor.size() is the number of tiles.',
+  'Check for the wall before you move. In a switch, `break` leaves only the switch, so for Q a `return floor;` is simpler.',
+  'For the numbers, keep a variable `repeat` that starts at 1. A digit stores its value there and goes on with the next character. Everything else runs `repeat` times in an inner loop, and afterwards repeat is 1 again.',
+]

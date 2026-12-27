@@ -8,7 +8,7 @@
 #include <functional>
 #include <future>
 #include <mutex>
-#include <regex>
+#include <thread>
 #include <sstream>
 
 #include "core/process.hpp"
@@ -163,77 +163,33 @@ struct Workspace {
     }
 };
 
-std::vector<Problem> parse_diagnostics(const std::string& output, const Exercise& e, Strings& warnings) {
-    static const std::regex line_re(R"(^([^\s:][^:\n]*):(\d+):(?:(\d+):)? (fatal error|error|warning): (.*)$)");
-    static const std::regex link_re(R"(.*(undefined reference to|multiple definition of|Undefined symbols|duplicate symbol|undefined symbol).*)");
+// Messages in English and with plain quotes, whatever the learner's language.
+Strings compiler_env() { return {"LC_ALL=C", "LANGUAGE="}; }
+
+// "CMake Error at CMakeLists.txt:3 (add_executable):", and the text below it.
+std::vector<Problem> parse_cmake_errors(const std::string& output, const std::string& ours) {
     std::vector<Problem> out;
     std::istringstream in(output);
-    std::string instantiated_file;  // where the learner's code triggered it
-    int instantiated_line = 0;
-    static const std::regex from_re(R"(^\s*([^\s:][^:\n]*):(\d+):(\d+):\s+(required from here|note: in instantiation).*)");
+    bool reading = false;
     for (std::string line; std::getline(in, line);) {
-        std::smatch m;
-        if (line.size() > 2000) line.resize(2000);  // libstdc++ regex recurses
-        if (std::regex_match(line, m, line_re)) {
-            Problem p{m[1], std::stoi(m[2]), m[3].matched ? std::stoi(m[3]) : 0, m[5], m[4] == "warning"};
-            if (p.warning) {
-                warnings.push_back(line);
-                continue;
-            }
-            if (!p.file.starts_with(e.rel_dir()) && instantiated_line) {
-                p.file = instantiated_file;
-                p.line = instantiated_line;
-                p.column = 0;
-            }
-            out.push_back(std::move(p));
-        } else if (std::regex_match(line, m, from_re)) {
-            if (std::string f = m[1]; f.starts_with(e.rel_dir())) {
-                instantiated_file = f;
-                instantiated_line = std::stoi(m[2]);
-            }
-        } else if (std::regex_match(line, m, link_re)) {
-            Problem p{"", 0, 0, line.substr(line.find(m[1].str())), false};
-            if (std::ranges::none_of(out, [&](auto& q) { return q.message == p.message; })) out.push_back(std::move(p));
+        constexpr std::string_view at = "CMake Error at ", plain = "CMake Error: ";
+        if (line.starts_with(at)) {
+            auto colon = line.find(':', at.size());
+            if (colon == std::string::npos) continue;
+            std::string file = line.substr(at.size(), colon - at.size());
+            if (!file.contains('/') || !fs::path(file).is_absolute()) file = file.starts_with(ours) ? file : ours + "/" + file;
+            out.push_back({file, std::atoi(line.c_str() + colon + 1), 0, "", false, "", {}});
+            reading = true;
+        } else if (line.starts_with(plain)) {
+            out.push_back({"", 0, 0, line.substr(plain.size()), false, "", {}});
+            reading = false;
+        } else if (reading) {
+            auto first = line.find_first_not_of(' ');
+            auto& text = out.back().message;
+            if (first == std::string::npos) reading = text.empty();
+            else if (first == 0) reading = false;
+            else text += (text.empty() ? "" : " ") + strip_right(line.substr(first));
         }
-    }
-    return out;
-}
-
-bool is_sanitizer_report(const std::string& s) {
-    return s.contains("Sanitizer:") || s.contains(": runtime error: ") || s.contains("ThreadSanitizer");
-}
-
-// The first stack frame inside the exercise is where to look.
-std::vector<Problem> parse_sanitizer(const std::string& output, const Exercise& e) {
-    static const std::regex ub_re(R"(^([^\s:]+):(\d+):(\d+): runtime error: (.*)$)");
-    static const std::regex head_re(R"(.*(AddressSanitizer|LeakSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer): (.*)$)");
-    static const std::regex frame_re(R"(^\s*#\d+ .* ([^\s:]+):(\d+)(?::(\d+))?.*$)");
-    std::istringstream in(output);
-    Problem p;
-    for (std::string line; std::getline(in, line);) {
-        std::smatch m;
-        if (line.size() > 2000) line.resize(2000);
-        if (std::regex_match(line, m, ub_re)) return {{m[1], std::stoi(m[2]), std::stoi(m[3]), m[4], false}};
-        if (p.message.empty() && std::regex_match(line, m, head_re)) p.message = m[1].str() + ": " + m[2].str();
-        if (!p.message.empty() && std::regex_match(line, m, frame_re) && m[1].str().starts_with(e.rel_dir())) {
-            p.file = m[1];
-            p.line = std::stoi(m[2]);
-            p.column = m[3].matched ? std::stoi(m[3]) : 0;
-            break;
-        }
-    }
-    if (p.message.empty()) return {};
-    return {p};
-}
-
-// support/doctest_main.cpp prints "✗ file:line" before each failed check.
-std::vector<Problem> parse_test_failures(const std::string& output) {
-    static const std::regex re(R"(^\s*(?:✗ )?([^\s:]+):(\d+):?(?: Failure)?$)");
-    std::vector<Problem> out;
-    std::istringstream in(output);
-    for (std::string line; std::getline(in, line);) {
-        std::smatch m;
-        if (line.size() < 400 && std::regex_match(line, m, re)) out.push_back({m[1], std::stoi(m[2]), 0, "", false});
     }
     return out;
 }
@@ -247,7 +203,7 @@ CheckResult check_cmake(const Workspace& w) {
     }
     fs::path build = w.dir.parent_path() / "cmake-build";
     fs::remove_all(build);
-    Strings env{"CXX=" + toolchain().cxx, "CC=" + toolchain().cc, "CPPLING_ROOT=" + w.course.root.string(), "CTEST_OUTPUT_ON_FAILURE=1"};
+    Strings env{"CXX=" + toolchain().cxx, "CC=" + toolchain().cc, "CPPLING_ROOT=" + w.course.root.string(), "CTEST_OUTPUT_ON_FAILURE=1", "LC_ALL=C", "NO_COLOR=1"};
     struct Step {
         const char* what;
         Strings cmd;
@@ -266,14 +222,8 @@ CheckResult check_cmake(const Workspace& w) {
         r.stage = p.timed_out ? Stage::timeout : s.stage;
         r.summary = s.what;
         r.detail = text;
-        r.problems = parse_diagnostics(text, w.exercise, r.warnings);
-        static const std::regex cm(R"(CMake Error at ([^\s:]+):(\d+)[^\n]*\n+\s*([^\n]*))");
-        std::smatch m;
-        if (r.problems.empty() && std::regex_search(text, m, cm)) {
-            std::string f = m[1];
-            if (!f.contains('/')) f = w.exercise.rel_dir() + "/" + f;
-            r.problems.push_back({f, std::stoi(m[2]), 0, m[3], false});
-        }
+        auto d = parse_diagnostics(text, w.shown_as);
+        r.problems = d.errors.empty() ? parse_cmake_errors(text, w.shown_as) : std::move(d.errors);
         return r;
     }
     r.stage = Stage::passed;
@@ -308,7 +258,7 @@ Built build(const Workspace& w, CheckResult& r) {
         Strings cmd{toolchain().cxx};
         cmd.insert(cmd.end(), flags.begin(), flags.end());
         cmd.insert(cmd.end(), {"-I" + w.dir.string(), "-c", sources[i], "-o", objects[i]});
-        jobs.push_back(std::async(std::launch::async, [cmd, dir = w.dir] { return run_process(cmd, {.cwd = dir}); }));
+        jobs.push_back(std::async(std::launch::async, [cmd, dir = w.dir] { return run_process(cmd, {.cwd = dir, .env = compiler_env()}); }));
     }
     bool ok = true;
     for (auto& j : jobs) {
@@ -326,11 +276,14 @@ Built build(const Workspace& w, CheckResult& r) {
         for (auto* l : libs) std::ranges::copy(l->link, std::back_inserter(cmd));
         if (toolchain().libcxx && !std::string(toolchain().version).contains("Apple")) cmd.push_back("-lc++experimental");
         cmd.insert(cmd.end(), {"-o", binary});
-        auto p = run_process(cmd, {.cwd = w.dir});
+        auto p = run_process(cmd, {.cwd = w.dir, .env = compiler_env()});
         r.raw += w.relocate(p.output);
         ok = p.ok();
     }
-    r.problems = parse_diagnostics(r.raw, e, r.warnings);
+    auto found = parse_diagnostics(r.raw, w.shown_as);
+    r.problems = std::move(found.errors);
+    std::erase_if(found.warnings, [&](auto& p) { return !p.file.starts_with(w.shown_as); });
+    r.warnings = std::move(found.warnings);
     if (!ok) {
         r.stage = Stage::build;
         auto n = r.problems.size();
@@ -346,9 +299,10 @@ ProcessResult execute(const Workspace& w, const std::string& binary) {
     return run_process({binary}, {.cwd = w.dir,
                                   .input = w.exercise.input,
                                   .timeout = std::chrono::seconds(w.exercise.timeout),
-                                  .env = {"ASAN_OPTIONS=color=never:detect_stack_use_after_return=1:abort_on_error=0",
+                                  .env = {"ASAN_OPTIONS=color=never:detect_stack_use_after_return=1:abort_on_error=0:handle_segv=2:handle_sigbus=2:handle_sigfpe=2",
                                           "UBSAN_OPTIONS=print_stacktrace=1:color=never", "TSAN_OPTIONS=color=never:halt_on_error=1",
-                                          "GTEST_COLOR=no", "NO_COLOR=1", "CPPLING_ROOT=" + w.course.root.string()}});
+                                          "GTEST_COLOR=no", "NO_COLOR=1", "CPPLING_ROOT=" + w.course.root.string()},
+                                  .fixed_addresses = !sanitizer_flags(w.exercise).empty()});
 }
 
 // Fills in the result of running a built program. True when it ended well.
@@ -361,29 +315,40 @@ bool judge(const Workspace& w, const ProcessResult& p, CheckResult& r) {
         r.detail = text.substr(0, 4000);
         return false;
     }
-    if (!p.ok() && is_sanitizer_report(text)) {
-        r.stage = Stage::sanitizer;
-        r.problems = parse_sanitizer(text, w.exercise);
-        r.summary = r.problems.empty() ? "A sanitizer stopped the program" : r.problems.front().message;
+    if (p.ok()) {
         r.detail = text;
-        return false;
-    }
-    if (p.signal) {
-        r.stage = Stage::crash;
-        r.summary = std::string("The program crashed: ") + strsignal(p.signal);
-        r.detail = text;
-        r.problems = parse_test_failures(text);
-        return false;
-    }
-    if (p.exit_code != 0) {
-        r.stage = Stage::tests;
-        r.problems = parse_test_failures(text);
-        r.summary = w.exercise.mode == Mode::run ? "The program ended with exit code " + std::to_string(p.exit_code) : "It builds, but the tests aren't happy yet";
-        r.detail = text;
-        return false;
+        return true;
     }
     r.detail = text;
-    return true;
+    auto tests = parse_tests(text);
+    if (is_sanitizer_report(text)) {
+        r.stage = Stage::sanitizer;
+        r.problems = parse_sanitizer(text, w.shown_as);
+        if (text.contains("FATAL: ThreadSanitizer: unexpected memory mapping") || text.contains("Shadow memory range interleaves")) {
+            r.stage = Stage::setup;
+            r.problems.clear();
+            r.summary = "The sanitizer can't start on this system";
+            r.detail = "The kernel spreads addresses too widely for this version of the sanitizer.\nTry: sudo sysctl vm.mmap_rnd_bits=28";
+            return false;
+        }
+        r.summary = r.problems.empty() ? "A sanitizer stopped the program" : r.problems.front().message;
+        return false;
+    }
+    r.problems = std::move(tests.failures);
+    r.printed = std::move(tests.printed);
+    r.tests_failed = tests.failed;
+    r.tests_total = tests.total;
+    if (p.signal) {
+        r.stage = Stage::crash;
+        auto e = uncaught_exception(text);
+        r.summary = e.empty() ? std::string("The program crashed: ") + strsignal(p.signal) : "Nobody caught this exception: " + e;
+        return false;
+    }
+    r.stage = Stage::tests;
+    if (w.exercise.mode == Mode::run) r.summary = "The program ended with exit code " + std::to_string(p.exit_code) + ", which means an error";
+    else if (tests.total > 0) r.summary = "It builds, and " + std::to_string(tests.total - tests.failed) + " of " + std::to_string(tests.total) + " tests pass";
+    else r.summary = "It builds, but the tests aren't happy yet";
+    return false;
 }
 
 CheckResult check_mutants(const Workspace& w) {
@@ -394,10 +359,10 @@ CheckResult check_mutants(const Workspace& w) {
         if (r.stage == Stage::tests) r.summary = "Your tests fail on the correct code, so they expect the wrong thing";
         return r;
     }
-    for (std::size_t i = 0; i < w.exercise.mutants.size(); ++i) {
-        const auto& m = w.exercise.mutants[i];
+    const auto& mutants = w.exercise.mutants;
+    // True when the learner's tests notice the bug.
+    auto caught = [&w](const Mutant& m, std::size_t i) {
         fs::path base = w.dir.parent_path() / ("mutant" + std::to_string(i));
-        fs::remove_all(base);
         fs::create_directories(base);
         fs::copy(w.dir, base / "src", fs::copy_options::recursive);
         std::string text = read_file(base / "src" / m.file);
@@ -412,15 +377,28 @@ CheckResult check_mutants(const Workspace& w) {
         if (!mb.ok) throw std::runtime_error("mutant '" + m.desc + "' doesn't compile:\n" + mr.raw);
         bool survived = judge(mw, execute(mw, mb.binary), mr);
         fs::remove_all(base);
-        if (survived) {
-            r.stage = Stage::survived;
-            r.summary = "Your tests pass, but caught only " + std::to_string(i) + " of " + std::to_string(w.exercise.mutants.size()) + " planted bugs";
-            r.detail = "Not caught yet: " + m.desc;
-            return r;
+        return !survived;
+    };
+    std::size_t missed = 0;
+    const std::size_t at_once = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+    for (std::size_t i = 0; i < mutants.size(); i += at_once) {
+        std::vector<std::future<bool>> batch;
+        for (std::size_t k = i; k < std::min(i + at_once, mutants.size()); ++k) batch.push_back(std::async(std::launch::async, caught, std::cref(mutants[k]), k));
+        for (std::size_t k = 0; k < batch.size(); ++k) {
+            r.bugs.push_back({mutants[i + k].desc, batch[k].get()});
+            if (!r.bugs.back().caught) {
+                ++missed;
+                r.detail = "Not caught: " + r.bugs.back().desc;
+            }
         }
     }
+    if (missed) {
+        r.stage = Stage::survived;
+        r.summary = "Your tests pass, but caught only " + std::to_string(mutants.size() - missed) + " of " + std::to_string(mutants.size()) + " planted bugs";
+        return r;
+    }
     r.stage = Stage::passed;
-    r.summary = "Your tests caught all " + std::to_string(w.exercise.mutants.size()) + " planted bugs";
+    r.summary = "Your tests caught " + (mutants.size() == 1 ? std::string("the planted bug") : "all " + std::to_string(mutants.size()) + " planted bugs");
     return r;
 }
 
@@ -445,12 +423,37 @@ CheckResult check_workspace(const Workspace& w) {
     return r;
 }
 
+struct TemporaryFolder {
+    fs::path path;
+    explicit TemporaryFolder(fs::path p) : path(std::move(p)) {
+        fs::remove_all(path);
+        fs::create_directories(path);
+    }
+    ~TemporaryFolder() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    TemporaryFolder(const TemporaryFolder&) = delete;
+    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
+};
+
+// Folders that an interrupted check left behind.
+void sweep(const fs::path& builds) {
+    std::error_code ec;
+    for (auto& d : fs::directory_iterator(builds, ec)) {
+        auto changed = fs::last_write_time(d, ec);
+        if (!ec && fs::file_time_type::clock::now() - changed > std::chrono::hours(2)) fs::remove_all(d, ec);
+    }
+}
+
 // Everything is built from a copy, so exercises/ stays free of build files.
 CheckResult check_copy(const Course& c, const Exercise& e, bool solution) {
-    fs::path base = c.root / ".cppling" / "build" / (e.id + (solution ? "-solution" : ""));
-    fs::remove_all(base);
-    fs::create_directories(base);
+    auto start = std::chrono::steady_clock::now();
     if (!fs::exists(c.root / e.rel_dir())) throw std::runtime_error("the folder " + e.rel_dir() + " is missing");
+    sweep(c.root / ".cppling" / "build");
+    // The number keeps a dashboard and a command in another terminal apart.
+    TemporaryFolder folder(c.root / ".cppling" / "build" / (e.id + (solution ? "-solution-" : "-") + std::to_string(getpid())));
+    const fs::path& base = folder.path;
     fs::copy(c.root / e.rel_dir(), base / "src", fs::copy_options::recursive);
     if (solution) {
         for (auto& f : e.edit)
@@ -458,8 +461,7 @@ CheckResult check_copy(const Course& c, const Exercise& e, bool solution) {
         fs::copy(c.root / e.rel_solution(), base / "src", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     }
     auto r = check_workspace({c, e, base / "src", solution ? e.rel_solution() : e.rel_dir()});
-    std::error_code ec;
-    if (solution) fs::remove_all(base, ec);
+    r.took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     return r;
 }
 
@@ -493,6 +495,7 @@ const Toolchain& toolchain() {
 std::vector<std::string> compile_flags(const Course& c, const Exercise& e) {
     Strings f = standard_flags();
     f.insert(f.end(), {"-Wall", "-Wextra", "-fdiagnostics-color=never"});
+    if (!toolchain().clang) f.push_back("-fdiagnostics-column-unit=byte");
     std::ranges::copy(base_flags(e), std::back_inserter(f));
     std::ranges::copy(include_flags(c), std::back_inserter(f));
     std::ranges::copy(e.flags, std::back_inserter(f));

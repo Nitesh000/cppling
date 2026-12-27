@@ -1,0 +1,190 @@
+id = "16_build_systems"
+title = "Build systems & linking"
+part = "Building programs"
+summary = 'How many files become one program. Understand the compiler, the linker and CMake once, and hours of mysterious errors disappear.'
+
+[[exercise]]
+id = "odr_headers"
+dir = "01_odr_headers"
+title = "Bug hunt: the function that existed twice"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["temperature.hpp"]
+concepts = ["One Definition Rule", "linker", "inline functions", "inline variables"]
+docs = ["https://en.cppreference.com/w/cpp/language/definition", "https://en.cppreference.com/w/cpp/language/inline"]
+hints = [
+  'The message "multiple definition of ..." comes from the linker, not the compiler. `#pragma once` only helps within one .cpp file, and here three .cpp files include the header.',
+  'One keyword in front of a definition means: this may appear in several .cpp files, keep one of them. It works for functions, and since C++17 for variables too.',
+  'Did you write `static`? Then every .cpp file has a private counter, and the test notices. Use `inline` for the variable and for both functions.',
+]
+
+[[exercise]]
+id = "include_guards"
+dir = "02_include_guards"
+title = "Headers that include each other"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["order.hpp", "customer.hpp", "money.hpp"]
+flags = ["-fmax-errors=2"]
+concepts = ["#pragma once", "include guards", "forward declarations"]
+docs = ["https://en.cppreference.com/w/cpp/preprocessor/include", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rs-guards"]
+hints = [
+  '"nested depth 200" means that order.hpp pastes customer.hpp, which pastes order.hpp, and so on. Give all three headers a guard first. The circle stops, and a different error shows the real problem.',
+  'order.hpp and customer.hpp need each other. Which of the two gets along with only a pointer to the other type?',
+  'An Order only stores a `const Customer*`. So order.hpp needs no `#include "customer.hpp"`, only the line `struct Customer;` before the struct Order.',
+]
+
+[[exercise]]
+id = "odr_silent"
+dir = "03_odr_silent"
+title = "Bug hunt: the wrong Escaper"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["csv_export.cpp", "html_export.cpp"]
+concepts = ["anonymous namespace", "internal linkage", "One Definition Rule"]
+docs = ["https://en.cppreference.com/w/cpp/language/namespace#Unnamed_namespaces", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rs-unnamed2"]
+hints = [
+  'Look at the output of the failing test. Which of the two files produces text in this style?',
+  'Both files define a struct with the same name, and a member function with the same signature. The linker sees one name and keeps one function.',
+  'Put each struct Escaper into its own `namespace { ... }`. The function that exporters.hpp announces must stay outside.',
+]
+
+[[exercise]]
+id = "pimpl"
+dir = "04_pimpl"
+title = "Hide the engine room"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["thermostat.hpp", "thermostat.cpp"]
+concepts = ["pimpl", "incomplete types", "compile times", "ABI"]
+docs = ["https://en.cppreference.com/w/cpp/language/pimpl", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Ri-pimpl"]
+hints = [
+  'In the header, the private part becomes `struct Impl; std::unique_ptr<Impl> impl_;`. In the .cpp file, `struct Thermostat::Impl { ... };` gets the four old members.',
+  'An error about "sizeof" and an "incomplete type"? The compiler generated a destructor or a move operation in the header, where Impl is unknown.',
+  'Declare `~Thermostat();`, `Thermostat(Thermostat&&) noexcept;` and `Thermostat& operator=(Thermostat&&) noexcept;` in the header. In the .cpp file, define them with `= default`, after Impl.',
+  'The constructor: `: impl_(std::make_unique<Impl>())`, then fill in `impl_->room` and `impl_->target`. Everywhere else, `room_` becomes `impl_->room`.',
+]
+
+[[exercise]]
+id = "c_api"
+dir = "05_c_api"
+title = "Speak C with the rest of the world"
+kind = "complete"
+mode = "cmake"
+level = 3
+edit = ["wordcount.h", "wordcount.cpp"]
+concepts = ['extern "C"', "name mangling", "opaque handles", "exceptions at boundaries"]
+docs = ["https://en.cppreference.com/w/cpp/language/language_linkage", "https://isocpp.org/wiki/faq/mixing-c-and-cpp"]
+hints = [
+  'The linker looks for "wc_create", but the C++ compiler wrote something like "_Z9wc_createv". So start with the header.',
+  '''Open the block with `#ifdef __cplusplus`, `extern "C" {`, `#endif` on three lines, after the #include. Close it the same way with a single `}`.''',
+  'wc_create is `new wc_counter`, wc_destroy is `delete counter`. Neither the caller nor C knows how to do that.',
+  'Every function that can throw needs try/catch: `catch (const std::length_error&)` returns WC_WORD_TOO_LONG, `catch (...)` returns WC_ERROR. Check for null pointers before that: a std::string made from a null pointer is undefined behaviour.',
+]
+
+[[exercise]]
+id = "cmake_first"
+dir = "06_cmake_first"
+title = "Your first CMakeLists.txt"
+kind = "complete"
+mode = "cmake"
+level = 2
+edit = ["CMakeLists.txt"]
+concepts = ["CMake", "targets", "add_executable", "target_compile_features"]
+docs = ["https://cmake.org/cmake/help/latest/guide/tutorial/index.html", "https://cmake.org/cmake/help/latest/command/add_executable.html"]
+hints = [
+  'You need three commands, and all three are shown in the comment. Only the names and the version differ.',
+  '"undefined reference to greeting" means that the linker never got greeting.cpp. All .cpp files must be listed.',
+  'The feature is called cxx_std_23. The command target_compile_features comes after add_executable, because the target has to exist first.',
+]
+
+[[exercise]]
+id = "cmake_usage"
+dir = "07_cmake_usage"
+title = "Bug hunt: who may see what"
+kind = "debug"
+mode = "cmake"
+level = 3
+edit = ["text/CMakeLists.txt", "report/CMakeLists.txt"]
+concepts = ["PUBLIC, PRIVATE, INTERFACE", "usage requirements", "target_link_libraries"]
+docs = ["https://cmake.org/cmake/help/latest/manual/cmake-buildsystem.7.html#transitive-usage-requirements", "https://cmake.org/cmake/help/latest/command/target_include_directories.html"]
+hints = [
+  'Read the first compiler error. Which target is being built, and what can it not find? Then ask which library should have passed it on.',
+  'One command can have both words: `target_include_directories(x PUBLIC a PRIVATE b)`. The folder src is only for text itself.',
+  'TEXT_INTERNAL_TRACE appears in no public header, so it is a private matter.',
+  'report.hpp includes "text/pad.hpp". So users of report also need text, and report must link to it with PUBLIC.',
+]
+
+[[exercise]]
+id = "cmake_tests"
+dir = "08_cmake_tests"
+title = "Let ctest do the testing"
+kind = "complete"
+mode = "cmake"
+level = 3
+edit = ["CMakeLists.txt"]
+concepts = ["ctest", "add_test", "INTERFACE libraries"]
+docs = ["https://cmake.org/cmake/help/latest/command/add_test.html", "https://cmake.org/cmake/help/latest/manual/cmake-properties.7.html#properties-on-tests"]
+hints = [
+  'Work through the steps one by one. The checks tell you which step comes next.',
+  '`target_link_libraries(roman_test PRIVATE roman doctest)` brings the include folders of both along.',
+  'In a pattern, ^ is the start and $ is the end of the output. The program also prints a line break, so the pattern ends with "\n$".',
+  '`set_tests_properties(cli_rejects PROPERTIES WILL_FAIL TRUE)`. The command accepts several tests at once, which is handy for TIMEOUT.',
+  '"No tests were found" although add_test is there? Then `enable_testing()` is missing.',
+]
+
+[[exercise]]
+id = "cmake_options"
+dir = "09_cmake_options"
+title = "One source, many builds"
+kind = "complete"
+mode = "cmake"
+level = 3
+edit = ["CMakeLists.txt", "CMakePresets.json"]
+concepts = ["option", "configure_file", "CMake presets", "cache variables"]
+docs = ["https://cmake.org/cmake/help/latest/command/option.html", "https://cmake.org/cmake/help/latest/command/configure_file.html", "https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html"]
+hints = [
+  'Order matters: a setting must exist before configure_file or `if()` uses it.',
+  'The generated config.hpp is in ${CMAKE_CURRENT_BINARY_DIR}. The compiler only looks there if you add it with target_include_directories(shop PRIVATE ...).',
+  '`add_library(shop_warnings INTERFACE)`, then `target_compile_options(shop_warnings INTERFACE -Wall -Wextra)`, then link it to shop with PRIVATE.',
+  'A preset is an object in the list "configurePresets", with "name", "inherits": "base" and "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", ... }. Mind the comma between two presets.',
+]
+
+[[exercise]]
+id = "cmake_package"
+dir = "10_cmake_package"
+title = "A library for other people"
+kind = "complete"
+mode = "cmake"
+level = 4
+edit = ["CMakeLists.txt"]
+concepts = ["install", "find_package", "export", "generator expressions"]
+docs = ["https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html", "https://cmake.org/cmake/help/latest/module/CMakePackageConfigHelpers.html"]
+hints = [
+  'Take the four commands from the comment and replace zip by units. Then add the alias: `add_library(units::units ALIAS units)`.',
+  'CMake complains that INTERFACE_INCLUDE_DIRECTORIES contains a path "which is prefixed in the source directory"? That path only exists on your computer. Wrap it: `$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>`.',
+  'And for users of the installed package: `$<INSTALL_INTERFACE:include>`, relative to the prefix.',
+  '`write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/unitsConfigVersion.cmake COMPATIBILITY SameMajorVersion)` takes the version from project(). It only writes the file: a separate `install(FILES ...)` puts it next to unitsConfig.cmake.',
+]
+
+[[exercise]]
+id = "inventory_build"
+dir = "11_inventory_build"
+title = "Checkpoint: a project from top to bottom"
+kind = "project"
+mode = "cmake"
+level = 4
+edit = ["CMakeLists.txt", "include/inventory/money.hpp"]
+concepts = ["project layout", "PROJECT_IS_TOP_LEVEL", "add_subdirectory", "One Definition Rule"]
+docs = ["https://cmake.org/cmake/help/latest/variable/PROJECT_IS_TOP_LEVEL.html", "https://cmake.org/cmake/help/latest/prop_tgt/OUTPUT_NAME.html"]
+hints = [
+  'Everything here appeared in the exercises before: cmake_first, cmake_usage, cmake_options and cmake_tests. Open them next to this one.',
+  '''The version with quotes: `target_compile_definitions(inventory_cli PRIVATE INVENTORY_VERSION="${PROJECT_VERSION}")`.''',
+  '`option(INVENTORY_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})`. Everything about tests goes between if(INVENTORY_BUILD_TESTS) and endif(), enable_testing() too.',
+  'If "embedded" fails, look for CMAKE_SOURCE_DIR in your file. In a bigger project it means the folder of the bigger project. Use CMAKE_CURRENT_SOURCE_DIR.',
+  'money.hpp has two problems you know from the first two exercises of this chapter: it can arrive twice in one file, and its function is defined in several .cpp files.',
+]

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+{{{meta}}}
+<meta name="theme-color" content="#004482">
+<link rel="icon" href="{{root}}/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="{{root}}/site.webmanifest">
+<link rel="stylesheet" href="{{root}}/style.css?v={{version}}">
+<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<nav class="wrap" aria-label="Main">
+<a class="name" href="{{root}}/">cppling</a>
+<ul>
+<li><a href="{{root}}/start/"{{{nav_start}}}>Get started</a></li>
+<li><a href="{{root}}/roadmap/"{{{nav_roadmap}}}>Roadmap</a></li>
+<li><a href="{{root}}/exercises/"{{{nav_exercises}}}>Exercises</a></li>
+<li><a href="{{repo}}">GitHub</a></li>
+</ul>
+<button id="theme" type="button" aria-label="Switch between light and dark" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
+</nav>
+</header>
+{{{body}}}
+<footer class="foot"><div class="wrap">
+<p>cppling is free and open source under the <a href="{{repo}}/blob/master/LICENSE">MIT licence</a>. It is inspired by <a href="https://github.com/rust-lang/rustlings">Rustlings</a> and a sibling of <a href="https://nitesh000.github.io/golangling/">golangling</a>.</p>
+<p>Found a mistake, or have an idea for an exercise? <a href="{{repo}}/issues">Tell us on GitHub</a>.</p>
+</div></footer>
+<script>
+(function(){
+  var root=document.documentElement,b=document.getElementById("theme");
+  b.hidden=false;
+  b.onclick=function(){
+    var dark=root.dataset.theme?root.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme=dark?"light":"dark";
+    try{localStorage.setItem("theme",root.dataset.theme)}catch(e){}
+  };
+  if(navigator.clipboard)document.querySelectorAll("pre.cmd").forEach(function(p){
+    var c=document.createElement("button");c.type="button";c.className="copy";c.textContent="Copy";
+    c.onclick=function(){navigator.clipboard.writeText(p.querySelector("code").textContent.trim()).then(function(){c.textContent="Copied";setTimeout(function(){c.textContent="Copy"},1500)},function(){})};
+    var w=document.createElement("div");w.className="cmdbox";p.replaceWith(w);w.append(p,c);
+  });
+})();
+</script>
+</body>
+</html>

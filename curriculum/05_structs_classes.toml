@@ -1,0 +1,208 @@
+id = "05_structs_classes"
+title = "Structs & classes"
+part = "Foundations"
+summary = 'Make types of your own. A good class makes mistakes hard: it starts out valid, protects its rules and feels as natural as the built-in types.'
+
+[[exercise]]
+id = "order_total"
+dir = "01_order_total"
+title = "Order up!"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["order_total.hpp"]
+concepts = ["struct", "members", "default member values"]
+docs = ["https://en.cppreference.com/w/cpp/language/data_members", "https://en.cppreference.com/w/cpp/language/aggregate_initialization"]
+hints = [
+  'The first error says that Item has no member named quantity. A member looks like a variable: a type, a name, a starting value and a semicolon.',
+  'total: walk over `order.items` with `for (const Item& item : order.items)`, and add price times quantity.',
+  'most_expensive: keep a copy of the best item so far in `best`. `best = item;` copies all members at once. What should come back when there are no items?',
+]
+
+[[exercise]]
+id = "bank_account"
+dir = "02_bank_account"
+title = "The promise of the bank"
+kind = "fix"
+mode = "test"
+level = 1
+edit = ["bank_account.hpp"]
+concepts = ["class", "private", "invariants"]
+docs = ["https://en.cppreference.com/w/cpp/language/access", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-struct"]
+hints = [
+  'Write `private:` near the end of the class and move `cents_` below it. The compiler then shows you who used the open door.',
+  'deposit: before you change anything, check the amount: `if (cents <= 0) return false;`. withdraw needs a second condition.',
+  'transfer can not use `cents_` any more, and does not need to. Which public method takes money out and tells you whether that worked?',
+  'transfer: `if (!from.withdraw(cents)) return false;` and only then deposit into the other account.',
+]
+
+[[exercise]]
+id = "constructors"
+dir = "03_constructors"
+title = "Born ready"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["constructors.hpp"]
+concepts = ["constructors", "member initialiser list", "explicit", "initialisation order"]
+docs = ["https://en.cppreference.com/w/cpp/language/constructor", "https://en.cppreference.com/w/cpp/language/explicit", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-order"]
+hints = [
+  'The errors say that `number_` is const and has no value. Give it one before the body starts: `Ticket(int number) : number_(number), ...`.',
+  'Room: go through the private members from top to bottom. When `area_` gets its value, do `width_` and `length_` have one already?',
+  'Room: either move the declaration of `area_` below the other two, or compute it from the parameters instead of the members. Doing both is best.',
+  'For the third task, put one word in front of the constructor that has a single parameter.',
+]
+
+[[exercise]]
+id = "const_methods"
+dir = "04_const_methods"
+title = "Look, don't touch"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["const_methods.hpp"]
+concepts = ["const member functions", "const references", "encapsulation"]
+docs = ["https://en.cppreference.com/w/cpp/language/member_functions", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rcon-member"]
+hints = [
+  'The compiler says that something "discards qualifiers", or that a method is "not marked const". It means: this method did not promise to leave the object alone.',
+  'Ask of each method: does it change the playlist? If not, write `const` between the closing bracket and the `{`.',
+  'songs() needs two of them: one at the end, for the promise, and one at the front, so that the reference it returns can only be read.',
+]
+
+[[exercise]]
+id = "money_operators"
+dir = "05_money_operators"
+title = "Teaching + new tricks"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["money_operators.hpp"]
+concepts = ["operator overloading", "friend", "*this", "operator<<"]
+docs = ["https://en.cppreference.com/w/cpp/language/operators", "https://en.cppreference.com/w/cpp/language/friend"]
+hints = [
+  '+, - and * create a new amount from the cents: `return Money{ ... };`. += changes its own `cents_` and then returns `*this`.',
+  'Printing: `cents / 100` is the part before the point, `cents % 100` the part after it. What is missing for 1205?',
+  'Printing debts: -50 / 100 is 0, without a minus. Print the `-` yourself first, and continue with the positive amount.',
+  'When the rest is smaller than 10, print an extra 0 in front of it.',
+]
+
+[[exercise]]
+id = "spaceship"
+dir = "06_spaceship"
+title = "The spaceship operator"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["spaceship.hpp"]
+concepts = ["operator<=>", "std::strong_ordering", "= default"]
+docs = ["https://en.cppreference.com/w/cpp/language/default_comparisons", "https://en.cppreference.com/w/cpp/utility/compare/strong_ordering"]
+hints = [
+  'Version: its members are already in the right order, from the most to the least important. Look at the Date example.',
+  'Card: compare the ranks first with <=>. If the result differs from 0, it is already the answer. Otherwise return the comparison of the suits.',
+  '`const auto order = a.rank <=> b.rank;` followed by `if (order != 0) return order;`',
+  'winner: now that cards can be compared, `std::ranges::max` from <algorithm> does the whole job. A loop with `>` works too.',
+]
+
+[[exercise]]
+id = "ticket_machine"
+dir = "07_ticket_machine"
+title = "Bug hunt: everybody is number 1"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["ticket_machine.hpp"]
+concepts = ["static members", "enum class", "type safety"]
+docs = ["https://en.cppreference.com/w/cpp/language/static", "https://en.cppreference.com/w/cpp/language/enum"]
+hints = [
+  'How many variables called `issued_` exist when there are three tickets? How many should exist?',
+  'Compare `issued_` with `count_` in the example at the top, and `issued()` with `count()`. A static method has no `const` at the end.',
+  'After changing to `enum class`, write the full names everywhere, such as `Visitor::child`. One comparison then can not be repaired by adding a name. That is the bug.',
+  'The discount needs two conditions at once: who is it, and which day is it?',
+]
+
+[[exercise]]
+id = "parking_tests"
+dir = "08_parking_tests"
+title = "Now you write the tests"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["parking_tests.cpp"]
+concepts = ["TEST_CASE", "CHECK", "edge cases"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/tutorial.md"]
+hints = [
+  'Go through the comments in parking.hpp. Each sentence there is a promise, and each promise deserves a test. Start with those that say "returns false when".',
+  'The edge: make a garage with 2 places. The second car must get in, the third must not.',
+  'After a refused enter, also check `free_places()` and `is_inside(...)`. A refusal should change nothing.',
+  'For leave: put two cars in and let the second one go. Then check that it is gone AND that the first is still there.',
+]
+
+[[exercise.mutant]]
+desc = 'the last free place can never be used'
+file = "parking.hpp"
+old = "if (free_places() == 0) return false;"
+new = "if (free_places() <= 1) return false;"
+
+[[exercise.mutant]]
+desc = 'a full garage still lets cars in'
+file = "parking.hpp"
+old = "if (free_places() == 0) return false;"
+new = "if (free_places() < 0) return false;"
+
+[[exercise.mutant]]
+desc = 'the same car can enter twice'
+file = "parking.hpp"
+old = "if (is_inside(plate)) return false;"
+new = ""
+
+[[exercise.mutant]]
+desc = 'leave removes the first car, whichever car wanted to go'
+file = "parking.hpp"
+old = "cars_.erase(it);"
+new = "cars_.erase(cars_.begin()); (void)it;"
+
+[[exercise.mutant]]
+desc = 'leave says true, but the car stays inside'
+file = "parking.hpp"
+old = "cars_.erase(it);"
+new = ""
+
+[[exercise.mutant]]
+desc = 'leave returns true for a car that was never inside'
+file = "parking.hpp"
+old = '''            }
+        }
+        return false;
+    }
+
+    bool is_inside'''
+new = '''            }
+        }
+        return true;
+    }
+
+    bool is_inside'''
+
+[[exercise.mutant]]
+desc = 'free_places always returns the number of all places, minus one car at most'
+file = "parking.hpp"
+old = "return places_ - static_cast<int>(cars_.size());"
+new = "return places_ - (cars_.empty() ? 0 : 1);"
+
+[[exercise]]
+id = "tic_tac_toe"
+dir = "09_tic_tac_toe"
+title = "Checkpoint: tic-tac-toe"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["tic_tac_toe.hpp"]
+concepts = ["class design", "invariants", "enum class", "static", "operators"]
+docs = ["https://en.cppreference.com/w/cpp/language/classes", "https://en.cppreference.com/w/cpp/container/array"]
+hints = [
+  'Begin with the private member `squares_` and the method `at`. Then write <<, because it lets you see the board in the failing tests. An array wants a position of type std::size_t, so convert with `static_cast<std::size_t>(row)`.',
+  'next: count the marks on the board. With an even number it is the turn of X. So you do not have to store whose turn it is.',
+  'winner: a small private helper `line(a, b, c)` that returns the common mark, or none, keeps the code short. Call it for 3 rows, 3 columns and 2 diagonals.',
+  'play: collect all reasons to refuse at the start. Check that the square exists BEFORE you look at it.',
+  'replay: make a new Game and call `play` for each move. And `==` can be `= default`, when the board is your only member.',
+]

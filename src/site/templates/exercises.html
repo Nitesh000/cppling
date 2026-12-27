@@ -1,0 +1,50 @@
+<main id="main">
+<section class="head"><div class="wrap">
+<h1>All exercises</h1>
+<p class="lead">{{total_text}} in {{chapters_text}}. Search by topic, or pick a kind and a difficulty.</p>
+</div></section>
+<div class="finder" id="finder" hidden><form class="wrap" role="search">
+<label class="q">Search<input id="q" type="search" placeholder="unique_ptr, race, json ..." autocomplete="off" spellcheck="false"></label>
+<label>Kind<select id="kind"><option value="">Any kind</option>{{{kinds}}}</select></label>
+<label>Difficulty<select id="level"><option value="">Any difficulty</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
+<p id="found" role="status"></p>
+</form></div>
+<div class="wrap index" id="index">
+{{{rows}}}
+<p class="none" id="none" hidden>Nothing fits. <button type="button" id="clear">Clear the search</button></p>
+</div>
+</main>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)},q=$("q"),k=$("kind"),l=$("level");
+  var sections=[].map.call(document.querySelectorAll("#index section"),function(s){
+    var name=s.querySelector("h2").textContent;
+    return {el:s,items:[].map.call(s.querySelectorAll("li"),function(li){
+      return {el:li,k:li.dataset.k,l:li.dataset.l,t:(li.textContent+" "+li.dataset.t+" "+name).toLowerCase()}})}});
+  $("finder").hidden=false;
+  function run(){
+    var words=q.value.toLowerCase().split(/\s+/).filter(Boolean),n=0;
+    sections.forEach(function(s){
+      var any=false;
+      s.items.forEach(function(i){
+        var ok=(!k.value||i.k===k.value)&&(!l.value||i.l===l.value)&&words.every(function(w){return i.t.includes(w)});
+        i.el.hidden=!ok;if(ok){any=true;n++}
+      });
+      s.el.hidden=!any;
+    });
+    $("found").textContent=n===1?"1 exercise":n+" exercises";
+    $("none").hidden=n>0;
+    var p=new URLSearchParams();
+    if(q.value.trim())p.set("q",q.value.trim());if(k.value)p.set("kind",k.value);if(l.value)p.set("level",l.value);
+    try{history.replaceState(null,"",p.toString()?"?"+p:location.pathname)}catch(e){}
+  }
+  var p=new URLSearchParams(location.search);
+  q.value=p.get("q")||"";k.value=p.get("kind")||"";l.value=p.get("level")||"";
+  if(k.selectedIndex<0)k.value="";if(l.selectedIndex<0)l.value="";
+  q.oninput=k.onchange=l.onchange=run;
+  q.form.onsubmit=function(e){e.preventDefault()};
+  $("clear").onclick=function(){q.value=k.value=l.value="";run();q.focus()};
+  addEventListener("keydown",function(e){if(e.key==="/"&&!/INPUT|SELECT/.test(document.activeElement.tagName)){e.preventDefault();q.focus()}});
+  run();
+})();
+</script>

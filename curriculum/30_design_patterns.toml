@@ -1,0 +1,175 @@
+id = "30_design_patterns"
+title = "Design patterns"
+part = "Industry expert"
+summary = 'Patterns are names for solutions that good programmers keep finding again. You build the ones that matter in modern C++: with functions, variants and templates, and with careful lifetimes.'
+
+[[exercise]]
+id = "strategy_shipping"
+dir = "01_strategy_shipping"
+title = "Prices that can be swapped"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["strategy_shipping.hpp"]
+concepts = ["Strategy", "std::function", "closures", "fail early"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://en.cppreference.com/w/cpp/language/lambda"]
+hints = [
+  'Every function returns a lambda that captures what it needs by value. A reference to a parameter would be dangling after the return.',
+  'Rounding up with whole numbers: add (divisor - 1) before you divide.',
+  'An empty std::function converts to false: `if (!p) throw ...`. Write one small helper that checks and returns the strategy, and use it everywhere.',
+  'cheapest_of: capture the vector with `[options = std::move(options)]`, then call each strategy with the parcel and keep the minimum.',
+]
+
+[[exercise]]
+id = "observer_signal"
+dir = "02_observer_signal"
+title = "Bug hunt: the listener that had already left"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["observer_signal.hpp"]
+concepts = ["Observer", "object lifetime", "std::weak_ptr", "iterator invalidation"]
+docs = ["https://en.cppreference.com/w/cpp/memory/weak_ptr", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-five"]
+hints = [
+  'A defaulted move copies a raw pointer and an int. After that, two objects believe that they own the subscription.',
+  'How can a Subscription find out that its Signal is gone? Put the listeners behind a std::shared_ptr that belongs to the Signal, and give the Subscription a std::weak_ptr.',
+  'Never iterate over the map while foreign code runs. Collect the ids first. Then look up each id right before its turn, and skip those that have disappeared.',
+  'A function that unsubscribes itself would destroy itself while it runs. Store std::shared_ptr<Listener> in the map, and keep a copy of the pointer during the call.',
+  'If a listener may destroy the Signal, the loop in emit must not touch `this` after the first call. Use a local weak_ptr to the listeners.',
+]
+
+[[exercise]]
+id = "builder_request"
+dir = "03_builder_request"
+title = "One step at a time"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["builder_request.hpp"]
+concepts = ["Builder", "method chaining", "validation", "immutability"]
+docs = ["https://en.cppreference.com/w/cpp/string/byte/tolower", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-complete"]
+hints = [
+  'The Builder already has a Request inside. A nested class may use the private members of the class around it, so the steps can fill `request_.url_` directly.',
+  'Write a small function that compares two header names character by character with std::tolower. Compare the lengths too. Both header functions need it.',
+  'json is only two other steps: `return header(...).body(...);`.',
+  'In build, collect the problems in a string and throw once at the end. Put "; " in front of every problem except the first one.',
+]
+
+[[exercise]]
+id = "factory_registry"
+dir = "04_factory_registry"
+title = "Create it by name"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["factory_registry.hpp"]
+concepts = ["Factory", "self-registration", "static initialisation order", "std::unique_ptr"]
+docs = ["https://en.cppreference.com/w/cpp/language/siof", "https://en.cppreference.com/w/cpp/container/map/try_emplace"]
+hints = [
+  'Remember a std::map from the name to a function that returns a std::unique_ptr<Base>.',
+  'In add<T> store a lambda: `[](Args... args) -> std::unique_ptr<Base> { return std::make_unique<T>(...); }`. This lambda is the only place that knows T.',
+  'Arguments that can only be moved need `std::forward<Args>(args)...`, both in the lambda and in create.',
+  'registry(): one line, `static Registry<Base, Args...> instance;`, and return it.',
+]
+
+[[exercise]]
+id = "command_undo"
+dir = "05_command_undo"
+title = "Undo and redo"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["command_undo.hpp"]
+concepts = ["Command", "undo/redo", "exception safety"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string/substr", "https://en.cppreference.com/w/cpp/container/vector/erase"]
+hints = [
+  'Erase has to keep the removed text. `text.substr(at, count)` stops at the end of the text by itself.',
+  'One vector of commands and a number `done` are enough: the first `done` commands are applied. Undo and redo only move the number.',
+  'run: apply first, because it can throw. Then cut off everything behind `done`, then try to merge, and only if that fails store the command.',
+  'Remember in a bool whether the last action was an undo. Then run must not merge. Redo and run set it back to false.',
+  'Over the limit: remove the first command from the vector and lower `done` by one.',
+]
+
+[[exercise]]
+id = "state_machine_order"
+dir = "06_state_machine_order"
+title = "States that can't lie"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["state_machine_order.hpp"]
+concepts = ["State machine", "std::variant", "std::visit", "illegal states"]
+docs = ["https://en.cppreference.com/w/cpp/utility/variant/visit", "https://en.cppreference.com/w/cpp/utility/variant"]
+hints = [
+  'Start with describe: one lambda for every state, all returning std::string.',
+  'next is one std::visit with both variants: `std::visit(overloaded{...}, state, event)`. Each arrow in the picture is one lambda with two parameters.',
+  'All lambdas must return the same type. Write it down: `-> std::optional<State>`.',
+  'The last lambda takes `const auto&, const auto&` and returns std::nullopt: whatever is not in the picture is not allowed.',
+]
+
+[[exercise]]
+id = "visitor_expression"
+dir = "07_visitor_expression"
+title = "The kind that somebody forgot"
+kind = "refactor"
+mode = "test"
+level = 4
+edit = ["visitor_expression.hpp"]
+concepts = ["Visitor", "recursive std::variant", "expression problem"]
+docs = ["https://en.cppreference.com/w/cpp/utility/variant/visit", "https://en.cppreference.com/w/cpp/memory/unique_ptr"]
+hints = [
+  'Begin with the types: declare `struct Expr;`, then the four kinds as plain structs with std::unique_ptr<Expr> for their children, then Expr itself with the variant.',
+  'add gets two Expr by value and has to put them on the heap: `std::make_unique<Expr>(std::move(l))`. A tiny helper function makes this readable.',
+  'evaluate: `std::visit(overloaded{ [](const Number& n) {...}, ... }, e.node)`. The struct `overloaded` is in the exercise state_machine_order.',
+  'The children are pointers now, so the recursion is `evaluate(*a.left)`.',
+]
+
+[[exercise]]
+id = "decorator_quiz"
+dir = "08_decorator_quiz"
+title = "Quiz: which layer comes first?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["decorator_quiz.hpp"]
+concepts = ["Decorator", "middleware", "retry storm"]
+docs = ["https://en.wikipedia.org/wiki/Decorator_pattern"]
+hints = [
+  'Draw the layers as boxes in boxes and follow one request with your finger, from the outside to the inside.',
+  'Retry makes up to 3 attempts in total. Everything INSIDE it is called for every attempt, everything OUTSIDE it only once.',
+  'Question 6: write down what the limit has left after each attempt. Question 8: how often does the outer Retry start the inner one?',
+]
+
+[[exercise]]
+id = "policy_queue"
+dir = "09_policy_queue"
+title = "Pay only for what you use"
+kind = "refactor"
+mode = "test"
+level = 4
+edit = ["policy_queue.hpp"]
+concepts = ["policy-based design", "[[no_unique_address]]", "zero-cost abstraction"]
+docs = ["https://en.cppreference.com/w/cpp/language/attributes/no_unique_address", "https://en.cppreference.com/w/cpp/named_req/BasicLockable"]
+hints = [
+  'Replace std::mutex in the member by `Lock`. std::scoped_lock works with every type that has lock() and unlock(), so give NoLock two empty functions.',
+  'A policy needs no data: `template <class Items> static bool make_room(Items& items)`. DropOldest removes the first item, if there is one.',
+  'In push: if the queue is full and make_room says false, return false. Otherwise add the item.',
+  'For the size: `[[no_unique_address]] mutable Lock lock_;`. mutable is needed, because size() is const.',
+]
+
+[[exercise]]
+id = "checkpoint_drawing"
+dir = "10_checkpoint_drawing"
+title = "Checkpoint: the heart of a drawing program"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["checkpoint_drawing.hpp"]
+concepts = ["Factory", "Visitor", "Command", "Observer"]
+docs = ["https://en.cppreference.com/w/cpp/utility/variant", "https://en.cppreference.com/w/cpp/io/manip/ws"]
+hints = [
+  'Work through the steps in order; the tests have the same numbers. For the text left over at the end: `in >> std::ws` skips spaces, and then in.eof() must be true.',
+  'Add, remove and move are the same thing: a shape BEFORE and a shape AFTER, as two std::optional<Shape>. Undo swaps the two roles.',
+  'One private function that sets a shape to a new state and tells the listeners is enough for run, undo and redo. The text follows from which of the two optionals are empty.',
+  'A listener may change the drawing while you are still inside undo. So first finish your own bookkeeping, then call it, and work with a copy of the step and not with a reference into the vector.',
+]

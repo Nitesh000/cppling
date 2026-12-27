@@ -1,0 +1,15 @@
+{
+  // The answers are out of sight, so you don't trip over them. When you want
+  // one: ./cppling solution
+  "files.exclude": { "solutions": true, "curriculum": true },
+  "search.exclude": { "solutions": true, "curriculum": true, "third_party": true },
+
+  // Unsolved exercises are supposed to be broken. Don't paint the file list red.
+  "problems.decorations.enabled": false,
+
+  // clangd reads compile_flags.txt. Two C++ extensions at once would report
+  // everything twice.
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.arguments": ["--header-insertion=never"],
+  "cmake.configureOnOpen": false
+}

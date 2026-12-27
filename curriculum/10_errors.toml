@@ -1,0 +1,215 @@
+id = "10_errors"
+title = "Errors"
+part = "Core C++"
+summary = 'Exceptions, optional, expected and error codes: how to report that something went wrong, and leave everything in order when it does.'
+
+[[exercise]]
+id = "exceptions"
+dir = "01_exceptions"
+title = "When something goes wrong"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["exceptions.hpp"]
+concepts = ["throw", "try and catch", "std::exception"]
+docs = ["https://en.cppreference.com/w/cpp/language/try", "https://en.cppreference.com/w/cpp/string/basic_string/stol"]
+hints = [
+  'std::stoi already throws the right exceptions for "abc", for an empty text and for huge numbers. You only have to add what it does not notice.',
+  'After the call, `used` holds how many characters belonged to the number. For "3x" it is 1, but the text has 2 characters.',
+  'In parse_seats: `if (used != text.size()) throw std::invalid_argument("...");` and a similar line with std::out_of_range for the range.',
+  'In book, put the two lines into `try { ... }`, then add `catch (const std::invalid_argument&) { return "please type a number"; }` and a second handler for std::out_of_range.',
+]
+
+[[exercise]]
+id = "custom_exceptions"
+dir = "02_custom_exceptions"
+title = "Errors that carry facts"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["custom_exceptions.hpp"]
+concepts = ["exception classes", "order of handlers", "rethrowing with throw;"]
+docs = ["https://en.cppreference.com/w/cpp/error/runtime_error", "https://en.cppreference.com/w/cpp/language/throw", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-exception-ref"]
+hints = [
+  'The message goes to the constructor of the base class: `: PaymentError("missing " + std::to_string(...) + " euros")`. Keep the number in a private member as well.',
+  'In pay, do all the checks before you change the balance. The order of the two checks matters.',
+  'In explain, the handlers for InsufficientFunds and CardExpired must stand above the one for PaymentError.',
+  'audited_pay catches by value. The copy is only a PaymentError, so the derived part is cut off. Catch by const reference.',
+  '`throw e;` throws a copy of e. A `throw;` without anything behind it passes on the original exception.',
+]
+
+[[exercise]]
+id = "noexcept_quiz"
+dir = "03_noexcept_quiz"
+title = "Quiz: what happens after a throw?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["noexcept_quiz.hpp"]
+concepts = ["stack unwinding", "noexcept", "std::terminate"]
+docs = ["https://en.cppreference.com/w/cpp/language/noexcept_spec", "https://en.cppreference.com/w/cpp/error/terminate"]
+hints = [
+  'Question 1: go through it with your finger. List the objects that exist when the throw happens, then remove them in reverse order. The handler runs last.',
+  'Question 2: the members are created before the body of the constructor runs. Only what has been completely created is destroyed.',
+  'Question 3: everything that may ask for memory may throw. Destructors promise noexcept by default, even when it is not written there.',
+  'Question 4: std::terminate is called when an exception tries to leave a noexcept function, and when a second exception leaves a destructor while the first one is still on its way.',
+  'Question 5: a copy leaves the original untouched, so a vector can give up halfway without damage. It uses a move only if that cannot throw.',
+]
+
+[[exercise]]
+id = "exception_safety"
+dir = "04_exception_safety"
+title = "Bug hunt: the half-shipped order"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["exception_safety.hpp"]
+concepts = ["strong exception guarantee", "RAII", "commit or roll back"]
+docs = ["https://en.cppreference.com/w/cpp/language/exceptions", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-raii"]
+hints = [
+  'Imagine that each line that can throw does throw. What has been changed at that moment, and who would clean up?',
+  'There are two lines that can throw after the work has begun: the one for missing goods, and the constructor of Label.',
+  '''The leak: `contents` doesn't need `new`. A normal std::string is destroyed on every way out.''',
+  'The busy flag needs somebody who resets it on every way out as well: a small guard object whose destructor sets it to false.',
+  'For the stock: work on a copy of the map. When everything has succeeded, swap the copy with stock_ and count the order.',
+]
+
+[[exercise]]
+id = "optional_values"
+dir = "05_optional_values"
+title = "Maybe a value"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["optional_values.hpp"]
+concepts = ["std::optional", "value_or", "and_then and transform"]
+docs = ["https://en.cppreference.com/w/cpp/utility/optional", "https://en.cppreference.com/w/cpp/utility/optional/and_then"]
+hints = [
+  'A function that returns std::optional<Member> can simply `return member;` or `return std::nullopt;`.',
+  '''`email.find('@')` returns std::string::npos when there is none. `substr(position)` returns everything from there to the end.''',
+  'domain_of_member: start with find_member(members, name). The email is an optional already, so the next step is `.and_then([](const Member& m) { return m.email; })`.',
+  'points_after_bonus: add the 10 inside `.transform(...)`, and end the chain with `.value_or(0)`.',
+]
+
+[[exercise]]
+id = "expected_chain"
+dir = "06_expected_chain"
+title = "A value or a reason"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["expected_chain.hpp"]
+concepts = ["std::expected", "std::unexpected", "monadic operations", "std::from_chars"]
+docs = ["https://en.cppreference.com/w/cpp/utility/expected", "https://en.cppreference.com/w/cpp/utility/from_chars"]
+hints = [
+  '`auto [rest, error] = std::from_chars(text.data(), text.data() + text.size(), amount);` leaves `rest` behind the last digit. Success is `error == std::errc{}`.',
+  'After the number there must be a space and at least one more character. from_chars accepts a minus sign, so refuse negative amounts too.',
+  'An error is returned with `return std::unexpected(OrderError::sold_out);`, a value with a plain `return order;`.',
+  'total_cents: `return parse_order(text).and_then(...).transform(...);`. The lambdas need `[this]` to reach the shop.',
+  'The first lambda: `[this](Order o) { return reserve(std::move(o)); }`. The second one multiplies o.amount with products_.at(o.item).cents.',
+]
+
+[[exercise]]
+id = "error_codes"
+dir = "07_error_codes"
+title = "The language of the operating system"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["error_codes.hpp"]
+concepts = ["std::error_code", "std::error_category", "std::errc"]
+docs = ["https://en.cppreference.com/w/cpp/error/error_code", "https://en.cppreference.com/w/cpp/error/error_category", "https://en.cppreference.com/w/cpp/filesystem/file_size"]
+hints = [
+  'Start with make_error_code: an error_code is made from an int and a category. `static_cast<int>(e)` gives the number.',
+  'message: `switch (static_cast<RobotError>(number))` with one case for each enumerator, and the text for unknown numbers behind the switch.',
+  'default_error_condition: a std::errc turns into an error_condition by itself, so `return std::errc::permission_denied;` works.',
+  'file_size has a second version: `std::filesystem::file_size(path, ec)`. Call it, then look at `ec`.',
+]
+
+[[exercise]]
+id = "unhappy_paths"
+dir = "08_unhappy_paths"
+title = "Test the unhappy path"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["unhappy_paths_test.cpp"]
+concepts = ["CHECK_THROWS_AS", "edge cases", "state after an error"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md", "https://en.cppreference.com/w/cpp/error/out_of_range"]
+hints = [
+  'Read the comments in volume.hpp. Every sentence there is a promise, and every promise deserves a test.',
+  'Borders: test 100 and 101, not only 50 and 1000. And check which exception type arrives.',
+  'Which texts are almost numbers? An empty text, only a percent sign, a letter behind the digits.',
+  'State after an error: `CHECK_THROWS_AS(v.set("200"), std::out_of_range);`, then check that v.level() is still 20 and v.changes() still 0.',
+]
+
+[[exercise.mutant]]
+desc = 'exactly 100 percent is refused'
+file = "volume.hpp"
+old = "value > 100"
+new = "value >= 100"
+
+[[exercise.mutant]]
+desc = '101 percent is accepted'
+file = "volume.hpp"
+old = "value > 100"
+new = "value > 101"
+
+[[exercise.mutant]]
+desc = 'an empty text counts as 0'
+file = "volume.hpp"
+old = '''if (text.empty()) throw std::invalid_argument("no number");'''
+new = ""
+
+[[exercise.mutant]]
+desc = 'the percent sign is not understood any more'
+file = "volume.hpp"
+old = "if (text.ends_with('%')) text.remove_suffix(1);"
+new = ""
+
+[[exercise.mutant]]
+desc = 'reading stops at a strange character instead of refusing it'
+file = "volume.hpp"
+old = '''throw std::invalid_argument("not a number: " + std::string(text));'''
+new = "break;"
+
+[[exercise.mutant]]
+desc = 'a number that is too large throws the wrong type of exception'
+file = "volume.hpp"
+old = '''throw std::out_of_range("more than 100 percent");'''
+new = '''throw std::invalid_argument("more than 100 percent");'''
+
+[[exercise.mutant]]
+desc = 'refused changes are counted too'
+file = "volume.hpp"
+old = '''        int level = parse_percent(text);
+        level_ = level;
+        ++changes_;'''
+new = '''        ++changes_;
+        level_ = parse_percent(text);'''
+
+[[exercise.mutant]]
+desc = 'a refused text turns the volume down to 0'
+file = "volume.hpp"
+old = "int level = parse_percent(text);"
+new = '''int level = level_;
+        level_ = 0;
+        level = parse_percent(text);'''
+
+[[exercise]]
+id = "settings_file"
+dir = "09_settings_file"
+title = "Checkpoint: the settings file"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["settings_file.hpp"]
+concepts = ["error handling strategy", "std::expected", "exception boundary"]
+docs = ["https://en.cppreference.com/w/cpp/utility/expected", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-errors"]
+hints = [
+  'Write small helpers first: trim (find_first_not_of, find_last_not_of) and a function that reads a port and returns std::optional<int>.',
+  'A function that handles one line and returns std::optional<std::string>, the problem, keeps parse_settings short. It can return as soon as it finds something wrong.',
+  'Remember the keys you have seen in a std::set. `seen.insert(key).second` is false when the key was there already. Check unknown keys before that.',
+  'SettingsError: a private static function can build the message, so the constructor starts with `: std::runtime_error(summary(problems)), problems_(std::move(problems))`.',
+  'run: one try block with `server(load_settings(text)); return 0;` and three handlers, from special to general: SettingsError, std::exception, `...`.',
+]

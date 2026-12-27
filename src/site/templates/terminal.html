@@ -1,0 +1,19 @@
+<figure class="term">
+<pre tabindex="0"><code><span class="p">$</span> ./cppling check hello
+<b class="bad">✗ Doesn't build yet: 1 problem to fix</b>
+
+<span class="f">exercises/01_basics/01_hello/hello.cpp:21:39</span>
+<span class="d">   20 │</span> int main() {
+<span class="d">   21 │</span>     std::cout &lt;&lt; "Hello, C++!" &lt;&lt; '\n'
+<span class="d">      │</span>                                       <b class="bad">▲</b>
+<span class="d">   22 │</span>     cout &lt;&lt; "Let's build something fast."
+
+  expected ';' before 'cout'
+
+  <b>A statement ends with a semicolon.</b>
+  <span class="w">→</span> Put a ; at the end of line 21.
+
+<span class="p">$</span> ./cppling check hello
+<b class="ok">✓ The output is exactly right</b>
+</code></pre>
+</figure>

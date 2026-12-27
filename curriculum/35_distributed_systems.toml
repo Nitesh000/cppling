@@ -1,0 +1,197 @@
+id = "35_distributed_systems"
+title = "Distributed systems"
+part = "Industry expert"
+summary = 'Many computers that act as one, although messages get lost, clocks disagree and machines crash. You build the ideas behind DynamoDB, Kafka and etcd, on a simulated network where every failure can be repeated.'
+
+[[exercise]]
+id = "logical_clocks"
+dir = "01_logical_clocks"
+title = "Time without clocks"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["logical_clocks.hpp"]
+concepts = ["Lamport clock", "vector clock", "happened-before", "conflict detection"]
+docs = ["https://en.wikipedia.org/wiki/Lamport_timestamp", "https://en.wikipedia.org/wiki/Vector_clock"]
+hints = [
+  'Start with the Lamport clock. For receive, write down the clock of B in the picture before and after the message.',
+  'receive: the larger of the two times, plus 1. `std::max` needs two values of the same type.',
+  'compare: go through the counters and remember two facts: is x larger anywhere, and is y larger anywhere? The four combinations are the four answers.',
+  'Go through the names in BOTH maps, and use get(), which returns 0 for a missing computer.',
+]
+
+[[exercise]]
+id = "happened_before"
+dir = "02_happened_before"
+title = "Quiz: who knew what?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["happened_before.hpp"]
+concepts = ["causality", "concurrent events", "majority", "quorum"]
+docs = ["https://en.wikipedia.org/wiki/Happened-before", "https://en.wikipedia.org/wiki/Quorum_(distributed_computing)"]
+hints = [
+  'Draw the picture on paper, with an arrow for each message. Then write the Lamport time next to every event, from left to right.',
+  'An event that receives a message gets max(own time, time of the sending event) + 1.',
+  'For the relations, follow the arrows and lines. You may change from one computer to another only with a message, and never go to the left.',
+  'A majority of n computers is n / 2 + 1 with integer division. For question 9 think of the worst case: the readers ask the computers without the new data first.',
+]
+
+[[exercise]]
+id = "consistent_hashing"
+dir = "03_consistent_hashing"
+title = "Adding a server without moving everything"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["consistent_hashing.hpp"]
+concepts = ["consistent hashing", "sharding", "virtual nodes", "std::map::lower_bound"]
+docs = ["https://en.wikipedia.org/wiki/Consistent_hashing", "https://en.cppreference.com/w/cpp/container/map/lower_bound"]
+hints = [
+  'Replace the list of servers by a sorted map from a place on the ring (a hash) to the server that sits there.',
+  'add puts the server at many places: hash64(server + "#" + std::to_string(i)) for i from 0 to, say, 199.',
+  'owner looks for the first place that is not smaller than the hash of the key. A std::map finds it with lower_bound.',
+  'If lower_bound returns end(), the key lies behind the last place. The ring goes on at the beginning: use begin().',
+  '`std::erase_if(map, [&](const auto& entry) { ... })` removes all places of a server.',
+]
+
+[[exercise]]
+id = "quorum_store"
+dir = "04_quorum_store"
+title = "Three copies, two answers"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["quorum_store.hpp"]
+concepts = ["replication", "quorum", "read repair", "tombstone"]
+docs = ["https://en.wikipedia.org/wiki/Quorum_(distributed_computing)", "https://en.cppreference.com/w/cpp/utility/expected"]
+hints = [
+  'All three operations begin in the same way: ask every replica, keep the answers together with the replica they came from. Write a private helper for it.',
+  'The newest entry is the one with the largest version. If nobody has the key, that is version 0, and the first write gets version 1.',
+  'put and erase differ only in the value: a text, or std::nullopt. Let both call one private function that takes a std::optional<std::string>.',
+  'In get, compare each answer with the newest one, and call write only on replicas whose version is smaller. Do it before you look at whether the value is a tombstone.',
+]
+
+[[exercise]]
+id = "fencing_tokens"
+dir = "05_fencing_tokens"
+title = "Bug hunt: the lock with two owners"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["fencing_tokens.hpp"]
+concepts = ["lease", "fencing token", "distributed lock", "process pauses"]
+docs = ["https://en.wikipedia.org/wiki/Lease_(computer_science)", "https://en.wikipedia.org/wiki/Distributed_lock_manager"]
+hints = [
+  'Take the reports one by one. For each, find the function that could have prevented it, and play the story through on paper.',
+  'Report 2: how can acquire be called while current_ still has a value, but the lease in it is over? Which token does the new lease get?',
+  'Reports 3 and 4: how can the service know whether the lease it is given is the current one? Names and times are not enough. One field identifies a lease.',
+  'Report 1: the storage compares the token with the largest one it has seen. Who stores that largest token, and when?',
+  'One lock protects the whole storage. So the storage needs one largest token, not one for each file.',
+]
+
+[[exercise]]
+id = "gossip_members"
+dir = "06_gossip_members"
+title = "Rumours that find broken computers"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["gossip_members.hpp"]
+concepts = ["gossip protocol", "failure detection", "heartbeat", "generation"]
+docs = ["https://en.wikipedia.org/wiki/Gossip_protocol", "https://en.cppreference.com/w/cpp/language/default_comparisons"]
+hints = [
+  'You need a map from member id to two things: its newest beat, and the time on your clock when that beat arrived. You are in the map as well.',
+  'join adds an entry with the default Beat{}, whose generation is -1, unless there is one already (try_emplace does that). Entries with generation -1 are not alive and are not worth sending.',
+  'receive: `if (beat > mine.beat)` store the beat and network_.now(). If it is equal or older, change nothing at all, especially not the time.',
+  'Choosing `fanout` different members: put the ids of all others in a vector. For i = 0, 1, ... pick a random index between i and the last one, swap it to position i, and send to it.',
+]
+
+[[exercise]]
+id = "crdt_laws"
+dir = "07_crdt_laws"
+title = "Data that merges itself"
+kind = "write tests"
+mode = "mutate"
+level = 4
+edit = ["crdt_laws_test.cpp"]
+concepts = ["CRDT", "eventual consistency", "commutative and idempotent merge"]
+docs = ["https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type"]
+hints = [
+  'For each type make two or three copies, change each on a different device, and merge them in different orders. Compare the results with each other AND with the value you expect.',
+  'Merge the same copy twice, and merge a copy with an older version of itself. Nothing may be counted twice and nothing may go back.',
+  'For Register: two devices write at exactly the same time. Merge in both directions: both must show the same value.',
+  'For ItemSet: remove an item after a merge, then merge an old copy that still has it. And: remove it on one device while another one adds it again.',
+  'Also try a device that lost all its data, merges a backup in which its item was added and removed, and then adds something new.',
+]
+
+[[exercise.mutant]]
+desc = 'merging two counters adds the numbers of the same device'
+file = "crdt.hpp"
+old = "counts_[device] = std::max(counts_[device], count);"
+new = "counts_[device] += count;"
+
+[[exercise.mutant]]
+desc = 'merging takes the number of the other copy, even if it is older'
+file = "crdt.hpp"
+old = "counts_[device] = std::max(counts_[device], count);"
+new = "counts_[device] = count;"
+
+[[exercise.mutant]]
+desc = 'merging counters forgets what was counted down'
+file = "crdt.hpp"
+old = "        down_.merge(other.down_);\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'a register always takes the value of the other copy'
+file = "crdt.hpp"
+old = "if (stamp > stamp_) {"
+new = "if (stamp != stamp_) {"
+
+[[exercise.mutant]]
+desc = 'if two devices write at the same time, each keeps its own value'
+file = "crdt.hpp"
+old = "if (stamp > stamp_) {"
+new = "if (stamp.first > stamp_.first) {"
+
+[[exercise.mutant]]
+desc = 'a set forgets which items were removed when it merges'
+file = "crdt.hpp"
+old = "        removed_.insert(other.removed_.begin(), other.removed_.end());\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'an item that this device removed comes back with the next merge'
+file = "crdt.hpp"
+old = "        for (const auto& mark : marks_[item]) removed_.insert(mark);\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'removing wins over adding at the same time'
+file = "crdt.hpp"
+old = "device + \":\" + std::to_string(++clock_[device])"
+new = "std::string(\"mark\") + (device.empty() ? \"\" : \":\") + std::to_string(++clock_[\"\"] * 0)"
+
+[[exercise.mutant]]
+desc = 'a set that merged a backup gives out the same marks again'
+file = "crdt.hpp"
+old = "        for (const auto& [device, count] : other.clock_) clock_[device] = std::max(clock_[device], count);\n"
+new = ""
+
+[[exercise]]
+id = "saga_journal"
+dir = "08_saga_journal"
+title = "Undoing a trip that was half booked"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["saga_journal.hpp"]
+concepts = ["saga", "compensation", "idempotency", "crash recovery"]
+docs = ["https://en.wikipedia.org/wiki/Compensating_transaction", "https://en.wikipedia.org/wiki/Idempotence"]
+hints = [
+  'Forget about recovery at first: a loop forward that writes the lines, and after a failure a loop backward.',
+  'Then ask before every action: what does the journal already say about this step? If it is "done", go on with the next one. If it is "failed", go straight to the way back.',
+  'Do not write "start" a second time if it is already there, but do run the action again: nobody knows whether it happened.',
+  'On the way back start at the step before the failed one. Skip steps that are "undone". Write "undone" only after the compensation returned true.',
+]

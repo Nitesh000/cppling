@@ -1,0 +1,192 @@
+id = "04_collections"
+title = "Collections & text"
+part = "Foundations"
+summary = 'Vectors, maps and strings carry nearly all data in real programs. Learn which one to choose, how to let the library do the loops, and which mistakes make programs crash.'
+
+[[exercise]]
+id = "vector_basics"
+dir = "01_vector_basics"
+title = "Lists that grow"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["vector_basics.hpp"]
+concepts = ["std::vector", "push_back", "size", "empty lists"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector", "https://en.cppreference.com/w/cpp/language/range-for"]
+hints = [
+  'evens: start with an empty `std::vector<int> result;`, walk over the numbers, and `push_back` those you want to keep.',
+  'largest: which value should your "best so far" start with? Not 0, or a list of negative numbers goes wrong. An element of the list is always a good start.',
+  'last_n: compute the position where you start, then loop from there to the end. Sizes can never be negative, so `numbers.size() - count` goes wrong when count is bigger. Compare before you subtract.',
+  'last_n: `std::size_t start = 0; if (count < numbers.size()) start = numbers.size() - count;`',
+]
+
+[[exercise]]
+id = "week_array"
+dir = "02_week_array"
+title = "Seven days, always"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["week_array.hpp"]
+concepts = ["std::array", "fixed size", "off-by-one"]
+docs = ["https://en.cppreference.com/w/cpp/container/array"]
+hints = [
+  'average: remember the exercises on integer division. What type should the sum have, so that nothing is lost?',
+  'warmest_day: remember the POSITION of the best day so far, starting with 0, and compare `temperatures[day]` with `temperatures[best]`.',
+  'changes: step 0 is day 1 minus day 0. Let your loop run over the positions of the result, so that it never asks for a day 7.',
+  'changes: `result[day] = temperatures[day + 1] - temperatures[day];` for day 0 to 5.',
+]
+
+[[exercise]]
+id = "container_quiz"
+dir = "03_container_quiz"
+title = "Quiz: copies, sizes and brackets"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["container_quiz.hpp"]
+concepts = ["copying", "references", "size and capacity", "initialisation"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector/vector", "https://en.cppreference.com/w/cpp/container/vector/reserve"]
+hints = [
+  'Questions 1 to 3: ask each time whether there is a `&`. Without it, you work on a copy.',
+  'Questions 4 and 5: `(4, 2)` means "4 times the value 2". `{4, 2}` means "the elements 4 and 2".',
+  'Questions 6 and 7: `std::vector<int> a(3)` already contains three elements, and new elements of an int vector start at 0. push_back always adds one more.',
+  'Question 8: reserve changes how much fits without asking for memory again (the capacity), not how many elements there are.',
+]
+
+[[exercise]]
+id = "string_tools"
+dir = "04_string_tools"
+title = "Cutting text into pieces"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["string_tools.hpp"]
+concepts = ["std::string", "find", "substr", "npos"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string", "https://en.cppreference.com/w/cpp/string/basic_string/find_first_not_of"]
+hints = [
+  'trim: find the first and the last character that is not a space. The string has functions with exactly these names: `find_first_not_of` and `find_last_not_of`. What do they return for "    "?',
+  'trim: from first to last, both included, are `last - first + 1` characters.',
+  'split: collect characters in a `std::string current`. At a separator, push it to the result and `clear()` it. What still has to happen after the loop?',
+  'join: loop over the positions, and add the glue before every piece except the one at position 0.',
+]
+
+[[exercise]]
+id = "string_views"
+dir = "05_string_views"
+title = "Look, don't copy"
+kind = "refactor"
+mode = "test"
+level = 2
+edit = ["string_views.hpp"]
+concepts = ["std::string_view", "allocations", "views and lifetime"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string_view", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rstr-view"]
+hints = [
+  'Start with file_name: both its parameter and its result can be a `std::string_view`. The body hardly changes, because views have `rfind`, `substr` and `size` too.',
+  '`const std::string&` avoids a copy only when the caller already has a std::string. A text literal such as "abc" must first be turned into one. A `std::string_view` parameter needs no `const&`.',
+  'Look for local variables of type std::string: `name` in has_extension and `rest` in count_word.',
+]
+
+[[exercise]]
+id = "phone_book"
+dir = "06_phone_book"
+title = "The phone book"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["phone_book.hpp"]
+concepts = ["std::map", "find", "operator[]", "structured bindings"]
+docs = ["https://en.cppreference.com/w/cpp/container/map", "https://en.cppreference.com/w/cpp/container/map/operator_at"]
+hints = [
+  'look_up: `book[name]` does not compile, because the book is const and `[]` might add an entry. Use `contains` and `at`, or `find`.',
+  'rename_entry: check both conditions before you change anything. A key in a map can not be changed, so add a new entry and erase the old one.',
+  'count_words: `counts[word]` creates a 0 for a new word, so `++counts[word]` is the whole body of the loop.',
+  'by_number: the same trick works with lists: `result[number].push_back(name)`. The book is already sorted by name.',
+]
+
+[[exercise]]
+id = "hash_lookup"
+dir = "07_hash_lookup"
+title = "Find it without searching"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["hash_lookup.hpp"]
+concepts = ["std::unordered_set", "std::unordered_map", "hashing", "complexity"]
+docs = ["https://en.cppreference.com/w/cpp/container/unordered_set", "https://en.cppreference.com/w/cpp/container/unordered_map"]
+hints = [
+  'In both functions, the inner loop answers a question: "have I seen this book?" and "where is this book?". Which container answers each of them directly?',
+  'without_duplicates: keep the result vector for the order, and add a `std::unordered_set<Isbn>` that remembers what you have seen.',
+  'positions: before the loop over the wanted books, walk along the shelf once and fill a `std::unordered_map<Isbn, int>` from book to position.',
+  'When a book is on the shelf twice, the first position must stay. `index.emplace(book, i)` does nothing if the key exists already, while `index[book] = i` overwrites it.',
+]
+
+[[exercise]]
+id = "leaderboard"
+dir = "08_leaderboard"
+title = "Let the library do the loop"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["leaderboard.hpp"]
+concepts = ["std::ranges::sort", "lambdas", "find_if", "count_if"]
+docs = ["https://en.cppreference.com/w/cpp/algorithm/ranges/sort", "https://en.cppreference.com/w/cpp/algorithm/ranges/count", "https://en.cppreference.com/w/cpp/algorithm/ranges/find"]
+hints = [
+  'ranking: the lambda answers "must a come before b?". Compare the scores first. Only if they are equal, compare the names.',
+  'count_at_least and score_of: the lambda needs the parameter of the function. Put it between the square brackets: `[score](const Player& p) { ... }`.',
+  'score_of: `find_if` returns a position. Compare it with `players.end()` before you use `it->score`.',
+  'names: collect all names, sort them, then remove repetitions. `std::ranges::unique` returns the leftovers at the end, which you then `erase`. A `std::set<std::string>` is another way.',
+]
+
+[[exercise]]
+id = "iterator_invalidation"
+dir = "09_iterator_invalidation"
+title = "Bug hunt: the vanishing guests"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["iterator_invalidation.cpp"]
+concepts = ["iterators", "invalidation", "std::erase_if", "AddressSanitizer"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector/erase", "https://en.cppreference.com/w/cpp/container/vector/erase2", "https://en.cppreference.com/w/cpp/container/map/erase"]
+hints = [
+  'heap-use-after-free means: the program touched memory that had already been given back. Ask of every iterator and reference: did the container change since I got it?',
+  'remove_cancelled: after an erase, the next element has already moved to the current place. The loop then still does `++it`. Who gets skipped?',
+  '`erase(it)` returns the next valid position. Write `it = guests.erase(it)` and step on only when nothing was erased. Or use `std::erase(guests, value)`, which does all of it.',
+  'add_friends: `first` is a reference into the vector. What happens to it when push_back moves the elements? One character less solves it.',
+  'check_out: the same pattern as in the first function works for maps, and so does `std::erase_if(container, lambda)`, which returns how many were removed.',
+]
+
+[[exercise]]
+id = "utf8_text"
+dir = "10_utf8_text"
+title = "Text is trickier than it looks"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["utf8_text.hpp"]
+concepts = ["UTF-8", "bytes and characters", "std::string_view"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string_view", "https://en.wikipedia.org/wiki/UTF-8"]
+hints = [
+  'count_characters: each character has exactly one first byte. Count the bytes that do not continue a character.',
+  'characters: a first byte starts a new string in the result. Any other byte is added to the last string, `result.back()`.',
+  'shorten: when the text is too long, look at the first byte you would drop, `text[max_bytes]`. If it continues a character, you are about to cut that character.',
+  'shorten: go back, one byte at a time, while the byte at the cut continues a character. Then return `text.substr(0, end)`.',
+]
+
+[[exercise]]
+id = "word_report"
+dir = "11_word_report"
+title = "Checkpoint: what is this text about?"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["word_report.hpp"]
+concepts = ["std::map", "std::ranges::sort", "string processing", "combining containers"]
+docs = ["https://en.cppreference.com/w/cpp/string/byte/isalpha", "https://en.cppreference.com/w/cpp/container/map", "https://en.cppreference.com/w/cpp/algorithm/ranges/sort"]
+hints = [
+  'words: it is like split from "Cutting text into pieces". Collect letters in `current`. At anything else, store `current`, but only if it is not empty. And do not forget the end of the text.',
+  'top: count with `++counts[word]` in a map, copy the pairs into a vector of WordCount, and sort that.',
+  'top: the sorting is the same as in the leaderboard exercise. Afterwards `resize(limit)` cuts the list, but only call it when the list is longer than that.',
+  '''report: first loop over all words to find the longest one. In a second loop build the lines. `std::string(5, '*')` is a text with five stars.''',
+  'report: the number of spaces after a word is `width - word.size() + 1`.',
+]

@@ -1,0 +1,58 @@
+<main id="main">
+<section class="hero"><div class="wrap">
+<pre class="logo" role="img" aria-label="cppling" style="--cols:{{logo_cols}}">{{{logo}}}</pre>
+<div class="pitch">
+<h1>Learn C++ by fixing small programs</h1>
+<p class="lead">{{total}} programs that are broken, unfinished or slow. Repair them in your own editor, from your first <code>std::cout</code> to a key-value store that survives crashes. Every save is checked, and every error is explained.</p>
+<pre class="cmd"><code>git clone {{repo}}
+cd cppling
+./cppling</code></pre>
+<p class="note">You need Git and a C++23 compiler: GCC 13 or Clang 19, or newer. <a href="start/">How to install one</a></p>
+</div>
+{{{terminal}}}
+</div></section>
+
+<section class="map" aria-labelledby="map-title"><div class="wrap">
+<h2 id="map-title">Every hexagon is an exercise</h2>
+<p>Columns are chapters, in the order you take them. Darker means easier, brighter means harder, and gold is a project.</p>
+{{{honeycomb}}}
+<ol class="comb-labels">{{{comb_labels}}}</ol>
+</div></section>
+
+<section class="wrap facts">
+<div><h2>Errors in plain English</h2><p>C++ compilers are precise and not very friendly. cppling shows you the line, what the compiler says, what that means and what to try next.</p></div>
+<div><h2>Memory bugs don’t hide</h2><p>Your program runs under AddressSanitizer and UndefinedBehaviorSanitizer. They catch most dangling references and out-of-range reads, even when the program seems to work.</p></div>
+<div><h2>Hints before answers</h2><p>Hints go from a nudge to nearly the solution. The full, commented solutions are in a separate folder, out of sight until you ask.</p></div>
+</section>
+
+{{{dashboard}}}
+
+<section class="wrap course" id="course">
+<h2>The course</h2>
+<p class="sub">{{chapters_text}}. They build on each other, so the best route is from top to bottom. If you already know some C++, the <a href="roadmap/#where-to-start">roadmap tells you where to jump in</a>.</p>
+{{{course}}}
+</section>
+
+<section class="band"><div class="wrap">
+<h2>More than filling in blanks</h2>
+<p class="sub">At work you read, debug, test and speed up far more code than you write from nothing. The exercises practise all of it.</p>
+<ul class="kinds">{{{kinds}}}</ul>
+</div></section>
+
+<section class="wrap" id="libraries">
+<h2>Libraries you learn by using them</h2>
+<p class="sub">They come with the course, so there is no package manager to set up and everything works offline.</p>
+<ul class="libs">{{{libraries}}}</ul>
+</section>
+
+<section class="wrap questions" id="questions">
+<h2>Questions</h2>
+<div>{{{questions}}}</div>
+</section>
+
+<section class="last"><div class="wrap">
+<h2>The first exercise is missing a semicolon</h2>
+<p>It takes a few minutes to set up, and there is no account to create.</p>
+<p class="actions"><a class="button" href="start/">Get started</a><a href="exercises/">Look through the exercises</a></p>
+</div></section>
+</main>

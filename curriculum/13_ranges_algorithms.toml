@@ -1,0 +1,164 @@
+id = "13_ranges_algorithms"
+title = "Algorithms & ranges"
+part = "Core C++"
+summary = 'Hundreds of loops you never have to write again, pipelines that calculate only what is needed, and iterators of your own.'
+
+[[exercise]]
+id = "algorithm_words"
+dir = "01_algorithm_words"
+title = "Say what, not how"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["algorithm_words.hpp"]
+concepts = ["std::ranges::count_if", "std::accumulate", "std::ranges::find", "std::ranges::max_element"]
+docs = ["https://en.cppreference.com/w/cpp/algorithm", "https://en.cppreference.com/w/cpp/algorithm/accumulate"]
+hints = [
+  'For each function, say in one word what it does: count, all, sum, find, max. Then look for that word in the list of algorithms.',
+  'The condition is a lambda that takes one order: `[](const Order& o) { return !o.paid; }`.',
+  'accumulate takes a fourth argument, a function that gets the sum so far and the next order. Mind the type of the starting value: it should be a long long.',
+  '`const auto it = std::ranges::find(orders, customer, &Order::customer);` searches by one member. Compare `it` with `orders.end()` before you use it.',
+  '`std::ranges::max_element(orders, {}, &Order::cents)` returns an iterator to the most expensive order.',
+]
+
+[[exercise]]
+id = "erase_remove_hunt"
+dir = "02_erase_remove_hunt"
+title = "Bug hunt: The guests who wouldn't leave"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["erase_remove_hunt.hpp"]
+concepts = ["std::remove", "std::erase_if", "std::unique", "iterator invalidation"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector/erase2", "https://en.cppreference.com/w/cpp/algorithm/unique", "https://en.cppreference.com/w/cpp/container/map/erase"]
+hints = [
+  'Print the list after `cancel`, with its size. How many elements are there, and what are the last ones?',
+  'In `adults_only`, play the loop by hand with the ages 5, 7. What is at position 0 after the first erase, and where does i go next?',
+  '`unique` compares only neighbours. What has to happen to the list before that?',
+  'After `dishes.erase(it)`, `it` points to something that no longer exists. `erase` returns the next valid iterator.',
+  'C++20 has `std::erase(container, value)` and `std::erase_if(container, condition)`. They solve three of the four problems in one line each.',
+]
+
+[[exercise]]
+id = "projections"
+dir = "03_projections"
+title = "Sort by what?"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["projections.hpp"]
+concepts = ["projections", "std::ranges::stable_sort", "std::tuple", "std::ranges::binary_search"]
+docs = ["https://en.cppreference.com/w/cpp/algorithm/ranges/stable_sort", "https://en.cppreference.com/w/cpp/algorithm/ranges/transform", "https://en.cppreference.com/w/cpp/algorithm/ranges/binary_search"]
+hints = [
+  'Most of the ranges algorithms take the arguments in this order: range, comparison, projection. `{}` as the comparison means "the usual one".',
+  'Equal songs must keep their order, so `longest_first` needs the stable sort, with std::ranges::greater.',
+  'For three criteria, project to a tuple of artist, plays and title. The plays go in the other direction: what happens to the order of numbers if you put a minus in front?',
+  '`std::ranges::transform(songs, std::back_inserter(out), &Song::title);` appends every title to `out`.',
+  '`std::ranges::binary_search(songs, title, {}, &Song::title)`',
+]
+
+[[exercise]]
+id = "views_pipeline"
+dir = "04_views_pipeline"
+title = "Pipelines"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["views_pipeline.hpp"]
+concepts = ["std::views", "lazy evaluation", "std::views::iota"]
+docs = ["https://en.cppreference.com/w/cpp/ranges", "https://en.cppreference.com/w/cpp/ranges/filter_view", "https://en.cppreference.com/w/cpp/ranges/drop_while_view"]
+hints = [
+  'Write each pipeline as a sentence first: "count from 1, keep the wanted ones, square them, stop after count". Each part of the sentence is one view.',
+  'All four functions end by copying a view into a vector. A small helper template saves you from writing that four times.',
+  'A map is a range of pairs. Filter by `p.second` first, and take only the names with `std::views::keys` afterwards.',
+  '`drop_while(not BEGIN)` stops at the BEGIN line, which you do not want either. `drop(1)` removes it.',
+  '`take` wants a signed number: `std::views::take(static_cast<std::ptrdiff_t>(count))`.',
+]
+
+[[exercise]]
+id = "lazy_views_quiz"
+dir = "05_lazy_views_quiz"
+title = "Quiz: Who calls my function?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["lazy_views_quiz.hpp"]
+concepts = ["lazy evaluation", "std::views::filter", "std::views::transform"]
+docs = ["https://en.cppreference.com/w/cpp/ranges/transform_view", "https://en.cppreference.com/w/cpp/ranges/filter_view", "https://en.cppreference.com/w/cpp/language/range-for"]
+hints = [
+  'A view holds two things: a reference to the data and the function. It holds no results.',
+  'Question 4: the filter reads each square to test it. For a square that passes, your loop reads it once more, and each read calculates.',
+  'Question 6: write down the steps with paper and pencil. begin() asks about 1 and 2. The first ++ asks about 3 and 4. And then?',
+  'Question 6: after using the second element, the loop does `++it` once more, and only then compares with the end.',
+]
+
+[[exercise]]
+id = "top_k"
+dir = "06_top_k"
+title = "Don't sort what nobody reads"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["top_k.hpp"]
+concepts = ["std::partial_sort", "std::nth_element", "std::priority_queue", "complexity"]
+docs = ["https://en.cppreference.com/w/cpp/algorithm/ranges/partial_sort", "https://en.cppreference.com/w/cpp/algorithm/ranges/nth_element", "https://en.cppreference.com/w/cpp/container/priority_queue"]
+hints = [
+  'The comment at the top names one tool for each of the three parts, in the same order.',
+  '`partial_sort` and `nth_element` take the range, an iterator into it, and the comparison. Make sure that the iterator is never behind the end: `k = std::min(k, players.size())`.',
+  'The leaderboard needs only one question for a newcomer: are you better than the worst of my k? So the worst must be quick to find.',
+  'A priority_queue has the largest element on top. If the comparison is `better`, the "largest" is the one that everybody else is better than: the worst.',
+  '`std::priority_queue<Player, std::vector<Player>, decltype(&better)> heap_{&better};` For `ranking()`, empty a copy of the queue and reverse the result. Remember k = 0.',
+]
+
+[[exercise]]
+id = "custom_iterator"
+dir = "07_custom_iterator"
+title = "Your own iterator"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["history.hpp"]
+concepts = ["iterators", "std::forward_iterator", "ring buffer", "operator overloading"]
+docs = ["https://en.cppreference.com/w/cpp/iterator/forward_iterator", "https://en.cppreference.com/w/cpp/language/range-for", "https://en.cppreference.com/w/cpp/language/operators"]
+hints = [
+  'The iterator already has all it needs: which history, and which position. Only `slot` has to know about the ring.',
+  '`++it` changes only `position_`. It never has to wrap around, because `slot` does that.',
+  'For `it++`: make a copy of the iterator, take the step, return the copy.',
+  'Two iterators are equal when all members are equal. `= default` can write that for you.',
+  '`begin()` is position 0 of this history, `end()` is position size_: `return {this, size_};`',
+]
+
+[[exercise]]
+id = "custom_view"
+dir = "08_custom_view"
+title = "A view of your own"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["every_nth.hpp"]
+concepts = ["std::ranges::view_interface", "sentinels", "range adaptors"]
+docs = ["https://en.cppreference.com/w/cpp/ranges/view_interface", "https://en.cppreference.com/w/cpp/iterator/ranges/advance", "https://en.cppreference.com/w/cpp/iterator/default_sentinel"]
+hints = [
+  'Start with the comparison with the sentinel: when has the iterator reached the end of the range below?',
+  '`std::ranges::advance(it, n, last)` moves at most n steps and stops at last.',
+  'The constructor of the view is the one place that sees every n, so the check for n < 1 belongs there.',
+  'In `operator|` the number is in `adaptor.n`. Convert it to the difference type of the range: `static_cast<std::ranges::range_difference_t<V>>(adaptor.n)`.',
+]
+
+[[exercise]]
+id = "checkpoint_ranges"
+dir = "09_checkpoint_ranges"
+title = "Checkpoint: The log detective"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["log_detective.hpp"]
+concepts = ["std::views::split", "projections", "percentiles", "std::ranges::nth_element"]
+docs = ["https://en.cppreference.com/w/cpp/ranges/split_view", "https://en.cppreference.com/w/cpp/algorithm/ranges/nth_element", "https://en.cppreference.com/w/cpp/header/algorithm"]
+hints = [
+  'Begin with a helper that splits a string_view at a character into a `std::vector<std::string_view>`. Both parsing functions can use it.',
+  'Each piece of `text | std::views::split(c)` is a range. `std::string_view(piece.begin(), piece.end())` turns it into text.',
+  'Two spaces in a row give an empty piece. Refuse lines with empty pieces, and numbers that contain anything but 1 to 6 digits, before you call std::stoi.',
+  'For the popular paths, count in a std::map, copy its pairs into a vector, and sort that stably by the count, using std::ranges::greater.',
+  'For the percentile, copy the times into a vector<int> and use nth_element with position rank - 1.',
+]

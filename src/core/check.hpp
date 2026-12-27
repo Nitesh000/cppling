@@ -1,22 +1,15 @@
 // Checking an exercise: build it, run it, and say what happened.
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
 
 #include "core/course.hpp"
+#include "core/report.hpp"
 
 namespace cppling {
-
-// One problem, ready to show. `file` is relative to the course root when it
-// points at something the learner can open.
-struct Problem {
-    std::string file;
-    int line = 0, column = 0;
-    std::string message;  // what the compiler, sanitizer or test says
-    bool warning = false;
-};
 
 enum class Stage {
     passed,
@@ -37,7 +30,15 @@ struct CheckResult {
     std::string detail;             // test report, output or sanitizer report
     std::string expected, actual;   // for Stage::output
     std::string raw;                // everything the tools printed
-    std::vector<std::string> warnings;
+    std::vector<Problem> warnings;  // from the compiler, about the learner's files
+    std::string printed;            // test mode: what the learner's code printed
+    int tests_failed = 0, tests_total = 0;  // 0 when unknown
+    struct Bug {
+        std::string desc;
+        bool caught;
+    };
+    std::vector<Bug> bugs;  // mutate mode: the planted bugs
+    std::chrono::milliseconds took{0};
     bool passed() const { return stage == Stage::passed; }
 };
 

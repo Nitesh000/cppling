@@ -4,10 +4,15 @@
 #include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/personality.h>
+#endif
 
+#include <algorithm>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 
@@ -17,8 +22,15 @@ namespace {
 void set_cloexec(int fd) { fcntl(fd, F_SETFD, FD_CLOEXEC); }
 }  // namespace
 
+std::atomic<bool> cancel_requested = false;
+
 ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOptions& o) {
     using clock = std::chrono::steady_clock;
+    if (cancel_requested) throw Cancelled();
+    // One start at a time: between pipe() and FD_CLOEXEC, a child of another
+    // thread would inherit our pipes and keep them open.
+    static std::mutex starting;
+    std::unique_lock lock(starting);
     int out[2], in[2], err[2];
     if (pipe(out) || pipe(in) || pipe(err)) throw std::runtime_error("cannot create a pipe");
     for (int fd : {out[0], out[1], in[0], in[1], err[0], err[1]}) set_cloexec(fd);
@@ -35,6 +47,10 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
         dup2(in[0], 0);
         dup2(out[1], 1);
         dup2(out[1], 2);
+        signal(SIGPIPE, SIG_DFL);
+#ifdef __linux__
+        if (o.fixed_addresses) personality(ADDR_NO_RANDOMIZE);
+#endif
         for (auto& e : o.env) putenv(const_cast<char*>(e.c_str()));
         if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) _exit(126);
         execvp(args[0], args.data());
@@ -46,6 +62,7 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
     close(out[1]);
     close(in[0]);
     close(err[1]);
+    lock.unlock();
 
     ProcessResult r;
     std::signal(SIGPIPE, SIG_IGN);
@@ -56,13 +73,13 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
         close(in[1]);
         input_open = false;
     }
-    const auto deadline = start + o.timeout;
+    auto deadline = start + o.timeout;
     int status = 0;
     char buf[8192];
     while (output_open) {
         auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock::now()).count();
-        if (left <= 0) {
-            r.timed_out = true;
+        if (left <= 0 || cancel_requested) {
+            r.timed_out = !reaped;
             kill(-pid, SIGKILL);
             break;
         }
@@ -77,8 +94,10 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
             }
         } else if (!reaped && waitpid(pid, &status, WNOHANG) == pid) {
             // It ended, but a background child may still hold the pipe open.
+            // Read what is left, but don't wait for that child.
             reaped = true;
             kill(-pid, SIGKILL);
+            deadline = std::min(deadline, clock::now() + std::chrono::milliseconds(300));
         }
         if (input_open && fds[1].revents) {
             ssize_t n = write(in[1], o.input.data() + sent, o.input.size() - sent);
@@ -95,7 +114,7 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
     while (!reaped) {
         if (waitpid(pid, &status, WNOHANG) == pid) {
             reaped = true;
-        } else if (clock::now() >= deadline) {
+        } else if (clock::now() >= deadline || cancel_requested) {
             r.timed_out = true;
             kill(-pid, SIGKILL);
             waitpid(pid, &status, 0);
@@ -108,6 +127,7 @@ ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOpt
     int code = 0;
     r.not_found = read(err[0], &code, sizeof code) == sizeof code;
     close(err[0]);
+    if (cancel_requested) throw Cancelled();
     r.took = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - start);
     if (WIFSIGNALED(status)) r.signal = WTERMSIG(status);
     if (WIFEXITED(status)) r.exit_code = WEXITSTATUS(status);

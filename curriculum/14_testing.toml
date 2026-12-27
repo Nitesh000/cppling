@@ -1,0 +1,641 @@
+id = "14_testing"
+title = "Testing"
+part = "Core C++"
+summary = 'Now you write the tests! We plant bugs in the code, and your tests have to catch them. Also: fakes, mocks, fuzzing and code that is easy to test.'
+
+[[exercise]]
+id = "first_tests"
+dir = "01_first_tests"
+title = "Your first tests"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["shipping_test.cpp"]
+concepts = ["TEST_CASE", "CHECK", "CHECK_THROWS_AS", "boundary values"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/tutorial.md", "https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md"]
+hints = [
+  'The result of a check names a planted bug that your tests did not notice. Which call would show the difference between the right and the wrong code?',
+  'There are two borders between prices, and one between allowed and forbidden. Test the last value before and the first value behind each.',
+  'Good values are -1, 0, 1999, 2000, 4999 and 5000.',
+  'For the exception: `CHECK_THROWS_AS(shipping_cost(-1), std::invalid_argument);`',
+]
+
+[[exercise.mutant]]
+desc = 'free shipping starts above 50 euros instead of from 50 euros'
+file = "shipping.hpp"
+old = "basket >= 5000"
+new = "basket > 5000"
+
+[[exercise.mutant]]
+desc = 'the cheaper shipping starts above 20 euros instead of from 20 euros'
+file = "shipping.hpp"
+old = "basket >= 2000"
+new = "basket > 2000"
+
+[[exercise.mutant]]
+desc = 'free shipping starts too early'
+file = "shipping.hpp"
+old = "basket >= 5000"
+new = "basket >= 4999"
+
+[[exercise.mutant]]
+desc = 'the cheaper shipping starts too early'
+file = "shipping.hpp"
+old = "basket >= 2000"
+new = "basket >= 1999"
+
+[[exercise.mutant]]
+desc = 'a negative basket is accepted'
+file = "shipping.hpp"
+old = "basket < 0"
+new = "false"
+
+[[exercise.mutant]]
+desc = 'an empty basket is refused'
+file = "shipping.hpp"
+old = "basket < 0"
+new = "basket <= 0"
+
+[[exercise]]
+id = "table_tests"
+dir = "02_table_tests"
+title = "Tables full of cases"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["ticket_test.cpp"]
+concepts = ["table-driven tests", "CAPTURE", "edge cases"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/parameterized-tests.md", "https://github.com/doctest/doctest/blob/master/doc/markdown/logging.md"]
+hints = [
+  'First write one row for the youngest and one for the oldest person of each age group. That makes 5, 6, 17, 18, 64 and 65.',
+  'Then the weekend: with a paid ticket and with a free one.',
+  'Then members. A child who is a member would pay 700 - 300 = 400. What does the rule about the minimum say?',
+  'A free ticket for a member stays free. And a child member at the weekend pays 700 + 200 - 300 = 600.',
+]
+
+[[exercise.mutant]]
+desc = 'children pay from their fifth birthday on'
+file = "ticket.hpp"
+old = "age <= 5"
+new = "age < 5"
+
+[[exercise.mutant]]
+desc = 'six-year-olds are free as well'
+file = "ticket.hpp"
+old = "age <= 5"
+new = "age <= 6"
+
+[[exercise.mutant]]
+desc = 'the adult price starts at 17'
+file = "ticket.hpp"
+old = "age <= 17"
+new = "age < 17"
+
+[[exercise.mutant]]
+desc = 'the child price lasts one year too long'
+file = "ticket.hpp"
+old = "age <= 17"
+new = "age <= 18"
+
+[[exercise.mutant]]
+desc = 'the senior price starts one year too late'
+file = "ticket.hpp"
+old = "age >= 65"
+new = "age > 65"
+
+[[exercise.mutant]]
+desc = 'the senior price starts one year too early'
+file = "ticket.hpp"
+old = "age >= 65"
+new = "age >= 64"
+
+[[exercise.mutant]]
+desc = 'the weekend costs the same as other days'
+file = "ticket.hpp"
+old = "price += 200"
+new = "price += 0"
+
+[[exercise.mutant]]
+desc = 'the minimum price is forgotten'
+file = "ticket.hpp"
+old = "std::max(price, 500)"
+new = "std::max(price, 0)"
+
+[[exercise.mutant]]
+desc = 'free tickets are not free for members'
+file = "ticket.hpp"
+old = "if (age <= 5) return 0;"
+new = "if (age <= 5) return member ? 500 : 0;"
+
+[[exercise.mutant]]
+desc = 'free tickets are not free at the weekend'
+file = "ticket.hpp"
+old = "if (age <= 5) return 0;"
+new = "if (age <= 5) return day == Day::weekend ? 200 : 0;"
+
+[[exercise.mutant]]
+desc = 'members get their discount only on weekdays'
+file = "ticket.hpp"
+old = "if (member) price"
+new = "if (member && day == Day::weekday) price"
+
+[[exercise]]
+id = "subcases"
+dir = "03_subcases"
+title = "A fresh start for every test"
+kind = "write tests"
+mode = "mutate"
+level = 2
+edit = ["cart_test.cpp"]
+concepts = ["SUBCASE", "REQUIRE", "independent tests"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/testcases.md", "https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md"]
+hints = [
+  'Turn every sentence of the comments in cart.hpp into one subcase, with that sentence as its name.',
+  'Add apples again, with another price and a quantity above 1. Check quantity, total and the number of products.',
+  'Remove one apple of two, and the only melon. What should `products()` and `quantity("melon")` say afterwards?',
+  'After every exception, check that `products()` and `total()` have not changed. And do not forget a price of exactly 0, which is allowed.',
+]
+
+[[exercise.mutant]]
+desc = 'adding a product again replaces its quantity'
+file = "cart.hpp"
+old = "line.quantity += quantity"
+new = "line.quantity = quantity"
+
+[[exercise.mutant]]
+desc = 'adding a product again keeps the old price'
+file = "cart.hpp"
+old = "line.price = price;"
+new = "if (line.quantity == 0) line.price = price;"
+
+[[exercise.mutant]]
+desc = 'products without pieces stay in the cart'
+file = "cart.hpp"
+old = "if (line.quantity == 0) lines_.erase(product);"
+new = ""
+
+[[exercise.mutant]]
+desc = 'removing one piece removes the whole product'
+file = "cart.hpp"
+old = "if (line.quantity == 0)"
+new = "if (line.quantity >= 0)"
+
+[[exercise.mutant]]
+desc = 'a quantity of 0 is accepted'
+file = "cart.hpp"
+old = "quantity <= 0"
+new = "quantity < 0"
+
+[[exercise.mutant]]
+desc = 'a negative price is accepted'
+file = "cart.hpp"
+old = "if (price < 0) throw"
+new = "if (false) throw"
+
+[[exercise.mutant]]
+desc = 'a price of 0 is refused'
+file = "cart.hpp"
+old = "price < 0"
+new = "price <= 0"
+
+[[exercise.mutant]]
+desc = 'a refused product leaves an empty line in the cart'
+file = "cart.hpp"
+old = "if (price < 0) throw"
+new = "if (lines_[product]; price < 0) throw"
+
+[[exercise.mutant]]
+desc = 'removing an unknown product is silently ignored'
+file = "cart.hpp"
+old = "Line& line = lines_.at(product);"
+new = "if (!lines_.contains(product)) return; Line& line = lines_.at(product);"
+
+[[exercise.mutant]]
+desc = 'the default quantity is 2'
+file = "cart.hpp"
+old = "int quantity = 1"
+new = "int quantity = 2"
+
+[[exercise]]
+id = "fake_clock"
+dir = "04_fake_clock"
+title = "Take control of time"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["login_code_test.cpp"]
+concepts = ["fake clock", "flaky tests", "std::chrono", "dependency injection"]
+docs = ["https://en.cppreference.com/w/cpp/chrono/steady_clock", "https://en.cppreference.com/w/cpp/chrono/duration"]
+hints = [
+  'There are three rules in login_code.hpp. Write at least one subcase for each.',
+  'For the 5 minutes, test both sides: `now += 5min - 1ms;` in one subcase and `now += 5min;` in another.',
+  'To see that a code works only once, log in twice with the right code.',
+  'Whether a code is locked can only be seen by trying the right code. After two mistakes it must work, after three it must not.',
+]
+
+[[exercise.mutant]]
+desc = 'the code is still valid after exactly 5 minutes'
+file = "login_code.hpp"
+old = "now_() - created_ >= std::chrono::minutes(5)"
+new = "now_() - created_ > std::chrono::minutes(5)"
+
+[[exercise.mutant]]
+desc = 'the code expires a few seconds too early'
+file = "login_code.hpp"
+old = "std::chrono::minutes(5)"
+new = "std::chrono::seconds(295)"
+
+[[exercise.mutant]]
+desc = 'an expired code still allows the login'
+file = "login_code.hpp"
+old = "if (expired()) return false;"
+new = ""
+
+[[exercise.mutant]]
+desc = 'the code works more than once'
+file = "login_code.hpp"
+old = "used_ = true;"
+new = ""
+
+[[exercise.mutant]]
+desc = 'any code is accepted'
+file = "login_code.hpp"
+old = "code != code_"
+new = "false"
+
+[[exercise.mutant]]
+desc = 'the code is never locked'
+file = "login_code.hpp"
+old = "wrong_attempts_ >= 3"
+new = "false"
+
+[[exercise.mutant]]
+desc = 'one wrong attempt too many is allowed'
+file = "login_code.hpp"
+old = "wrong_attempts_ >= 3"
+new = "wrong_attempts_ > 3"
+
+[[exercise.mutant]]
+desc = 'the code is locked after 2 wrong attempts'
+file = "login_code.hpp"
+old = "wrong_attempts_ >= 3"
+new = "wrong_attempts_ >= 2"
+
+[[exercise]]
+id = "inject_dependencies"
+dir = "05_inject_dependencies"
+title = "Code that can be tested"
+kind = "refactor"
+mode = "test"
+level = 2
+edit = ["welcome.hpp"]
+concepts = ["dependency injection", "interfaces", "fakes"]
+docs = ["https://en.cppreference.com/w/cpp/language/abstract_class", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Ri-abstract"]
+hints = [
+  'Work in three small steps: the interface, the class around SmtpMailer, and then the service.',
+  'An interface has a `virtual ~MailSender() = default;` and functions that end in `= 0;`.',
+  'SmtpSender has an SmtpMailer as a member. Its `send` has one line, which calls `deliver`.',
+  'In the service, replace the member `mailer_` with `MailSender& sender_`, and set it in the member initialiser list of an explicit constructor.',
+]
+
+[[exercise]]
+id = "gtest_fixtures"
+dir = "06_gtest_fixtures"
+title = "GoogleTest"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["thermometer_test.cpp"]
+libs = ["gtest"]
+concepts = ["GoogleTest", "TEST_F", "TEST_P", "EXPECT_DOUBLE_EQ"]
+docs = ["https://google.github.io/googletest/primer.html", "https://google.github.io/googletest/advanced.html", "https://google.github.io/googletest/reference/assertions.html"]
+hints = [
+  'Give the fixture a constructor that adds four or five temperatures, some of them negative and not in order. A second, empty Thermometer as a member is useful too.',
+  'The functions that need values must throw without values: `EXPECT_THROW(empty.average(), std::logic_error);`',
+  'Test the highest value of only negative temperatures, and check the border of absolute zero from both sides: -273.15 and -273.16.',
+  'For Fahrenheit, add pairs to `testing::Values(...)`: 0 is 32, 100 is 212, and 37 is 98.6.',
+]
+
+[[exercise.mutant]]
+desc = 'the highest value of negative temperatures is wrong'
+file = "thermometer.hpp"
+old = "return *std::max_element(values_.begin(), values_.end());"
+new = "return std::max(0.0, *std::max_element(values_.begin(), values_.end()));"
+
+[[exercise.mutant]]
+desc = 'highest returns the newest value'
+file = "thermometer.hpp"
+old = "return *std::max_element(values_.begin(), values_.end());"
+new = "return values_.back();"
+
+[[exercise.mutant]]
+desc = 'lowest returns the oldest value'
+file = "thermometer.hpp"
+old = "return *std::min_element(values_.begin(), values_.end());"
+new = "return values_.front();"
+
+[[exercise.mutant]]
+desc = 'the average is rounded to a whole number somewhere'
+file = "thermometer.hpp"
+old = "sum += v"
+new = "sum += static_cast<int>(v)"
+
+[[exercise.mutant]]
+desc = 'without values the statistics do not throw'
+file = "thermometer.hpp"
+old = 'if (values_.empty()) throw std::logic_error("no temperatures yet");'
+new = 'static const double zero = 0; if (values_.empty()) const_cast<std::vector<double>&>(values_).push_back(zero);'
+
+[[exercise.mutant]]
+desc = 'exactly absolute zero is refused'
+file = "thermometer.hpp"
+old = "celsius < -273.15"
+new = "celsius <= -273.15"
+
+[[exercise.mutant]]
+desc = 'impossible temperatures are accepted'
+file = "thermometer.hpp"
+old = "celsius < -273.15"
+new = "celsius < -300"
+
+[[exercise.mutant]]
+desc = 'reset does nothing'
+file = "thermometer.hpp"
+old = "values_.clear();"
+new = ""
+
+[[exercise.mutant]]
+desc = 'the conversion to Fahrenheit has the wrong factor and offset'
+file = "thermometer.hpp"
+old = "celsius * 9.0 / 5.0 + 32.0"
+new = "celsius * 2.0 + 40.0"
+
+[[exercise]]
+id = "gmock_alarm"
+dir = "07_gmock_alarm"
+title = "Mocks"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["smoke_alarm_test.cpp"]
+libs = ["gtest"]
+timeout = 20
+concepts = ["GoogleMock", "MOCK_METHOD", "EXPECT_CALL", "StrictMock"]
+docs = ["https://google.github.io/googletest/gmock_for_dummies.html", "https://google.github.io/googletest/gmock_cook_book.html", "https://google.github.io/googletest/reference/mocking.html"]
+hints = [
+  'MockPhone needs one line: `MOCK_METHOD(bool, call, (const std::string& number, const std::string& message), (override));`. After that the siren test fails, because a strict phone was called without permission. Expect that call too.',
+  'Mind the borders: a value of exactly 50 is harmless, 51 is not. Two values in a row are harmless, three are not.',
+  'Nobody answers: `EXPECT_CALL(phone, call(_, _)).Times(3).WillRepeatedly(Return(false));`. Somebody answers the second time: `.WillOnce(Return(false)).WillOnce(Return(true))`.',
+  'EXPECT_CALL without `Times` means exactly once. So ten more smoke values, or a short pause in the smoke, check the rule that nothing is repeated during an alarm.',
+  'For reset, test three things: it switches the siren off after an alarm, does not touch it without an alarm, and starts the count again.',
+]
+
+[[exercise.mutant]]
+desc = 'the wrong number is called'
+file = "smoke_alarm.hpp"
+old = '"112"'
+new = '"110"'
+
+[[exercise.mutant]]
+desc = 'the address is missing in the message'
+file = "smoke_alarm.hpp"
+old = '"fire at " + address_'
+new = '"fire at "'
+
+[[exercise.mutant]]
+desc = 'the alarm is raised at a value of exactly 50'
+file = "smoke_alarm.hpp"
+old = "smoke <= 50"
+new = "smoke < 50"
+
+[[exercise.mutant]]
+desc = 'the alarm is raised after 2 values'
+file = "smoke_alarm.hpp"
+old = "in_a_row_ < 3"
+new = "in_a_row_ < 2"
+
+[[exercise.mutant]]
+desc = 'the values do not have to be in a row'
+file = "smoke_alarm.hpp"
+old = "            in_a_row_ = 0;\n            return;"
+new = "            return;"
+
+[[exercise.mutant]]
+desc = 'the alarm is raised again and again'
+file = "smoke_alarm.hpp"
+old = "in_a_row_ < 3 || alarm_"
+new = "in_a_row_ < 3"
+
+[[exercise.mutant]]
+desc = 'the brigade is called three times although somebody answered'
+file = "smoke_alarm.hpp"
+old = '"fire at " + address_)) break;'
+new = '"fire at " + address_)) continue;'
+
+[[exercise.mutant]]
+desc = 'it gives up after 2 calls'
+file = "smoke_alarm.hpp"
+old = "attempt < 3"
+new = "attempt < 2"
+
+[[exercise.mutant]]
+desc = 'a pause in the smoke ends the alarm'
+file = "smoke_alarm.hpp"
+old = "            in_a_row_ = 0;\n            return;"
+new = "            in_a_row_ = 0; alarm_ = false;\n            return;"
+
+[[exercise.mutant]]
+desc = 'reset switches the siren off without an alarm'
+file = "smoke_alarm.hpp"
+old = "if (alarm_) siren_.off();"
+new = "siren_.off();"
+
+[[exercise.mutant]]
+desc = 'after a reset there is never an alarm again'
+file = "smoke_alarm.hpp"
+old = "        alarm_ = false;\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'reset does not start the count again'
+file = "smoke_alarm.hpp"
+old = "        alarm_ = false;\n        in_a_row_ = 0;\n"
+new = "        alarm_ = false;\n"
+
+[[exercise]]
+id = "property_tests"
+dir = "08_property_tests"
+title = "Tests that invent their own examples"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["rle_test.cpp"]
+concepts = ["property-based testing", "round trip", "std::mt19937"]
+docs = ["https://en.cppreference.com/w/cpp/numeric/random/mersenne_twister_engine", "https://github.com/emil-e/rapidcheck/blob/master/doc/properties.md"]
+hints = [
+  'Build the random text from runs: choose a character, append it 1 to 30 times, and repeat that a few times.',
+  'An alphabet such as "aAb19 " contains characters that are easy to confuse.',
+  'Which characters may stand at the even positions of the encoded text? Check every one of them.',
+  '"The shortest one": when two neighbouring pairs have the same character, the first of them must have the count 9. Otherwise they could be joined.',
+]
+
+[[exercise.mutant]]
+desc = 'runs of 10 get a count that is not a digit'
+file = "rle.hpp"
+old = "run < 9"
+new = "run < 10"
+
+[[exercise.mutant]]
+desc = 'long runs are split too early, so the result is longer than needed'
+file = "rle.hpp"
+old = "run < 9"
+new = "run < 8"
+
+[[exercise.mutant]]
+desc = 'long runs are not split at all'
+file = "rle.hpp"
+old = " && run < 9"
+new = ""
+
+[[exercise.mutant]]
+desc = 'upper and lower case are mixed up'
+file = "rle.hpp"
+old = "text[i + run] == text[i]"
+new = "(text[i + run] | 32) == (text[i] | 32)"
+
+[[exercise.mutant]]
+desc = 'digits in the text are lost when decoding'
+file = "rle.hpp"
+old = "out.append(count, code[i + 1]);"
+new = "if (code[i + 1] < '0' || code[i + 1] > '9') out.append(count, code[i + 1]);"
+
+[[exercise.mutant]]
+desc = 'decoding loses full runs'
+file = "rle.hpp"
+old = "(code[i] - '0')"
+new = "((code[i] - '0') % 9)"
+
+[[exercise]]
+id = "fuzz_hunt"
+dir = "09_fuzz_hunt"
+title = "Bug hunt: Input from hell"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["netstring.hpp"]
+concepts = ["fuzzing", "untrusted input", "integer overflow", "AddressSanitizer"]
+docs = ["https://llvm.org/docs/LibFuzzer.html", "https://en.cppreference.com/w/cpp/string/basic_string_view"]
+hints = [
+  'The report shows the input that caused the problem, and the line that read too far. Follow the code by hand with exactly this input.',
+  'What happens if there is no colon at all? And what happens to characters that are not digits?',
+  'Before you read `length` characters: how many are left? Compare the length with that number.',
+  'A very long number overflows. If you refuse as soon as the length is greater than the whole message, inside the digit loop, it can never get that far.',
+  'It gets easier if you work with string_view only: `find` the colon, cut off the digits with `substr`, and shorten the rest with `remove_prefix`.',
+]
+
+[[exercise]]
+id = "golden_files"
+dir = "10_golden_files"
+title = "The golden file"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["golden.hpp"]
+concepts = ["golden files", "std::filesystem", "helpful failure messages"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string/getline", "https://en.cppreference.com/w/cpp/filesystem/create_directory", "https://en.cppreference.com/w/cpp/io/basic_ifstream"]
+hints = [
+  'Write a helper that turns a text into a vector of lines. std::getline on a std::istringstream already ignores a missing line break at the end.',
+  'If a line ends with a `\r`, remove it. Open the file with std::ios::binary so that nobody else changes the line breaks.',
+  'Loop up to the length of the *longer* vector. A second helper returns the line in quotes, or <end> if there is no such line.',
+  'Create the folder only if `file.has_parent_path()`. For a plain file name the parent path is empty, and create_directories fails.',
+]
+
+[[exercise]]
+id = "checkpoint_testing"
+dir = "11_checkpoint_testing"
+title = "Checkpoint: The strict librarian"
+kind = "project"
+mode = "mutate"
+level = 3
+edit = ["loan_desk_test.cpp"]
+concepts = ["test doubles", "boundary values", "SUBCASE", "std::chrono::sys_days"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/testcases.md", "https://en.cppreference.com/w/cpp/chrono/system_clock"]
+hints = [
+  'Start with the fake notifier: a public `std::vector<std::string> messages`, to which `notify` appends member + ": " + text.',
+  'Fees are a table: after 14 days 0, after 15 days 20, after 39 days 500, after 40 days still 500. Every row needs a fresh desk.',
+  'You cannot see the due date, but the fee tells you. After extending on day 4, the loan is due on day 21, so returning it on day 22 costs 20.',
+  'Extend twice, extend on the due date, extend when overdue. After every "false", check with the fee that nothing has moved.',
+  'For reminders, let two members borrow on different days. Then one situation has an overdue book and one that is due tomorrow. Also test the due date itself and two days before it.',
+]
+
+[[exercise.mutant]]
+desc = 'returning on the due date costs a fee'
+file = "loan_desk.hpp"
+old = "(today_() - loan.due).count()"
+new = "(today_() - loan.due).count() + 1"
+
+[[exercise.mutant]]
+desc = 'the fee has no upper limit'
+file = "loan_desk.hpp"
+old = "std::min(late * 20, 500)"
+new = "std::max(late * 20, 0)"
+
+[[exercise.mutant]]
+desc = 'the upper limit of the fee is too low'
+file = "loan_desk.hpp"
+old = "std::min(late * 20, 500)"
+new = "std::min(late * 20, 480)"
+
+[[exercise.mutant]]
+desc = 'a member can have 4 books'
+file = "loan_desk.hpp"
+old = "books_of(member) >= 3"
+new = "books_of(member) > 3"
+
+[[exercise.mutant]]
+desc = 'the limit of 3 books is for all members together'
+file = "loan_desk.hpp"
+old = "books_of(member) >= 3"
+new = "loans_.size() >= 3"
+
+[[exercise.mutant]]
+desc = 'a lent book can be borrowed by somebody else'
+file = "loan_desk.hpp"
+old = "if (loans_.contains(book)) throw"
+new = "if (false) throw"
+
+[[exercise.mutant]]
+desc = 'a returned book is still registered as lent'
+file = "loan_desk.hpp"
+old = "        loans_.erase(book);\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'a loan can be extended again and again'
+file = "loan_desk.hpp"
+old = "loan.extended || days_late(loan) > 0"
+new = "days_late(loan) > 0"
+
+[[exercise.mutant]]
+desc = 'an overdue loan can be extended'
+file = "loan_desk.hpp"
+old = "loan.extended || days_late(loan) > 0"
+new = "loan.extended"
+
+[[exercise.mutant]]
+desc = 'extending counts from today instead of from the due date'
+file = "loan_desk.hpp"
+old = "loan.due += std::chrono::days(7);"
+new = "loan.due = today_() + std::chrono::days(7);"
+
+[[exercise.mutant]]
+desc = 'the reminder also comes on the due date'
+file = "loan_desk.hpp"
+old = "loan.due - today_() == std::chrono::days(1)"
+new = "loan.due - today_() <= std::chrono::days(1)"
+
+[[exercise.mutant]]
+desc = 'overdue books are not reported'
+file = "loan_desk.hpp"
+old = '                notifier_.notify(loan.member, book + " is overdue");'
+new = ""

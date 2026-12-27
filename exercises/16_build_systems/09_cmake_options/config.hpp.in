@@ -1,0 +1,5 @@
+#pragma once
+
+// CMake fills in the values between the @ signs.
+#define SHOP_VERSION "@PROJECT_VERSION@"
+#define SHOP_CURRENCY "@SHOP_CURRENCY@"

@@ -1,0 +1,183 @@
+id = "03_functions"
+title = "Functions"
+part = "Foundations"
+summary = 'Programs grow by cutting them into functions. Parameters, results, overloads, lambdas, and how code is spread over several files.'
+
+[[exercise]]
+id = "references"
+dir = "01_references"
+title = "Copy, original, or just looking?"
+kind = "fix"
+mode = "test"
+level = 1
+edit = ["references.hpp"]
+concepts = ["parameters", "pass by value", "references", "const&"]
+docs = ["https://en.cppreference.com/w/cpp/language/reference", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#f16-for-in-parameters-pass-cheaply-copied-types-by-value-and-others-by-reference-to-const"]
+hints = [
+  'For each parameter ask: should the caller see the change? Then it has to be the original.',
+  'add_points changes only one of its two parameters. swap_values changes both. last_digit should change nothing outside.',
+  'The & goes between the type and the name: `int& score`.',
+  'count_spaces only looks at something big: that is the third way in the comment at the top, with const and &.',
+]
+
+[[exercise]]
+id = "overloads"
+dir = "02_overloads"
+title = "One name, several functions"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["overloads.hpp"]
+concepts = ["overloading", "implicit conversions", "string literals"]
+docs = ["https://en.cppreference.com/w/cpp/language/overload_resolution", "https://en.cppreference.com/w/cpp/language/string_literal"]
+hints = [
+  'Do the three TODOs first. The pattern for two digits is {:.2f}, and value.size() is the length of a text.',
+  'Only the test with text in quotes still fails? Its answer is "yes", so which of your functions was called?',
+  'A perfect match always wins. Add a describe function whose parameter has exactly the type that the comment at the top names for text in quotes.',
+  'The new function takes `const char* value`. Its body can make a std::string of it, `std::string{value}`, and call the describe function you already have.',
+]
+
+[[exercise]]
+id = "default_args"
+dir = "03_default_args"
+title = "What you don't say"
+kind = "fix"
+mode = "run"
+level = 1
+edit = ["default_args.cpp"]
+concepts = ["default arguments", "parameter order"]
+docs = ["https://en.cppreference.com/w/cpp/language/default_arguments"]
+hints = [
+  'Look at the longest call in main. In which order does it give its three arguments?',
+  'The text is in every call, so it comes first and has no default. The other two get one.',
+  'A default is written like a first value: `int sugar = 0`. A character is written in single quotes.',
+]
+expect = '''
+* Welcome *
+# Sale #
+!   Fire   !
+*Tiny*
+* Bye *
+'''
+
+[[exercise]]
+id = "many_results"
+dir = "04_many_results"
+title = "More than one answer"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["many_results.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["struct", "return values", "structured bindings"]
+docs = ["https://en.cppreference.com/w/cpp/language/structured_binding", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#f21-to-return-multiple-out-values-prefer-returning-a-struct"]
+hints = [
+  'An hour has 3600 seconds. `/` tells you how many full hours there are, and `%` what is left over.',
+  'clock_text: `const auto [h, m, s] = split(total_seconds);` gives you three variables. The minutes and seconds always have two digits, the hours do not.',
+  'find_range: return {} for an empty list. Otherwise walk through the list and remember the lowest and the highest value so far.',
+  'Do your tests with negative temperatures fail? Then you probably start with 0. Start with the first element of the list instead.',
+]
+
+[[exercise]]
+id = "recursion"
+dir = "05_recursion"
+title = "Bug hunt: the endless staircase"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["recursion.hpp"]
+concepts = ["recursion", "base case", "stack overflow"]
+docs = ["https://en.cppreference.com/w/cpp/language/functions", "https://github.com/google/sanitizers/wiki/AddressSanitizer"]
+hints = [
+  'The report of the crash repeats the name of one function again and again. That one never reaches its base case.',
+  'Play power(5, 0) through on paper: which exponents do the calls get? What is the smallest exponent that is allowed?',
+  'sum_digits: n / 10 removes the last digit. Where does that digit go? n % 10 would give it to you.',
+  'backwards: assume that the call for the rest already works, so "abc" gives you "cb". Where does the "a" belong?',
+]
+
+[[exercise]]
+id = "lambdas"
+dir = "06_lambdas"
+title = "Small functions without a name"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["lambdas.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["lambda", "capture", "std::ranges::sort", "std::ranges::count_if"]
+docs = ["https://en.cppreference.com/w/cpp/language/lambda", "https://en.cppreference.com/w/cpp/algorithm/ranges/sort", "https://en.cppreference.com/w/cpp/algorithm/ranges/count"]
+hints = [
+  'count_longer_than: the lambda takes one word (const std::string& word) and returns whether it is long enough. It needs `limit`, so capture it.',
+  'longest_first: the lambda takes two words, a and b. If the lengths differ, the longer one comes first. Otherwise compare the words with <.',
+  'Never use >= or <= in a sort: for two equal words, the answer to "must a stand before b?" is no.',
+  'join: the lambda has to change `text`, so capture it with &. Add the dash before a word, but only if there is some text already.',
+]
+
+[[exercise]]
+id = "quiz_captures"
+dir = "07_quiz_captures"
+title = "Quiz: what did the lambda catch?"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["quiz_captures.hpp"]
+concepts = ["capture by copy", "capture by reference", "mutable"]
+docs = ["https://en.cppreference.com/w/cpp/language/lambda", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#f52-prefer-capturing-by-reference-in-lambdas-that-will-be-used-locally-including-passed-to-algorithms"]
+hints = [
+  'Draw a box for each variable. A copy in a lambda is a box of its own. A reference is an arrow to the existing box.',
+  'Questions 4 and 5 have the same lambda. One asks for the box outside, the other for the box inside.',
+  'In question 6, the box is copied together with the lambda, with the number that is in it at that moment.',
+]
+
+[[exercise]]
+id = "higher_order"
+dir = "08_higher_order"
+title = "Functions that make functions"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["higher_order.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["std::function", "higher-order functions", "closures"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#f53-avoid-capturing-by-reference-in-lambdas-that-will-be-used-non-locally-including-returned-stored-on-the-heap-or-passed-to-another-thread"]
+hints = [
+  'multiplier: return a lambda directly, `return [...](int n) { return ...; };`. Which variable does it need from outside?',
+  'chain: capture both functions, and call one with the result of the other.',
+  'make_counter: the lambda needs a number of its own that it may change. The quiz about captures showed the word for that, and question 6 was almost this function.',
+  'filter: a normal loop over the numbers, with `if (keep(n))` inside.',
+]
+
+[[exercise]]
+id = "headers"
+dir = "09_headers"
+title = "Announce here, build there"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["temperature.hpp", "temperature.cpp"]
+concepts = ["declaration", "definition", "#pragma once", "linker"]
+docs = ["https://en.cppreference.com/w/cpp/language/definition", "https://en.cppreference.com/w/cpp/preprocessor/include", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#sf8-use-include-guards-for-all-header-files"]
+hints = [
+  'Go through the three rules one by one and compare them with the two files.',
+  '"redefinition" in the compiler output is rule 1. The header needs one more line, before the first declaration.',
+  '"multiple definition of is_freezing" is rule 2. Move the whole function to temperature.cpp and leave only its first line in the header, with a semicolon at the end.',
+  '"undefined reference to to_celsius(double)" is rule 3. Which type does the definition in the .cpp file have?',
+]
+
+[[exercise]]
+id = "calculator"
+dir = "10_calculator"
+title = "Checkpoint: the pocket calculator"
+kind = "project"
+mode = "test"
+level = 2
+edit = ["calculator.cpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["functions", "struct results", "std::istringstream", "std::function"]
+docs = ["https://en.cppreference.com/w/cpp/io/basic_istringstream", "https://en.cppreference.com/w/cpp/utility/format/spec"]
+hints = [
+  'apply is a switch over op. `return {true, left + right};` creates a good result, and `return {};` a failed one.',
+  'calculate: read the first number, then loop: `while (in >> op)`. In each round read one more number and call apply with the value so far.',
+  'After every reading and every step, check whether it worked. If not, return a failed result at once, otherwise a later step may hide the mistake.',
+  'show(const Result&) can call show(double) for the number. table is a for loop from `from` to `to`, and `x += step` after each round.',
+]

@@ -1,0 +1,172 @@
+id = "07_raii_ownership"
+title = "RAII & smart pointers"
+part = "Core C++"
+summary = 'Give every resource an owner and never clean up by hand again. This is the most important idea in C++.'
+
+[[exercise]]
+id = "destructor_order"
+dir = "01_destructor_order"
+title = "Quiz: who leaves first?"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["destructor_order.hpp"]
+concepts = ["destructors", "scope", "object lifetime"]
+docs = ["https://en.cppreference.com/w/cpp/language/destructor", "https://en.cppreference.com/w/cpp/language/lifetime"]
+hints = [
+  'Objects go in the reverse order of their construction: what came last leaves first.',
+  '''For a class: first the destructor's own body runs, then its members are destroyed, again last one first.''',
+  'A temporary without a name lives only until the semicolon of its statement.',
+  'An exception first destroys everything on its way to the catch block, and then the catch block runs. Objects that were never constructed are never destroyed.',
+]
+
+[[exercise]]
+id = "raii_file"
+dir = "02_raii_file"
+title = "The file that closes itself"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["raii_file.hpp"]
+concepts = ["RAII", "destructors", "= delete"]
+docs = ["https://en.cppreference.com/w/cpp/language/raii", "https://en.cppreference.com/w/cpp/io/c/fopen"]
+hints = [
+  '`std::fopen` wants C strings: `path.c_str()` and `mode.c_str()`. Store the result in `file_` and compare it with nullptr.',
+  'The destructor is written `~File() { ... }` and calls `std::fclose(file_)`. If the constructor throws, no object exists and the destructor never runs.',
+  '`std::fwrite(text.data(), 1, text.size(), file_)` writes the characters of a string_view.',
+  '''read_line: clear `line`, then read the first character into an `int`. If it is EOF, return false. Otherwise append characters until '\n' or EOF, and return true.''',
+]
+
+[[exercise]]
+id = "unique_ownership"
+dir = "03_unique_ownership"
+title = "One robot, one owner"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["unique_ownership.hpp"]
+concepts = ["std::unique_ptr", "std::make_unique", "ownership"]
+docs = ["https://en.cppreference.com/w/cpp/memory/unique_ptr", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-owner"]
+hints = [
+  '`std::make_unique<Robot>(name, 100)` creates a robot and passes the arguments to its constructor.',
+  'park: a unique_ptr goes into the vector with `robots_.push_back(std::move(robot))`. Check for an empty pointer before.',
+  'Loop over the vector with `const auto& r`, as a unique_ptr has no copies. `r.get()` returns the raw pointer to lend.',
+  'release: find the iterator, move the pointer out with `auto robot = std::move(*it);`, erase the iterator, and return `robot`.',
+]
+
+[[exercise]]
+id = "custom_deleter"
+dir = "04_custom_deleter"
+title = "Borrowed from C"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["custom_deleter.hpp"]
+concepts = ["std::unique_ptr", "custom deleter", "C libraries"]
+docs = ["https://en.cppreference.com/w/cpp/memory/unique_ptr"]
+hints = [
+  'Each deleter needs a single line: call the matching function of the library with the pointer.',
+  '`SensorPtr s(sensor_open(port));` puts the raw pointer into its owner at once. Then test it with `if (!s)`.',
+  'average can call open_sensor. The library functions want the raw pointer, which is `s.get()`.',
+  'label: `CString text(sensor_label(&s));` and then return `text.get()`, which becomes a std::string.',
+]
+
+[[exercise]]
+id = "shared_ownership"
+dir = "05_shared_ownership"
+title = "Two owners who never met"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["shared_ownership.hpp"]
+concepts = ["std::shared_ptr", "std::make_shared", "reference counting"]
+docs = ["https://en.cppreference.com/w/cpp/memory/shared_ptr", "https://en.cppreference.com/w/cpp/memory/shared_ptr/make_shared"]
+hints = [
+  'Look at `get`. Each call builds a shared_ptr from the same raw pointer. How many counters are there after two calls?',
+  'The library is an owner too. What should be the type of the values in its map?',
+  'With `std::map<std::string, std::shared_ptr<Track>>`, `add` uses `std::make_shared<Track>(title, seconds)`, `get` returns a copy of what is in the map, and `remove` only erases.',
+]
+
+[[exercise]]
+id = "cycle_hunt"
+dir = "06_cycle_hunt"
+title = "Bug hunt: they hold each other"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["cycle_hunt.hpp"]
+concepts = ["std::weak_ptr", "reference cycles", "memory leaks"]
+docs = ["https://en.cppreference.com/w/cpp/memory/weak_ptr", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-weak_ptr"]
+hints = [
+  'Draw the owners: which members are shared_ptr, and where do they point?',
+  'The task says that a team keeps its members alive, and not the other way round. So one of the two members must become a std::weak_ptr.',
+  '''A weak_ptr can't be used directly. `if (auto old = who->team_.lock())` gives you a shared_ptr, or an empty one if the team is gone.''',
+]
+
+[[exercise]]
+id = "rule_of_three"
+dir = "07_rule_of_three"
+title = "The copy that shares too much"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["rule_of_three.hpp"]
+concepts = ["copy constructor", "copy assignment", "rule of three"]
+docs = ["https://en.cppreference.com/w/cpp/language/rule_of_three", "https://en.cppreference.com/w/cpp/language/copy_constructor"]
+hints = [
+  'The copy constructor needs memory of its own: `new int[...]` in the size of the other grid. Then copy the numbers over.',
+  '`std::copy_n(from, count, to)` copies count elements.',
+  'Assignment: the grid on the left owns memory already. Allocate the new block, copy into it, delete the old block, and then take over pointer and sizes.',
+  'Begin with `if (this == &other) return *this;` and end with `return *this;`.',
+]
+
+[[exercise]]
+id = "rule_of_zero"
+dir = "08_rule_of_zero"
+title = "The best code is no code"
+kind = "refactor"
+mode = "test"
+level = 2
+edit = ["rule_of_zero.hpp"]
+concepts = ["rule of zero", "std::vector", "std::string"]
+docs = ["https://en.cppreference.com/w/cpp/language/rule_of_three", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-zero"]
+hints = [
+  'Four members describe only two things: a text and a list of numbers. Which standard types are made for that?',
+  'With `std::string name_` and `std::vector<int> scores_` you can delete the destructor and both copy functions without a replacement.',
+  '`add_score` becomes one push_back. `best` still needs its check for the empty list.',
+]
+
+[[exercise]]
+id = "scope_guard"
+dir = "09_scope_guard"
+title = "Undo unless all goes well"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["scope_guard.hpp"]
+concepts = ["RAII", "scope guard", "rollback"]
+docs = ["https://en.cppreference.com/w/cpp/language/raii", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-finally"]
+hints = [
+  'The destructor calls `action_()`. How can it find out that somebody has called dismiss()? A bool member is enough.',
+  'An empty std::function is false in an `if`, so `action_ = nullptr;` is another way to dismiss.',
+  'In transfer, create the guard between the two steps. Its lambda captures by reference and gives the amount back to `from`.',
+  'The last line of transfer dismisses the guard, because everything has worked.',
+]
+
+[[exercise]]
+id = "raii_checkpoint"
+dir = "10_raii_checkpoint"
+title = "Checkpoint: the asset manager"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["raii_checkpoint.hpp"]
+concepts = ["ownership design", "std::unique_ptr", "std::shared_ptr", "std::weak_ptr"]
+docs = ["https://en.cppreference.com/w/cpp/memory", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-resource"]
+hints = [
+  '''Part 1 is a unique_ptr with a custom deleter as the only member. Then copies are forbidden without another word.''',
+  '''Part 2: a `std::map<std::string, std::weak_ptr<const Texture>>`. Try `lock()` on the entry. If that is empty, make a new texture and store it.''',
+  'Part 3: children are `std::vector<std::unique_ptr<Node>>`, so the nodes never move in memory. The parent is a plain `Node*`, set in add_child and reset in remove_child.',
+  'path is a one-liner with recursion: the path of the parent, a slash, and the own name.',
+  'Part 4: get all textures into a vector first. Only this step can fail. Add the children afterwards.',
+]

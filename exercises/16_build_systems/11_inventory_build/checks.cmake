@@ -1,0 +1,53 @@
+# cppling's checks. Nothing to change here.
+if(NOT TARGET inventory)
+  message(FATAL_ERROR "step 1: there is no target called 'inventory' yet")
+endif()
+get_target_property(type inventory TYPE)
+if(NOT type STREQUAL "STATIC_LIBRARY")
+  message(SEND_ERROR "step 1: 'inventory' should be a static library, but it is a ${type}")
+endif()
+if(NOT TARGET inventory::inventory)
+  message(SEND_ERROR "step 1: the library has no second name inventory::inventory")
+endif()
+
+if(NOT TARGET inventory_cli)
+  message(FATAL_ERROR "step 2: there is no program called 'inventory_cli' yet")
+endif()
+get_target_property(name inventory_cli OUTPUT_NAME)
+if(NOT name STREQUAL "inventory")
+  message(SEND_ERROR "step 2: the file of 'inventory_cli' should be called 'inventory'. Look at the property OUTPUT_NAME")
+endif()
+
+if(NOT DEFINED CACHE{INVENTORY_BUILD_TESTS})
+  message(FATAL_ERROR "step 3: there is no option INVENTORY_BUILD_TESTS yet")
+endif()
+
+if(INVENTORY_BUILD_TESTS)
+  if(NOT TARGET inventory_test)
+    message(FATAL_ERROR "step 4: there is no program called 'inventory_test' yet")
+  endif()
+  get_property(names DIRECTORY PROPERTY TESTS)
+  foreach(test unit smoke)
+    if(NOT test IN_LIST names)
+      message(FATAL_ERROR "step 4: there is no test called '${test}' yet")
+    endif()
+  endforeach()
+  get_test_property(smoke PASS_REGULAR_EXPRESSION pattern)
+  if(NOT pattern OR "inventory 2.0" MATCHES "${pattern}")
+    message(SEND_ERROR "step 4: 'smoke' doesn't look for the output \"inventory 3.1.0\"")
+  endif()
+elseif(NOT CPPLING_INNER_BUILD)
+  message(FATAL_ERROR "step 3: we are the main project here, so INVENTORY_BUILD_TESTS should be ON")
+elseif(TARGET inventory_test)
+  message(FATAL_ERROR "INVENTORY_BUILD_TESTS is OFF, but 'inventory_test' exists")
+endif()
+
+if(NOT CPPLING_INNER_BUILD)
+  add_test(NAME without_tests COMMAND ${CMAKE_COMMAND} -S "${CMAKE_CURRENT_SOURCE_DIR}"
+    -B "${CMAKE_CURRENT_BINARY_DIR}/inner-without-tests" -DCPPLING_INNER_BUILD=ON -DINVENTORY_BUILD_TESTS=OFF)
+  add_test(NAME inside_a_bigger_project COMMAND ${CMAKE_CTEST_COMMAND}
+    --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/embedded" "${CMAKE_CURRENT_BINARY_DIR}/inner-embedded"
+    --build-generator "${CMAKE_GENERATOR}" --build-options "-DINVENTORY_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+    --test-command warehouse)
+  set_tests_properties(without_tests inside_a_bigger_project PROPERTIES TIMEOUT 120)
+endif()

@@ -1,0 +1,269 @@
+id = "28_systems_programming"
+title = "Systems programming"
+part = "Deep C++"
+summary = 'Below the standard library: registers, bytes on the wire, processes, pipes, signals, mapped memory and plugins. At the end you write your own shell.'
+
+[[exercise]]
+id = "register_bits"
+dir = "01_register_bits"
+title = "Talking to hardware, bit by bit"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["register_bits.hpp"]
+concepts = ["bit masks", "registers", "read-modify-write", "volatile"]
+docs = ["https://en.cppreference.com/w/cpp/language/operator_arithmetic", "https://en.cppreference.com/w/cpp/language/cv"]
+hints = [
+  'A field with width 4 needs the mask 0b1111, moved up by `shift`. How do you get a number with exactly `width` ones?',
+  'Start with all ones, `~std::uint32_t{0}`, and shift right until only `width` ones are left. That shift is between 0 and 31, so it is always allowed.',
+  'write_field: `const std::uint32_t old = reg;` is the one read. Then `reg = (old without the field) | (value in place, cut by the mask);` is the one write.',
+  'clear_flags must not read at all. Writing `flags` sends a 1 for exactly the flags you want to clear.',
+]
+
+[[exercise]]
+id = "c_api_wrapper"
+dir = "02_c_api_wrapper"
+title = "A C++ coat for a C library"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["c_api_wrapper.hpp"]
+concepts = ["C interop", "RAII", "callbacks with void*", "std::exception_ptr"]
+docs = ["https://en.cppreference.com/w/cpp/memory/unique_ptr", "https://en.cppreference.com/w/cpp/error/exception_ptr", "https://en.cppreference.com/w/cpp/language/language_linkage"]
+hints = [
+  'A std::unique_ptr<kv, Close>, where Close is a small struct with `void operator()(kv* db) const`, solves closing, moving and "not copyable" at once.',
+  'In `get`, put the char* into an owner before you build the std::string, because that can throw. A second unique_ptr with another deleter does it.',
+  'For `for_each`, make a struct with a pointer to the callable and a std::exception_ptr. Pass its address as `user`, and a lambda without captures as the visitor.',
+  'Inside that lambda: `try { call it; return 0; } catch (...) { ctx.error = std::current_exception(); return 1; }`. After kv_each has returned: `if (ctx.error) std::rethrow_exception(ctx.error);`.',
+]
+
+[[exercise]]
+id = "endian_records"
+dir = "03_endian_records"
+title = "Bug hunt: the score from another planet"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["endian_records.hpp"]
+concepts = ["byte order", "integer promotion", "std::bit_cast", "bounds checks"]
+docs = ["https://en.cppreference.com/w/cpp/types/endian", "https://en.cppreference.com/w/cpp/numeric/bit_cast"]
+hints = [
+  'Go through the tests from the top and compare the bytes. The writer and the reader each have their own bugs.',
+  'In `u16()` of the reader, `bytes_[pos_++]` is a `char`. What is the value of `const int high` when the byte is 0xF0? Go through `u8()` instead.',
+  'In `u64()`, `high` is 32 bits wide. A shift by 16 pushes half of it out before the cast makes it wider. And a float needs its bits (std::bit_cast), not its value.',
+  'Write one private function `take(n)` that checks how much is left, returns that part, and moves on. If everything uses it, nothing can read past the end.',
+]
+
+[[exercise]]
+id = "varint_tests"
+dir = "04_varint_tests"
+title = "Tests for a wire format"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["varint_test.cpp"]
+concepts = ["varint", "round-trip tests", "known-answer tests", "boundary values"]
+docs = ["https://protobuf.dev/programming-guides/encoding/", "https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md"]
+hints = [
+  'Which numbers are at a border? 127 is the last one with one byte, 128 the first with two. The next borders are at 2^14, 2^21 and so on.',
+  'Loop over all 64 bits: for each power of two, test the number before it, the number itself, and the one after it. Check `length` too.',
+  'Put more bytes behind a number. Does decode_varint report how many it used?',
+  'Bad input: "", "\x80", nine times ff and then 02, and twenty times ff. std::string(20, \xff) helps with the last one.',
+]
+
+[[exercise.mutant]]
+desc = 'the number 128 is written as a single byte'
+file = "varint.hpp"
+old = "value >= 0x80"
+new = "value > 0x80"
+
+[[exercise.mutant]]
+desc = 'the "more bytes follow" bit is never set'
+file = "varint.hpp"
+old = "(value & 0x7F) | 0x80"
+new = "value & 0x7F"
+
+[[exercise.mutant]]
+desc = 'only 32 bits of the number are decoded'
+file = "varint.hpp"
+old = "const std::uint64_t part = byte & 0x7F;"
+new = "const std::uint64_t part = i > 4 ? 0 : byte & 0x7F;"
+
+[[exercise.mutant]]
+desc = 'the decoder reports one byte too few'
+file = "varint.hpp"
+old = "return Decoded{value, i + 1};"
+new = "return Decoded{value, i};"
+
+[[exercise.mutant]]
+desc = 'the decoder claims that it used all the data'
+file = "varint.hpp"
+old = "Decoded{value, i + 1}"
+new = "Decoded{value, bytes.size()}"
+
+[[exercise.mutant]]
+desc = 'data that stops in the middle gives a number'
+file = "varint.hpp"
+old = '''    }
+    return std::nullopt;
+}'''
+new = '''    }
+    if (!bytes.empty()) return Decoded{value, bytes.size()};
+    return std::nullopt;
+}'''
+
+[[exercise.mutant]]
+desc = 'empty data gives the number 0'
+file = "varint.hpp"
+old = "std::uint64_t value = 0;"
+new = "std::uint64_t value = 0;\n    if (bytes.empty()) return Decoded{0, 0};"
+
+[[exercise.mutant]]
+desc = 'numbers with more than 64 bits lose their top without an error'
+file = "varint.hpp"
+old = "if (i == 9 && byte > 1) return std::nullopt;"
+new = "if (i == 9 && byte > 1) return Decoded{value, i + 1};"
+
+[[exercise.mutant]]
+desc = 'the biggest 64-bit numbers are refused'
+file = "varint.hpp"
+old = "i == 9 && byte > 1"
+new = "i == 9"
+
+[[exercise]]
+id = "run_program"
+dir = "05_run_program"
+title = "Starting another program"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["run_program.hpp"]
+concepts = ["fork", "exec", "waitpid", "close-on-exec"]
+docs = ["https://man7.org/linux/man-pages/man2/fork.2.html", "https://man7.org/linux/man-pages/man3/exec.3.html", "https://man7.org/linux/man-pages/man2/wait.2.html"]
+hints = [
+  'Start without the error pipe: fork, in the child `execvp(argv[0], argv.data()); _exit(127);`, in the parent waitpid. That passes the first tests.',
+  'Now the pipe. Create it before the fork and set FD_CLOEXEC on both ends with `fcntl(fd, F_SETFD, FD_CLOEXEC)`.',
+  'The child writes `errno` into fds[1] after a failed execvp. The parent closes fds[1] first, then reads an int from fds[0]. 0 bytes: exec worked. 4 bytes: that is the error.',
+  'Also call waitpid when exec failed: the child existed, and stays a zombie until you ask for its status. Throw after that.',
+]
+
+[[exercise]]
+id = "capture_output"
+dir = "06_capture_output"
+title = "Bug hunt: the log that stops at 64 KiB"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["capture_output.hpp"]
+concepts = ["pipe", "dup2", "deadlock", "file descriptors"]
+docs = ["https://man7.org/linux/man-pages/man7/pipe.7.html", "https://man7.org/linux/man-pages/man2/dup.2.html"]
+hints = [
+  'Imagine a child that prints 300000 bytes. The pipe is full after 65536. What does the child do now? What does the parent do at that moment?',
+  'Move the reading loop in front of waitpid. It ends by itself when the child has closed its end.',
+  '`result.output += buffer` treats the buffer as a C string, which ends at the first zero byte. `append(buffer, n)` takes exactly n bytes.',
+  'Two things are left: the status is not the exit code (WIFEXITED, WEXITSTATUS), and somebody has to close fds[0].',
+]
+
+[[exercise]]
+id = "process_quiz"
+dir = "07_process_quiz"
+title = "Quiz: processes, files and signals"
+kind = "predict"
+mode = "test"
+level = 4
+edit = ["process_quiz.hpp"]
+concepts = ["fork", "file offsets", "pending signals", "SIGPIPE"]
+docs = ["https://man7.org/linux/man-pages/man7/signal.7.html", "https://man7.org/linux/man-pages/man2/fork.2.html"]
+hints = [
+  'Draw two boxes for the processes after the fork, and one box for the operating system. Memory (also the buffer of a FILE*) is in the process boxes. Open files with their positions are in the system box.',
+  'Question 5: the system has one single bit per kind of signal for "this one is waiting".',
+  'Questions 6 and 7: a handler is an address in the old program. Ignoring is only a setting of the process.',
+]
+
+[[exercise]]
+id = "signal_watcher"
+dir = "08_signal_watcher"
+title = "Signals without fear"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["signal_watcher.hpp"]
+concepts = ["sigaction", "self-pipe trick", "async-signal-safety", "errno"]
+docs = ["https://man7.org/linux/man-pages/man7/signal-safety.7.html", "https://man7.org/linux/man-pages/man2/sigaction.2.html"]
+hints = [
+  'Constructor: pipe, then the flags for both ends, then `detail::signal_pipe = fds_[1];`, and only then the handlers. A signal may arrive at once.',
+  'O_NONBLOCK is a file status flag: `fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)`. FD_CLOEXEC is a descriptor flag: `fcntl(fd, F_SETFD, FD_CLOEXEC)`.',
+  '`sigaction(number, &action, &old)` gives you the previous setting. Keep it in old_ and hand it back in the destructor.',
+  'Handler: `const int saved = errno;`, write one byte, `errno = saved;`. Nothing else.',
+]
+
+[[exercise]]
+id = "mapped_file"
+dir = "09_mapped_file"
+title = "Files that look like memory"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["mapped_file.hpp"]
+concepts = ["mmap", "MAP_SHARED", "RAII", "std::exchange"]
+docs = ["https://man7.org/linux/man-pages/man2/mmap.2.html", "https://en.cppreference.com/w/cpp/utility/exchange"]
+hints = [
+  'The steps: open, fstat for the size, mmap, close. For an empty file, stop after fstat and leave the members as they are.',
+  'A small RAII class for the descriptor pays off: it closes the file in every case, also when you throw. You need it in both parts.',
+  'Moving means: take the pointer and leave nullptr behind, `data_(std::exchange(other.data_, nullptr))`. The destructor only calls munmap if there is something.',
+  'add_visit: open with O_RDWR, check that the size is 8, map with PROT_READ | PROT_WRITE and MAP_SHARED, then memcpy out, add one, memcpy back.',
+]
+
+[[exercise]]
+id = "plugin_loader"
+dir = "10_plugin_loader"
+title = "Code that arrives at run time"
+kind = "complete"
+mode = "cmake"
+level = 4
+edit = ["plugin_loader.cpp"]
+concepts = ["dlopen", "extern C", "ABI version", "function pointers"]
+docs = ["https://man7.org/linux/man-pages/man3/dlopen.3.html", "https://cmake.org/cmake/help/latest/command/add_library.html"]
+hints = [
+  'The constructor has four steps: dlopen, dlsym for "plugin_entry", call it to get the plugin_api*, check `version`. Only then call `create`.',
+  'The cast: `auto entry = reinterpret_cast<plugin_entry_fn>(symbol); api_ = entry();`.',
+  'If step 2 or 4 fails, dlclose(library_) before you throw. Take the text you need for the message out of the library first.',
+  'transform: call it with a buffer of 256 bytes. If the result is bigger than that, resize to the size it returned and call it once more.',
+  'Destructor: first `api_->destroy(state_)`, then `dlclose(library_)`. The other way round would jump into memory that is gone.',
+]
+
+[[exercise]]
+id = "embedded_decoder"
+dir = "11_embedded_decoder"
+title = "No heap, no surprises"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["embedded_decoder.hpp"]
+concepts = ["state machine", "enum class", "std::array", "no allocation"]
+docs = ["https://en.cppreference.com/w/cpp/container/array", "https://en.cppreference.com/w/cpp/container/span"]
+hints = [
+  'Name the four states in an `enum class State : std::uint8_t`. The map of handlers becomes one `switch (state_)`.',
+  'The vector becomes a std::array<std::uint8_t, MaxPayload> and a counter. payload() returns a std::span with the first `size_` elements.',
+  'You can add up the checksum while the bytes arrive. A std::uint8_t is enough: only the lowest 8 bits count.',
+  'std::size_t counters are 8 bytes each. The length is at most 255, so std::uint8_t is enough and saves space.',
+]
+
+[[exercise]]
+id = "mini_shell"
+dir = "12_mini_shell"
+title = "Checkpoint: your own shell"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["mini_shell.cpp"]
+timeout = 20
+concepts = ["tokenizer", "fork and exec", "pipes", "dup2"]
+docs = ["https://pubs.opengroup.org/onlinepubs/9799919799/utilities/V3_chap02.html", "https://man7.org/linux/man-pages/man2/pipe.2.html", "https://man7.org/linux/man-pages/man2/dup.2.html"]
+hints = [
+  'Split part 1 into two functions: characters to tokens, and tokens to steps. A token remembers whether it is an operator, because "|" in quotes is only a word.',
+  'For an empty word like two quotes, a flag `in_word` helps: the text may be empty, but the word exists.',
+  'Pipelines: keep one variable `in`, the reading end of the previous pipe. In each round: make a pipe (except for the last command), fork, connect in the child, then close `in` and the writing end in the parent.',
+  'The child must also close the reading end of its own new pipe: that one belongs to the next command. Otherwise `yes | head -n 2` never ends.',
+  'Start all children first and keep their ids in a vector. Then wait for each of them, and keep the exit code of the last.',
+]

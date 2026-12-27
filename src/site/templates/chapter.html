@@ -1,0 +1,21 @@
+<main id="main">
+<section class="head"><div class="wrap">
+<nav class="crumbs" aria-label="Breadcrumbs"><a href="{{root}}/#course">Course</a><span aria-hidden="true">/</span><a href="{{root}}/roadmap/#{{part_slug}}">{{part}}</a></nav>
+<h1><span class="num">{{number}}</span>{{name}}</h1>
+<p class="lead">{{{summary}}}</p>
+</div></section>
+<div class="wrap chapter">
+<nav class="toc" aria-label="Exercises in this chapter"><h2>{{size}}</h2><ol>{{{list}}}</ol></nav>
+<div class="articles">
+{{{articles}}}
+<section class="do-it">
+<h2>Solve them on your computer</h2>
+<pre class="cmd"><code>git clone {{repo}}
+cd cppling
+./cppling list {{id}}</code></pre>
+<p>New here? <a href="{{root}}/start/">Get started</a> explains how to install a compiler and how checking works.</p>
+</section>
+<nav class="pager" aria-label="Chapters">{{{pager}}}</nav>
+</div>
+</div>
+</main>

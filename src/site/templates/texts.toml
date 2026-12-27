@@ -1,0 +1,223 @@
+# Texts of the website that aren't part of the curriculum. `code` is allowed.
+
+[[part]]
+name = "Foundations"
+text = 'You need no programming experience. You learn to say what you mean: values, decisions, functions, collections and your own types.'
+can = [
+  'read and write programs of a few hundred lines',
+  'choose between `std::vector`, `std::map` and friends',
+  'explain what a pointer is, and what makes one dangle',
+]
+
+[[part]]
+name = "Core C++"
+text = 'What makes C++ different from other languages: you decide who owns what, and the compiler works out the rest while it builds.'
+can = [
+  'write code that never needs a naked `new` or `delete`',
+  'write generic code with templates and concepts, and read its error messages',
+  'report errors on purpose, and prove your code works with tests',
+]
+
+[[part]]
+name = "Building programs"
+text = 'Real programs have many files, libraries and build settings. This is where you learn how the pieces are put together.'
+can = [
+  'set up a CMake project with a library, a program and tests',
+  'understand "undefined reference" and "multiple definition"',
+  'package a library so that others can use it',
+]
+
+[[part]]
+name = "Advanced C++"
+text = 'Several things at once, without corrupting any of them. You also learn what undefined behaviour does to a program and which tools find it.'
+can = [
+  'use threads, locks and condition variables without data races',
+  'write coroutines, and know what happens when one is suspended',
+  'choose a memory order and explain why it is enough',
+]
+
+[[part]]
+name = "Popular libraries"
+text = 'The libraries C++ teams use at work, and the parts most programs need: configuration, networks, HTTP and databases.'
+can = [
+  'build a command-line tool with configuration, logging and JSON',
+  'write a network server that copes with slow and broken clients',
+  'store data in SQL safely, with transactions and migrations',
+]
+
+[[part]]
+name = "Deep C++"
+text = 'Down to the memory, the processor and the operating system. You rebuild parts of the standard library to see how they work.'
+can = [
+  'measure first, then make slow code fast',
+  'write your own allocator, `vector` and `shared_ptr`',
+  'work with processes, memory maps and binary formats',
+]
+
+[[part]]
+name = "Industry expert"
+text = 'What separates a program from a system: design, delivery, low latency, and staying correct while machines fail.'
+can = [
+  'design software that others can change without fear',
+  'ship it, watch it and roll it back',
+  'explain how a distributed system agrees on something, because you built one',
+]
+
+# Where people with different backgrounds begin.
+[[start]]
+who = 'I have never programmed'
+chapter = "01_basics"
+why = 'Take the first chapters slowly. Nothing is assumed.'
+
+[[start]]
+who = 'I know Python, Java, Go or JavaScript'
+chapter = "05_structs_classes"
+why = 'Skim the first four chapters, then slow down: pointers and ownership will be new.'
+
+[[start]]
+who = 'I learned C++ years ago'
+chapter = "07_raii_ownership"
+why = 'Smart pointers, moves, concepts and ranges have changed how C++ is written.'
+
+[[start]]
+who = 'I use C++ at work'
+chapter = "17_concurrency"
+why = 'Or go straight to performance, low latency or distributed systems.'
+
+[[kind]]
+name = "fix"
+text = "The program doesn't compile or gives the wrong answer. Repair it."
+[[kind]]
+name = "complete"
+text = 'Write the missing part until the tests pass.'
+[[kind]]
+name = "predict"
+text = 'Say what the code prints before you run it.'
+[[kind]]
+name = "debug"
+text = "It compiles and looks right, but it isn't. Find out why."
+[[kind]]
+name = "write tests"
+text = 'We plant bugs in working code. Your tests have to catch every one.'
+[[kind]]
+name = "optimize"
+text = 'It is correct but slow. Make it fast.'
+[[kind]]
+name = "refactor"
+text = 'It works, but nobody wants to maintain it. Clean it up.'
+[[kind]]
+name = "project"
+text = 'Combine what you learned into something you could really use.'
+
+[[library]]
+name = "GoogleTest"
+url = "https://github.com/google/googletest"
+text = "tests and mocks"
+[[library]]
+name = "doctest"
+url = "https://github.com/doctest/doctest"
+text = "light tests"
+[[library]]
+name = "Google Benchmark"
+url = "https://github.com/google/benchmark"
+text = "measuring speed"
+[[library]]
+name = "JSON for Modern C++"
+url = "https://github.com/nlohmann/json"
+text = "JSON"
+[[library]]
+name = "toml++"
+url = "https://github.com/marzer/tomlplusplus"
+text = "configuration files"
+[[library]]
+name = "{fmt}"
+url = "https://github.com/fmtlib/fmt"
+text = "formatting"
+[[library]]
+name = "spdlog"
+url = "https://github.com/gabime/spdlog"
+text = "logging"
+[[library]]
+name = "CLI11"
+url = "https://github.com/CLIUtils/CLI11"
+text = "command lines"
+[[library]]
+name = "cpp-httplib"
+url = "https://github.com/yhirose/cpp-httplib"
+text = "HTTP servers and clients"
+[[library]]
+name = "Asio"
+url = "https://github.com/chriskohlhoff/asio"
+text = "asynchronous networking"
+[[library]]
+name = "SQLite"
+url = "https://www.sqlite.org"
+text = "a database in a library"
+[[library]]
+name = "Taskflow"
+url = "https://github.com/taskflow/taskflow"
+text = "parallel task graphs"
+[[library]]
+name = "ConcurrentQueue"
+url = "https://github.com/cameron314/concurrentqueue"
+text = "a lock-free queue"
+[[library]]
+name = "magic_enum"
+url = "https://github.com/Neargye/magic_enum"
+text = "enum names"
+
+[[question]]
+q = 'Do I need to know C++ already?'
+a = 'No. The first exercise is a program with a missing semicolon, and each one explains its idea before it asks for anything. If you have never programmed, take the first chapters slowly.'
+[[question]]
+q = 'Do I have to use a special editor?'
+a = 'No. You clone the repository and work in the editor you like: VS Code, CLion, Vim, Zed or anything else. cppling watches the files and checks them when you save. Settings for VS Code and clangd are included.'
+[[question]]
+q = 'What do I need to install?'
+a = 'Git and a compiler for C++23: GCC 13 or newer, or Clang 19 or newer. A few exercises about building programs also need CMake 3.25. The libraries come with the course.'
+[[question]]
+q = 'Does it work on Windows?'
+a = 'Through WSL, the Linux system that Windows can run. The setup page has the commands. The course uses Unix features such as sanitizers, sockets and processes, so it does not run in a plain Windows terminal.'
+[[question]]
+q = 'What if I get stuck?'
+a = 'Every exercise has two to five hints that go from a nudge to nearly the answer, and a complete solution with comments.'
+[[question]]
+q = 'Is it free?'
+a = 'Yes. The whole course is on GitHub under the MIT licence, and once you have cloned it you can work offline.'
+
+[[command]]
+run = "./cppling"
+text = 'Open the dashboard'
+[[command]]
+run = "./cppling watch"
+text = 'Open the current exercise and check it on every save'
+[[command]]
+run = "./cppling check [exercise]"
+text = "Check once. `--raw` shows the compiler's own output, `--all` checks everything you solved"
+[[command]]
+run = "./cppling hint [exercise]"
+text = 'Show the next hint. `--all` shows all of them'
+[[command]]
+run = "./cppling solution [exercise]"
+text = 'Show our solution'
+[[command]]
+run = "./cppling next"
+text = 'Move on to the next unsolved exercise'
+[[command]]
+run = "./cppling goto <exercise>"
+text = 'Jump to any exercise'
+[[command]]
+run = "./cppling open [exercise]"
+text = 'Open the file in your editor'
+[[command]]
+run = "./cppling list [chapter]"
+text = 'List the exercises and what you have solved'
+[[command]]
+run = "./cppling stats"
+text = 'Show XP, rank, streak and progress per chapter'
+[[command]]
+run = "./cppling reset <exercise>"
+text = 'Start an exercise over. Your version is backed up first'
+[[command]]
+run = "./cppling doctor"
+text = 'Check that your setup works'

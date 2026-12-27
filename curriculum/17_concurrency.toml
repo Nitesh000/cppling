@@ -1,0 +1,249 @@
+id = "17_concurrency"
+title = "Concurrency"
+part = "Advanced C++"
+summary = 'Several things at the same time: threads, locks, waiting, stopping, and the bugs that only appear on a busy server. ThreadSanitizer watches over every exercise.'
+
+[[exercise]]
+id = "jthread_basics"
+dir = "01_jthread_basics"
+title = "Many hands"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["jthread_basics.hpp"]
+concepts = ["std::jthread", "join", "one result slot per thread"]
+docs = ["https://en.cppreference.com/w/cpp/thread/jthread", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-concurrency"]
+hints = [
+  'Keep the threads in a `std::vector<std::jthread>`. When the vector is destroyed, every thread is joined.',
+  'Start them all in one loop, and wait only afterwards. If you join inside the loop, the jobs run one after the other.',
+  'map_parallel: create the results with their full size first. Thread number i writes to `results[i]` and to nothing else. Capture i by value.',
+  'Make sure that all threads have finished before you return the results: put the vector of threads into an inner { } scope.',
+]
+
+[[exercise]]
+id = "lost_votes"
+dir = "02_lost_votes"
+title = "Bug hunt: lost votes"
+kind = "debug"
+mode = "test"
+level = 3
+sanitize = "thread"
+edit = ["lost_votes.hpp"]
+concepts = ["data race", "std::mutex", "std::lock_guard", "ThreadSanitizer"]
+docs = ["https://en.cppreference.com/w/cpp/thread/lock_guard", "https://en.cppreference.com/w/cpp/language/memory_model"]
+hints = [
+  'The report of ThreadSanitizer names two lines that touch the same memory. For each of them, ask: which lock is held at this very moment?',
+  'How long does an object without a name live? Compare the lock in vote() with the one in has_voted().',
+  'Functions that only read need the lock too, as long as somebody else may write. And what does a caller do with a reference after the function has given the lock back?',
+  'vote_once locks three times. Between two locks, another thread can do the same thing for the same voter. Check, insert and count under one single lock, and do not call functions that lock the same mutex.',
+]
+
+[[exercise]]
+id = "bank_deadlock"
+dir = "03_bank_deadlock"
+title = "Bug hunt: after you, no, after you"
+kind = "debug"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["bank_deadlock.hpp"]
+concepts = ["deadlock", "std::scoped_lock", "lock order"]
+docs = ["https://en.cppreference.com/w/cpp/thread/scoped_lock", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-lock"]
+hints = [
+  'transfer(a, b) locks a first, transfer(b, a) locks b first. What if both have got their first lock?',
+  '`std::scoped_lock lock(m1, m2);` locks several mutexes at once, without the risk of a deadlock.',
+  'What happens in transfer when both accounts are the same one? Handle that before you lock anything. Compare the addresses.',
+  'empty_account holds the lock and calls a function that wants the same lock. It could read the balance itself.',
+]
+
+[[exercise]]
+id = "one_place_mailbox"
+dir = "04_one_place_mailbox"
+title = "You've got mail"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["one_place_mailbox.hpp"]
+concepts = ["std::condition_variable", "std::unique_lock", "wait with a condition"]
+docs = ["https://en.cppreference.com/w/cpp/thread/condition_variable", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconc-wait"]
+hints = [
+  'put waits for "there is no letter", take waits for "there is a letter". Both use wait() with a lambda that checks letter_.',
+  'After changing letter_, notify the threads that wait for this change.',
+  'With one condition variable for both sides, notify_one() may wake up the wrong thread, and everybody sleeps for ever. Use two condition variables, or notify_all().',
+  '`wait_for(lock, limit, condition)` returns the value of the condition. If it is false, the time is over.',
+]
+
+[[exercise]]
+id = "callback_future"
+dir = "05_callback_future"
+title = "I'll get back to you"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["callback_future.hpp"]
+concepts = ["std::async", "std::future", "std::promise", "exceptions across threads"]
+docs = ["https://en.cppreference.com/w/cpp/thread/async", "https://en.cppreference.com/w/cpp/thread/promise"]
+hints = [
+  'total_price needs two loops: the first starts all requests and keeps the futures in a vector, the second calls get().',
+  'Pass std::launch::async, otherwise the library may decide to run the function only when you call get().',
+  'download returns before the callback is called. A promise that is a local variable is gone by then. Who can keep it alive?',
+  'Create the promise with std::make_shared, and capture the shared_ptr by value in both callbacks. One calls set_value, the other set_exception(std::make_exception_ptr(DownloadError(status))).',
+]
+
+[[exercise]]
+id = "threads_quiz"
+dir = "06_threads_quiz"
+title = "Quiz: who runs when?"
+kind = "predict"
+mode = "test"
+level = 2
+sanitize = "thread"
+edit = ["threads_quiz.hpp"]
+concepts = ["thread arguments", "std::ref", "launch policies", "std::try_to_lock"]
+docs = ["https://en.cppreference.com/w/cpp/thread/thread/thread", "https://en.cppreference.com/w/cpp/thread/launch"]
+hints = [
+  'Questions 1 and 2 differ in what the new thread receives: a copy, or access to the original.',
+  'Question 3: deferred work runs in get() or wait(), and only then. Futures from std::async with launch::async wait in their destructor.',
+  'Question 4: async() itself never throws what the function throws. Follow the lines from top to bottom, and jump at the line that throws.',
+]
+
+[[exercise]]
+id = "stop_politely"
+dir = "07_stop_politely"
+title = "Please stop"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["stop_politely.hpp"]
+concepts = ["std::stop_token", "std::condition_variable_any", "order of members"]
+docs = ["https://en.cppreference.com/w/cpp/thread/stop_token", "https://en.cppreference.com/w/cpp/thread/condition_variable_any/wait"]
+hints = [
+  'find_first: a loop whose condition is `!stop.stop_requested()`.',
+  'Background needs a mutex, a std::condition_variable_any, a counter of waiting triggers, and a std::jthread whose function takes a std::stop_token.',
+  'The worker: lock, wait(lock, stop, "counter > 0"), leave if that returns false, count down, UNLOCK, run the job, start again.',
+  'Declare the jthread as the last member. Then it starts after everything it uses has been created, and it is joined before any of that is destroyed. You need no destructor of your own.',
+]
+
+[[exercise]]
+id = "readers_writers"
+dir = "08_readers_writers"
+title = "Library rules"
+kind = "optimize"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["readers_writers.hpp"]
+concepts = ["std::shared_mutex", "std::shared_lock", "check again after locking"]
+docs = ["https://en.cppreference.com/w/cpp/thread/shared_mutex", "https://en.cppreference.com/w/cpp/thread/shared_lock"]
+hints = [
+  'The mutex becomes a std::shared_mutex. visit() only reads, so a std::shared_lock is enough. set() writes and stays exclusive.',
+  'get_or_load has a fast path (shared lock, find, return) and a slow path (exclusive lock, load, store).',
+  'End the scope of the shared lock before you take the exclusive one, or you wait for yourself.',
+  'In the slow path, call find() a second time before loading. Another thread may have been faster.',
+]
+
+[[exercise]]
+id = "meeting_points"
+dir = "09_meeting_points"
+title = "Meeting points"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["meeting_points.hpp"]
+concepts = ["std::latch", "std::barrier", "std::counting_semaphore"]
+docs = ["https://en.cppreference.com/w/cpp/thread/barrier", "https://en.cppreference.com/w/cpp/thread/counting_semaphore"]
+hints = [
+  'simulate: a std::barrier for `workers` threads. Every worker calls arrive_and_wait() after each step.',
+  'The function that you give to the barrier runs once per round. It must be noexcept: `[&]() noexcept { ... }`. Let it count the rounds.',
+  'run_limited: acquire() before the job, release() after it.',
+  'An exception must not skip release(), and must not leave the thread function either, because that ends the program. Put a try/catch(...) around the job.',
+]
+
+[[exercise]]
+id = "double_check"
+dir = "10_double_check"
+title = "Bug hunt: the double check that isn't"
+kind = "debug"
+mode = "test"
+level = 3
+sanitize = "thread"
+edit = ["double_check.hpp"]
+concepts = ["std::call_once", "static local variables", "double-checked locking"]
+docs = ["https://en.cppreference.com/w/cpp/thread/call_once", "https://en.cppreference.com/w/cpp/language/storage_duration"]
+hints = [
+  'Imagine three threads that all see ready_ == false. One gets the lock. What do the other two do when it is their turn?',
+  'And ready_ is a normal bool, read without a lock while another thread writes it. That is a data race.',
+  'Replace the mutex and the bool by one std::once_flag, and let std::call_once fill value_.',
+  'app_config: `static const Config config = load();` does everything, including the locking.',
+]
+
+[[exercise]]
+id = "closable_queue"
+dir = "11_closable_queue"
+title = "The conveyor belt"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["closable_queue.hpp"]
+concepts = ["producer and consumer", "back pressure", "shutting down"]
+docs = ["https://en.cppreference.com/w/cpp/thread/condition_variable", "https://en.cppreference.com/w/cpp/container/deque"]
+hints = [
+  'This is the mailbox from before with more room, plus one more reason to stop waiting: closed_.',
+  'push waits until "closed or not full", pop waits until "closed or not empty". After the wait, find out which of the two it was.',
+  'pop returns nothing only when the queue is empty after the wait. If it is closed but has items left, deliver them.',
+  'close() must wake up everybody, on both sides: notify_all(). For a single new item or a single free place, notify_one() is enough.',
+]
+
+[[exercise]]
+id = "thread_pool"
+dir = "12_thread_pool"
+title = "Hire them once"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["thread_pool.hpp"]
+concepts = ["thread pool", "std::packaged_task", "std::invoke_result_t"]
+docs = ["https://en.cppreference.com/w/cpp/thread/packaged_task", "https://en.cppreference.com/w/cpp/types/result_of"]
+hints = [
+  'Members: a mutex, a condition variable, a std::deque<std::function<void()>>, a bool for closing, and, last, the vector of jthreads.',
+  'A worker repeats: wait until there is a job or the pool is closing, leave if there is no job, take the first one, unlock, run it.',
+  'std::function wants something that can be copied, but a packaged_task can only be moved. Put it into a std::shared_ptr and capture that in a small lambda.',
+  'Get the future from the task BEFORE you put it in the queue. Afterwards a worker may already be running it.',
+  'The destructor sets the bool under the lock and calls notify_all(). The jthreads join by themselves.',
+]
+
+[[exercise]]
+id = "checkpoint_crawler"
+dir = "13_checkpoint_crawler"
+title = "Checkpoint: a web crawler"
+kind = "project"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["checkpoint_crawler.hpp"]
+concepts = ["worker threads", "detecting the end", "std::stop_token", "shared state"]
+docs = ["https://en.cppreference.com/w/cpp/thread/condition_variable_any", "https://en.cppreference.com/w/cpp/thread/jthread"]
+hints = [
+  'Shared state, all protected by one mutex: a list of urls to read, a set of urls seen so far, the number of workers inside fetch, and the result.',
+  'Add a url to the "seen" set at the moment you put it into the list, not when you read it. `insert(...).second` tells whether it was new.',
+  'A worker waits until "the list is not empty OR nobody is reading". If the list is still empty after that, the crawl is finished.',
+  'Unlock during fetch. Afterwards lock again, count down, store the result, add the new links, and notify_all().',
+  'std::condition_variable_any with wait(lock, stop, condition) takes care of the stop request. Check stop_requested() before you start the next fetch.',
+]

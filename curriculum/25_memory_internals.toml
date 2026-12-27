@@ -1,0 +1,176 @@
+id = "25_memory_internals"
+title = "Memory internals"
+part = "Deep C++"
+summary = 'What objects look like in memory, how to create them in raw bytes, and how allocators work. You finish by writing your own malloc.'
+
+[[exercise]]
+id = "struct_padding"
+dir = "01_struct_padding"
+title = "Gaps between the members"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["struct_padding.hpp"]
+concepts = ["alignment", "padding", "sizeof", "alignof"]
+docs = ["https://en.cppreference.com/w/cpp/language/object", "https://en.cppreference.com/w/cpp/language/alignof"]
+hints = [
+  'align_up: how many whole alignments fit into n, if you round up? Integer division rounds down, so add something first.',
+  '`(n + alignment - 1) / alignment * alignment`. For lay_out, keep a running position. For each member: align the position, note it, then add the size.',
+  'After the last member, round the size up to the alignment of the struct. That is the maximum of all alignments, and at least 1.',
+  'smallest_size: sort the members by alignment, the largest first, and call lay_out. Use the same order for Trade.',
+]
+
+[[exercise]]
+id = "object_layout_quiz"
+dir = "02_object_layout_quiz"
+title = "Quiz: what's inside an object?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["object_layout_quiz.hpp"]
+concepts = ["vtable", "object layout", "empty base optimisation", "[[no_unique_address]]"]
+docs = ["https://en.cppreference.com/w/cpp/language/ebo", "https://en.cppreference.com/w/cpp/language/virtual", "https://en.cppreference.com/w/cpp/language/attributes/no_unique_address"]
+hints = [
+  'Ordinary functions add nothing. The first virtual function adds one pointer (8 bytes), all further ones add nothing.',
+  'Apply the padding rules of the last exercise: a pointer or double inside makes the whole size a multiple of 8.',
+  'File has two base objects, and each of them has a pointer to a vtable of its own.',
+  'An empty class takes 1 byte as an object or an ordinary member, and 0 bytes as a base class or with [[no_unique_address]].',
+]
+
+[[exercise]]
+id = "placement_new"
+dir = "03_placement_new"
+title = "Objects in raw memory"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["placement_new.hpp"]
+concepts = ["placement new", "std::construct_at", "std::destroy_at", "alignas"]
+docs = ["https://en.cppreference.com/w/cpp/memory/construct_at", "https://en.cppreference.com/w/cpp/language/new#Placement_new", "https://en.cppreference.com/w/cpp/language/alignas"]
+hints = [
+  'The memory needs `sizeof(T) * N` bytes. A byte array may start anywhere; `alignas(...)` in front of the member changes that.',
+  'emplace_back: check for a full vector, then `std::construct_at(slot(size_), std::forward<Args>(args)...)`.',
+  'When do you increase size_? If the constructor throws, the line after it is not reached. Use that.',
+  'pop_back: decrease size_, then `std::destroy_at(slot(size_))`. clear calls pop_back until nothing is left, and the destructor calls clear.',
+]
+
+[[exercise]]
+id = "crooked_arena"
+dir = "04_crooked_arena"
+title = "Bug hunt: the crooked arena"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["crooked_arena.hpp"]
+concepts = ["arena", "bump allocator", "alignment", "integer overflow"]
+docs = ["https://en.cppreference.com/w/cpp/memory/align", "https://en.cppreference.com/w/cpp/types/numeric_limits/max"]
+hints = [
+  'Take an address like 13 and an alignment of 8. How large must the gap be, and what does the code compute?',
+  'The gap needs room as well. The check has to include it.',
+  '`used_ + size` can become larger than the biggest std::size_t and start again at 0. Compare `size` with the space that is left: a subtraction instead of an addition.',
+  'reset: `std::views::reverse` walks backwards. What does the list of destructors look like after a reset?',
+]
+
+[[exercise]]
+id = "budget_allocator"
+dir = "05_budget_allocator"
+title = "Containers with your own allocator"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["budget_allocator.hpp"]
+concepts = ["allocator", "std::allocator_traits", "rebind", "allocator equality"]
+docs = ["https://en.cppreference.com/w/cpp/named_req/Allocator", "https://en.cppreference.com/w/cpp/memory/allocator_traits"]
+hints = [
+  'The number of bytes is `n * sizeof(T)`. Check that this multiplication is safe before you do it.',
+  '`n > std::numeric_limits<std::size_t>::max() / sizeof(T)` means that the multiplication would overflow.',
+  'Compare the bytes with `limit - used`, not `used + bytes` with `limit`. Change `used` only when nothing can fail any more.',
+  'Two allocators are equal if they share the same Budget object: compare the pointers, not the numbers inside.',
+]
+
+[[exercise]]
+id = "pmr_scratch"
+dir = "06_pmr_scratch"
+title = "Scratch memory for one request"
+kind = "optimize"
+mode = "test"
+level = 4
+optimize = true
+edit = ["pmr_scratch.hpp"]
+concepts = ["std::pmr", "monotonic_buffer_resource", "allocator propagation"]
+docs = ["https://en.cppreference.com/w/cpp/memory/monotonic_buffer_resource", "https://en.cppreference.com/w/cpp/memory/polymorphic_allocator"]
+hints = [
+  'Include <memory_resource>. Create the buffer and the resource at the top of the function, then `std::pmr::set<std::pmr::string> seen(&arena);`.',
+  'Still some allocations left? A std::pmr::string that you create yourself needs the resource too: `std::pmr::string word(w, &arena);`.',
+  '`seen.insert(word)` copies the word into the arena once more. That is free of heap use, but `std::move(word)` saves space in the buffer.',
+  'top_word: assigning every new favourite to a std::string allocates again and again. Keep a std::string_view of the best word and create the std::string in the return statement.',
+]
+
+[[exercise]]
+id = "small_buffer"
+dir = "07_small_buffer"
+title = "Small lists stay at home"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["small_buffer.hpp"]
+concepts = ["small buffer optimisation", "self-referential objects", "move constructor"]
+docs = ["https://en.cppreference.com/w/cpp/algorithm/copy_n", "https://llvm.org/docs/ProgrammersManual.html#llvm-adt-smallvector-h"]
+hints = [
+  'Start with push_back: if size_ == capacity_, get an array of double size with new[], copy the elements, and delete the old array, but only if it came from the heap.',
+  'Move constructor, two cases. Heap: take data_, size_ and capacity_. Buffer: copy the elements into your own buffer_ and leave data_ alone.',
+  'After a move, set the other vector back to its first state: data_ = buffer_, size 0, capacity N.',
+  'Write private helpers: `release()` frees heap memory, `take(SmallVector& other)` does the move. Then operator= is `release(); take(other);`, and the destructor is `release();`.',
+]
+
+[[exercise]]
+id = "object_pool"
+dir = "08_object_pool"
+title = "Recycle, don't reallocate"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["object_pool.hpp"]
+concepts = ["object pool", "free list", "union", "custom deleter"]
+docs = ["https://en.cppreference.com/w/cpp/language/union", "https://en.cppreference.com/w/cpp/memory/construct_at"]
+hints = [
+  'First write a helper that adds a chunk: `chunks_.push_back(std::make_unique<Place[]>(PerChunk))`, then link all its places into the free list.',
+  'create: the new object overwrites `next`. Save `place->next` before you construct, and make it the new free_ afterwards.',
+  'destroy: `std::destroy_at(object)`, then `auto* place = reinterpret_cast<Place*>(object)`. All members of a union share its address.',
+  'If the constructor throws, the bytes of `next` may be damaged. Catch with `catch (...)`, restore the link, and `throw;` again.',
+]
+
+[[exercise]]
+id = "cache_line_quiz"
+dir = "09_cache_line_quiz"
+title = "Quiz: counting cache misses"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["cache_line_quiz.hpp"]
+concepts = ["cache line", "cache miss", "locality", "row-major order"]
+docs = ["https://en.wikipedia.org/wiki/CPU_cache", "https://en.wikipedia.org/wiki/Row-_and_column-major_order"]
+hints = [
+  'Compute how many bytes the loop walks over, and divide by 64. That works whenever the steps are shorter than a line.',
+  'If the steps are 64 bytes or more, every read touches a new line.',
+  'Down a column, 256 different lines are touched before the loop comes back to the first. All of them lie 1024 bytes apart, so they compete for the same few places.',
+  'With "oldest leaves first" and data larger than the cache, a line is always thrown out before its next use. The second pass then costs as much as the first.',
+]
+
+[[exercise]]
+id = "checkpoint_heap"
+dir = "10_checkpoint_heap"
+title = "Checkpoint: write your own malloc"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["checkpoint_heap.hpp"]
+concepts = ["memory allocator", "fragmentation", "coalescing", "std::pmr::memory_resource"]
+docs = ["https://en.cppreference.com/w/cpp/memory/align", "https://en.cppreference.com/w/cpp/memory/memory_resource"]
+hints = [
+  'Two members are enough: a pointer to the first Block, and the end of the usable memory. std::align finds the first aligned address for you.',
+  'Write `next(Block* b)` first: the address behind the header plus b->size, or nullptr if that is the end. If all sizes are multiples of 16, all headers are aligned.',
+  '`b + 1` on a Block* is the address right behind the header. So allocate returns `b + 1`, and deallocate starts with `static_cast<Block*>(p) - 1`.',
+  'Splitting and merging change who the neighbour of the FOLLOWING block is. Correct its `previous` pointer both times.',
+  'For merging write a helper that lets a block swallow the next one: `b->size += sizeof(Block) + n->size`. Call it for the freed block, then for the block in front of it.',
+]

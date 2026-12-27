@@ -1,8 +1,10 @@
 // Starting other programs: compilers, and what the learner wrote.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,16 @@ struct ProcessOptions {
     std::chrono::seconds timeout{120};
     std::vector<std::string> env;  // extra "NAME=value" entries
     std::size_t max_output = 256 * 1024;
+    // Loads the program at the same address every time. The sanitizers of older
+    // compilers need this on kernels that randomise addresses a lot.
+    bool fixed_addresses = false;
+};
+
+// Setting this stops every running process; run_process then throws Cancelled.
+// It is safe to set from a signal handler.
+extern std::atomic<bool> cancel_requested;
+struct Cancelled : std::runtime_error {
+    Cancelled() : std::runtime_error("stopped") {}
 };
 
 ProcessResult run_process(const std::vector<std::string>& argv, const ProcessOptions& options = {});

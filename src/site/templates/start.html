@@ -1,0 +1,109 @@
+<main id="main">
+<section class="head"><div class="wrap">
+<h1>Get started</h1>
+<p class="lead">Install a compiler, clone the course, fix your first program. After that, this page is a cheat sheet.</p>
+</div></section>
+<div class="wrap guide">
+
+<section id="install">
+<h2>1. Install a compiler</h2>
+<div class="text">
+<p>You need Git and a compiler that knows C++23: GCC 13 or newer, or Clang 19 or newer. A few exercises about building programs also use CMake 3.25 or newer.</p>
+<div class="os">
+<details open><summary>Ubuntu 24.04, Debian 13</summary><pre class="cmd"><code>sudo apt update
+sudo apt install git g++ cmake</code></pre></details>
+<details><summary>Fedora</summary><pre class="cmd"><code>sudo dnf install git gcc-c++ libasan libubsan libtsan cmake</code></pre></details>
+<details><summary>Arch Linux</summary><pre class="cmd"><code>sudo pacman -S git gcc cmake</code></pre></details>
+<details><summary>macOS</summary><p>With <a href="https://brew.sh">Homebrew</a>:</p><pre class="cmd"><code>brew install gcc cmake git</code></pre></details>
+<details><summary>Windows</summary><p>Use WSL, the Linux system that runs inside Windows. In PowerShell:</p><pre class="cmd"><code>wsl --install -d Ubuntu-24.04</code></pre><p>Restart if it asks you to, open Ubuntu from the Start menu, and follow the Ubuntu line above. Keep the course in your Linux home folder, not under <code>/mnt/c</code>: it is much faster there.</p></details>
+</div>
+</div>
+</section>
+
+<section id="run">
+<h2>2. Get the course</h2>
+<div class="text">
+<pre class="cmd"><code>git clone {{repo}}
+cd cppling
+./cppling</code></pre>
+<p>The first start compiles cppling itself, so it takes a little longer. If something is missing, <code>./cppling doctor</code> tells you what.</p>
+</div>
+</section>
+
+<section id="solve">
+<h2>3. Solve an exercise</h2>
+<div class="text">
+<ol>
+<li>Press <kbd>c</kbd> to open your current exercise. The screen shows which file to edit.</li>
+<li>Open that file in your editor, read the comment at the top, change the code and save.</li>
+<li>When it turns green, press <kbd>n</kbd> for the next one. Stuck? <kbd>h</kbd> gives you a hint.</li>
+</ol>
+<p>Your progress is saved on your computer. You can stop whenever you like.</p>
+<h3>Set up your editor</h3>
+<p>Any editor works. The course comes with settings for VS Code and for <a href="https://clangd.llvm.org">clangd</a>, which gives most editors completion and error marks. In VS Code, install the recommended extension; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> checks the exercise you have open.</p>
+<p>Your editor will underline errors in exercises you haven’t reached yet. That is expected: broken code is what you’re here to fix.</p>
+</div>
+</section>
+
+<section id="commands">
+<h2>Commands</h2>
+<div class="text">
+<p>The dashboard does everything, but each step is also a command. Leave out the exercise to use the current one, or name it by its id, its number or its path.</p>
+<table><thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead><tbody>
+{{{commands}}}</tbody></table>
+</div>
+</section>
+
+<section id="checking">
+<h2>How checking works</h2>
+<div class="text">
+<p>cppling copies the exercise, compiles the copy with your compiler and runs it. Your folder stays free of build files. Unless an exercise needs something else, the flags are:</p>
+<pre class="flags"><code>-std=c++23 -Wall -Wextra -O0 -g
+-fsanitize=address,undefined</code></pre>
+<p>What has to happen for a green result depends on the exercise:</p>
+<dl>
+<div><dt>Program</dt><dd>It must print exactly the expected text. Spaces at the end of a line don’t matter.</dd></div>
+<div><dt>Tests</dt><dd>The tests in the file ending in <code>_test.cpp</code> must pass. Read them: they say what your code should do.</dd></div>
+<div><dt>Tests you write</dt><dd>They must pass on the correct code, and fail on each of the bugs we plant in it.</dd></div>
+<div><dt>CMake project</dt><dd>It must configure, build and pass <code>ctest</code>.</dd></div>
+</dl>
+</div>
+</section>
+
+<section id="errors">
+<h2>Reading errors</h2>
+<div class="text">
+<h3>Compiler errors</h3>
+<p>Start with the first one. The rest are often caused by it. This is what GCC says about a missing semicolon:</p>
+<figure class="term"><pre tabindex="0"><code><span class="f">hello.cpp:21:39:</span> <b class="bad">error:</b> expected ';' before 'cout'
+   21 |     std::cout &lt;&lt; "Hello, C++!" &lt;&lt; '\n'
+      |                                       <b class="bad">^</b>
+      |                                       ;
+   22 |     cout &lt;&lt; "Let's build something fast." &lt;&lt; '\n';
+      |     ~~~~</code></pre></figure>
+<dl>
+<div><dt><code>hello.cpp:21:39</code></dt><dd>File, line and column: where the compiler gave up. The mistake is there or just before it.</dd></div>
+<div><dt><code>expected ';' before 'cout'</code></dt><dd>What it wanted, and what it found instead.</dd></div>
+<div><dt><code>^</code> and <code>~~~~</code></dt><dd>The exact place, and the code involved.</dd></div>
+</dl>
+<h3>Templates</h3>
+<p>These messages are long because the compiler lists every step that led to the problem. Look for the word <code>error</code> first, then for the first line that names <em>your</em> file, often marked <code>required from here</code>.</p>
+<h3>Linker errors</h3>
+<dl>
+<div><dt><code>undefined reference to ‘f(int)’</code></dt><dd>You promised a function and never wrote it, or wrote it with other parameter types.</dd></div>
+<div><dt><code>multiple definition of ‘f(int)’</code></dt><dd>It exists twice. Usually the body is in a header without <code>inline</code>.</dd></div>
+</dl>
+<h3>Sanitizers</h3>
+<p>These stop a program that builds but does something C++ doesn’t allow. The first line names the problem. Below it, find the first line with a file from <code>exercises/</code>.</p>
+<dl>
+<div><dt><code>heap-buffer-overflow</code>, <code>stack-buffer-overflow</code></dt><dd>You read or wrote past the end of an array, a vector or a string.</dd></div>
+<div><dt><code>heap-use-after-free</code>, <code>stack-use-after-return</code></dt><dd>A pointer, reference or iterator outlived the thing it points to.</dd></div>
+<div><dt><code>SEGV on unknown address 0x000000000000</code></dt><dd>A null pointer was used.</dd></div>
+<div><dt><code>detected memory leaks</code></dt><dd>Something was allocated and never freed.</dd></div>
+<div><dt><code>signed integer overflow</code></dt><dd>The result doesn’t fit the type. For signed numbers that is undefined behaviour.</dd></div>
+<div><dt><code>data race</code></dt><dd>Two threads used the same memory at once, and at least one of them wrote to it.</dd></div>
+</dl>
+</div>
+</section>
+</div>
+</main>

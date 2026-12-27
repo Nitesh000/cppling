@@ -1,0 +1,156 @@
+id = "08_move_semantics"
+title = "Move semantics"
+part = "Core C++"
+summary = 'Hand big objects over instead of copying them. Learn what std::move really does, and when to leave it out.'
+
+[[exercise]]
+id = "copy_or_move"
+dir = "01_copy_or_move"
+title = "Quiz: copy or move?"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["copy_or_move.hpp"]
+concepts = ["std::move", "rvalue references", "copy elision"]
+docs = ["https://en.cppreference.com/w/cpp/utility/move", "https://en.cppreference.com/w/cpp/language/value_category"]
+hints = [
+  'Count the moments in which a NEW Probe is made from an existing one. References are not new objects.',
+  'A const object may not be changed, so nothing can be taken out of it. What fits `const Probe&` can always be copied.',
+  'If a function returns a temporary, or gets one as an argument by value, the object is built directly in its final place. That costs neither a copy nor a move.',
+  'Everything that has a name is treated as a variable that is still needed, even if its type is `Probe&&`.',
+]
+
+[[exercise]]
+id = "move_members"
+dir = "02_move_members"
+title = "Take the house keys"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["move_members.hpp"]
+concepts = ["move constructor", "move assignment", "std::exchange", "rule of five"]
+docs = ["https://en.cppreference.com/w/cpp/language/move_constructor", "https://en.cppreference.com/w/cpp/language/move_assignment", "https://en.cppreference.com/w/cpp/utility/exchange"]
+hints = [
+  'The move constructor initialises both members from `other`, and then `other` must have nullptr and 0.',
+  '`samples_(std::exchange(other.samples_, nullptr))` does both steps for the pointer. Do the same for the size.',
+  'Move assignment: check `this == &other`, delete the own samples, take over both members with std::exchange, return *this.',
+]
+
+[[exercise]]
+id = "use_after_move"
+dir = "03_use_after_move"
+title = "Bug hunt: the empty letters"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["use_after_move.hpp"]
+concepts = ["use after move", "std::move"]
+docs = ["https://en.cppreference.com/w/cpp/utility/move", "https://clang.llvm.org/extra/clang-tidy/checks/bugprone/use-after-move.html"]
+hints = [
+  'Look at every `std::move(x)` and ask: is x used again further down?',
+  '"Further down" includes the next round of a loop.',
+  'A function that takes its parameter by value has consumed a moved argument, even if it then returns false.',
+  'One bug needs only a different order of two lines. The two others need a copy instead of a move.',
+]
+
+[[exercise]]
+id = "sink_parameters"
+dir = "04_sink_parameters"
+title = "Read it or keep it?"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["sink_parameters.hpp"]
+concepts = ["parameter passing", "sink parameters", "const references"]
+docs = ["https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-conventional", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-consume"]
+hints = [
+  'Go through all functions and sort their parameters: those that are stored, and those that are only read.',
+  'Stored: take it by value and use std::move in the initialiser list or in push_back. Read: take `const Text&`.',
+  '`for (auto c : contacts_)` copies each contact. `for (const auto& c : contacts_)` copies none.',
+  'name() and mail() can return `const Text&`.',
+  'longest: keep a pointer to the best contact so far, and copy its name only in the return statement.',
+]
+
+[[exercise]]
+id = "return_values"
+dir = "05_return_values"
+title = "Don't help the compiler"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["return_values.hpp"]
+concepts = ["copy elision", "NRVO", "std::move"]
+docs = ["https://en.cppreference.com/w/cpp/language/copy_elision", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-return-move-local"]
+hints = [
+  'Read the compiler warning. It names the first problem.',
+  'weekly has two local reports, but the caller has only one place. Can you do with a single variable?',
+  'In extract, the thing you return is a part of a local variable. The compiler will not move it on its own, so here you do have to say it.',
+]
+
+[[exercise]]
+id = "copy_and_swap"
+dir = "06_copy_and_swap"
+title = "First the copy, then the swap"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["copy_and_swap.hpp"]
+concepts = ["copy and swap", "strong exception guarantee", "swap"]
+docs = ["https://en.cppreference.com/w/cpp/language/copy_assignment", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-swap"]
+hints = [
+  'swap is declared inside the class: `friend void swap(Row& a, Row& b) noexcept { ... }`. It swaps the two members one by one.',
+  'Begin swap with `using std::swap;` and call `swap(a.size_, b.size_);` for each member. Swapping two unique_ptr only exchanges the pointers.',
+  'Delete both old assignment operators. The new one takes `Row other`, without a reference, and has two lines.',
+]
+
+[[exercise]]
+id = "noexcept_growth"
+dir = "07_noexcept_growth"
+title = "The vector that doesn't trust you"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["noexcept_growth.hpp"]
+concepts = ["noexcept", "std::vector growth", "defaulted functions"]
+docs = ["https://en.cppreference.com/w/cpp/language/noexcept_spec", "https://en.cppreference.com/w/cpp/utility/move_if_noexcept", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-five"]
+hints = [
+  '''Photo's move functions do the right thing. They only lack a promise.''',
+  'Album has a destructor of its own. Which functions does the compiler no longer make because of it?',
+  'You can ask for them: `Album(Album&&) noexcept = default;` and the same for the move assignment.',
+  'As soon as you declare a move, the copies disappear. So write down both copy functions with `= default` as well.',
+]
+
+[[exercise]]
+id = "perfect_forwarding"
+dir = "08_perfect_forwarding"
+title = "Pass it on, untouched"
+kind = "fix"
+mode = "test"
+level = 4
+edit = ["perfect_forwarding.hpp"]
+concepts = ["forwarding references", "std::forward", "parameter packs"]
+docs = ["https://en.cppreference.com/w/cpp/utility/forward", "https://en.cppreference.com/w/cpp/language/reference"]
+hints = [
+  'Each fix has two halves: the parameter becomes a forwarding reference with `&&`, and its use is wrapped in std::forward.',
+  'Shelf::add: `void add(T&& book)` and `books_.push_back(std::forward<T>(book));`',
+  'For packs the dots come after the whole pattern: `std::forward<Args>(args)...`, with `Args&&... args` as the parameter.',
+  'In traced the function itself is an argument like the others: `F&& function`, and then `std::forward<F>(function)(...)`.',
+]
+
+[[exercise]]
+id = "move_checkpoint"
+dir = "09_move_checkpoint"
+title = "Checkpoint: the video pipeline"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["move_checkpoint.hpp"]
+concepts = ["move-only types", "object pool", "std::optional", "std::exchange"]
+docs = ["https://en.cppreference.com/w/cpp/language/move_constructor", "https://en.cppreference.com/w/cpp/container/deque", "https://en.cppreference.com/w/cpp/utility/optional"]
+hints = [
+  'Part 1: `= default` for the moves looks tempting, but what happens to `size_`? A number that is moved keeps its value.',
+  'Part 2: store the stages in a vector. In run, `frame = stage(std::move(frame));` for each of them.',
+  'Part 3: keep the recycled frames in a vector and search for the right size. Move the frame out, remove its empty place, and set all pixels to 0.',
+  'Part 4: if the queue is full, take the oldest one out with your own pop(), then push the new frame, and return what you took out.',
+  'A std::deque is emptied from the front in two steps: `Frame f = std::move(frames_.front()); frames_.pop_front();`',
+]

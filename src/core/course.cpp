@@ -153,7 +153,7 @@ Exercise& Course::find(std::string_view query) const {
     for (const auto& base : {fs::current_path(), root}) {
         auto rel = fs::relative(fs::weakly_canonical(base / q, ec), root, ec).generic_string();
         for (auto* e : all)
-            if (rel == e->rel_dir() || rel.starts_with(e->rel_dir() + "/") || rel.starts_with(e->rel_solution())) return *e;
+            if (rel == e->rel_dir() || rel.starts_with(e->rel_dir() + "/") || rel == e->rel_solution() || rel.starts_with(e->rel_solution() + "/")) return *e;
     }
     std::vector<Exercise*> hits;
     for (auto* e : all)

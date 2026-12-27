@@ -1,0 +1,17 @@
+# Configures and builds the project with the given ARGS, and runs it.
+file(REMOVE_RECURSE "${BUILD}")
+separate_arguments(ARGS)
+execute_process(COMMAND ${CMAKE_COMMAND} -S "${SOURCE}" -B "${BUILD}" -DCPPLING_INNER_BUILD=ON ${ARGS}
+  WORKING_DIRECTORY "${SOURCE}" RESULT_VARIABLE failed OUTPUT_VARIABLE out ERROR_VARIABLE out)
+if(failed)
+  message(FATAL_ERROR "cmake ${ARGS} doesn't work:\n${out}")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} --build "${BUILD}" RESULT_VARIABLE failed OUTPUT_VARIABLE out ERROR_VARIABLE out)
+if(failed)
+  message(FATAL_ERROR "building with ${ARGS} fails:\n${out}")
+endif()
+execute_process(COMMAND "${BUILD}/shop" OUTPUT_VARIABLE out OUTPUT_STRIP_TRAILING_WHITESPACE)
+string(FIND "${out}" "${EXPECTED}" at)
+if(at EQUAL -1)
+  message(FATAL_ERROR "built with: ${ARGS}\nthe program should print: ... ${EXPECTED}\nbut it prints:            ${out}")
+endif()

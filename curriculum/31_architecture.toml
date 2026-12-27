@@ -1,0 +1,231 @@
+id = "31_architecture"
+title = "Software architecture"
+part = "Industry expert"
+summary = 'How to cut a program into parts that you can understand, test and replace one by one: ports, events, module borders, stable interfaces, and what to do with code that nobody understands any more.'
+
+[[exercise]]
+id = "ports_password_reset"
+dir = "01_ports_password_reset"
+title = "A core that knows no database"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["ports_password_reset.hpp"]
+concepts = ["hexagonal architecture", "ports and adapters", "fake clock"]
+docs = ["https://en.wikipedia.org/wiki/Hexagonal_architecture_(software)", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rh-abstract"]
+hints = [
+  'MemoryUsers is a std::map from the email to the User. insert_or_assign adds or replaces.',
+  'The service has to remember the open codes: for each one the token, the user and when it expires. If the email is the key, a new code replaces the old one by itself.',
+  'Calculate the end of the code when it is created: `clock_.now() + 15 minutes`. It is too old if now >= end.',
+  'The order in redeem: is the code known? Is it still valid? Is the password long enough? Only then save, and remove the code.',
+]
+
+[[exercise]]
+id = "hidden_dependencies"
+dir = "02_hidden_dependencies"
+title = "Say what you need"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["hidden_dependencies.hpp"]
+concepts = ["dependency injection", "singleton", "composition root"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Ri-singleton"]
+hints = [
+  'Write the new constructor first: `InvoiceService(Config config, std::function<long()> day, Printer& printer)`. Each parameter gets a member.',
+  'Now replace every use of a global thing in `invoice` by the member. As soon as a constructor with parameters exists, the one without disappears if you remove its line.',
+  'Call the function for the day once at the beginning, and use the result twice.',
+  'make_real_service hands over the real things: `Config::instance()`, the function `today` itself without calling it, and the printer.',
+]
+
+[[exercise]]
+id = "typed_event_bus"
+dir = "03_typed_event_bus"
+title = "Modules that don't know each other"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["typed_event_bus.hpp"]
+concepts = ["event bus", "type erasure", "std::type_index", "reentrancy"]
+docs = ["https://en.cppreference.com/w/cpp/types/type_index", "https://en.cppreference.com/w/cpp/language/typeid"]
+hints = [
+  'All handlers need the same type to fit into one container. std::function<void(const void*)> works: a lambda in on<E> casts the pointer back to const E*.',
+  'publish puts the event into a queue. If a delivery is already running, that is all. Otherwise it empties the queue in a loop.',
+  'What is in the queue? Functions without parameters: a lambda that owns the event by value and delivers it when it is called.',
+  'During the delivery, new handlers may be added to the same vector. Remember its size before the loop, use an index, and call a copy of the function.',
+  'The flag "a delivery is running" must also be reset if an int is thrown. A small struct with a destructor does that.',
+]
+
+[[exercise]]
+id = "plugin_abi"
+dir = "04_plugin_abi"
+title = "Plug-ins from another decade"
+kind = "fix"
+mode = "test"
+level = 4
+edit = ["plugin_abi.hpp"]
+concepts = ["ABI stability", "C interface", "versioned struct", "std::unique_ptr with deleter"]
+docs = ["https://en.cppreference.com/w/cpp/language/language_linkage", "https://en.cppreference.com/w/cpp/types/offsetof", "https://en.cppreference.com/w/cpp/memory/unique_ptr"]
+hints = [
+  'Check the pointer and the major version before you call the first function of the plug-in. A static function that returns the checked pointer fits into the initialiser list.',
+  'A std::unique_ptr<plugin_state, void (*)(plugin_state*)> with api->destroy frees the state in the right way and can not be copied.',
+  'name(): compare struct_size with `offsetof(plugin_api, name) + sizeof(api_->name)` before you read the field.',
+  'transform: if the result is 1, `length` says how much space is needed. Make the buffer that big and call again. Every other number except 0 is an error.',
+  'transform_safely: always set *length, compare it with the capacity before you copy, and put everything into try / catch (...).',
+]
+
+[[exercise]]
+id = "snapshot_sharing"
+dir = "05_snapshot_sharing"
+title = "Old versions for free"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["snapshot_sharing.hpp"]
+concepts = ["value semantics", "immutability", "structural sharing", "std::shared_ptr<const T>"]
+docs = ["https://en.cppreference.com/w/cpp/memory/shared_ptr", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-const"]
+hints = [
+  'The vector copies its elements. What would be a cheap element that leads to a page and can be owned by several documents?',
+  'std::shared_ptr<const Page>. The const makes sure that no version can change a page that others see.',
+  'page(i) follows the pointer. In with_page and with_new_page create the page with std::make_shared<const Page>(std::move(text)). The rest can stay.',
+]
+
+[[exercise]]
+id = "module_boundaries"
+dir = "06_module_boundaries"
+title = "The guard at the module border"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["module_boundaries.hpp"]
+concepts = ["modular monolith", "dependency rules", "cycle detection"]
+docs = ["https://en.cppreference.com/w/cpp/regex/regex_match", "https://en.wikipedia.org/wiki/Cycle_(graph_theory)"]
+hints = [
+  'A helper that splits "modules/orders/internal/tax.hpp" into "orders" and "internal/tax.hpp" is useful twice: for the path of the file and for the included path.',
+  'std::regex_match compares the whole line. For the include: optional spaces, #, optional spaces, include, optional spaces, a quote, then everything up to the next quote.',
+  'find_cycle: depth-first search. Keep the modules you are inside of in a vector. If you meet one that is in this vector, the circle goes from there to the end.',
+  'Remember modules that are completely checked in a std::set and never enter them again. Otherwise the last test takes for ever.',
+  'std::ranges::rotate with std::ranges::min_element brings the smallest module to the front. Then append the first one again.',
+]
+
+[[exercise]]
+id = "error_boundaries"
+dir = "07_error_boundaries"
+title = "Three kinds of \"it didn't work\""
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["error_boundaries.hpp"]
+concepts = ["error handling strategy", "std::expected", "exception boundary", "information leak"]
+docs = ["https://en.cppreference.com/w/cpp/utility/expected", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-errors"]
+hints = [
+  'withdraw becomes shorter: remove the try/catch, and do all checks before the first store.',
+  '`value_or(0)` hides the difference between "no such account" and "an empty account". Look at the optional itself.',
+  '`catch (std::exception e)` makes a copy of the base part only, and the text gets lost. Catch by const reference.',
+  'Order the catch blocks from special to general: DatabaseError, std::exception, then `catch (...)`. Only the log gets the text of what().',
+]
+
+[[exercise]]
+id = "legacy_characterization"
+dir = "08_legacy_characterization"
+title = "What does it do today?"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["legacy_characterization_test.cpp"]
+concepts = ["characterisation tests", "boundary values", "legacy code"]
+docs = ["https://en.wikipedia.org/wiki/Characterization_test", "https://github.com/doctest/doctest/blob/master/doc/markdown/tutorial.md"]
+hints = [
+  'Go through the function from top to bottom. For each `if`, write one test on each side of the border: ages 5 and 6, 14 and 15, 64 and 65.',
+  'The rush hour has two borders as well: 419, 420, 539 and 540. And who does not pay the extra?',
+  'Combine: GOLD at rush hour shows whether the discount comes before or after the extra. CITY with one zone at rush hour is special, too.',
+  'Think about the last two lines. Which calls give a price below 100, a negative one, or one that is not a multiple of 5?',
+]
+
+[[exercise.mutant]]
+desc = 'children up to 6 travel for free, not only those under 6'
+file = "legacy_fare.hpp"
+old = "age < 6"
+new = "age <= 6"
+
+[[exercise.mutant]]
+desc = 'the flat price already starts at 4 zones'
+file = "legacy_fare.hpp"
+old = "zones > 4"
+new = "zones >= 4"
+
+[[exercise.mutant]]
+desc = 'the reduced price ends one year too late for young people'
+file = "legacy_fare.hpp"
+old = "if (age < 15 ||"
+new = "if (age <= 15 ||"
+
+[[exercise.mutant]]
+desc = 'pensioners get the reduced price one year too late'
+file = "legacy_fare.hpp"
+old = "age >= 65"
+new = "age > 65"
+
+[[exercise.mutant]]
+desc = 'the rush hour starts a minute too late'
+file = "legacy_fare.hpp"
+old = "time >= 420"
+new = "time > 420"
+
+[[exercise.mutant]]
+desc = 'the rush hour ends a minute too late'
+file = "legacy_fare.hpp"
+old = "time < 540"
+new = "time <= 540"
+
+[[exercise.mutant]]
+desc = 'pensioners no longer pay the extra for the rush hour'
+file = "legacy_fare.hpp"
+old = "peak && age >= 15"
+new = "peak && age >= 15 && age <= 64"
+
+[[exercise.mutant]]
+desc = 'with GOLD, the discount no longer includes the extra for the rush hour'
+file = "legacy_fare.hpp"
+old = "r = r * 75 / 100;"
+new = "r = (r - (peak && age >= 15 ? 50 : 0)) * 75 / 100 + (peak && age >= 15 ? 50 : 0);"
+
+[[exercise.mutant]]
+desc = 'with CITY, one zone costs something at rush hour'
+file = "legacy_fare.hpp"
+old = "if (zones == 1) r = 0;"
+new = "if (zones == 1) r = peak ? 50 : 0;"
+
+[[exercise.mutant]]
+desc = 'the minimum price is gone'
+file = "legacy_fare.hpp"
+old = "if (r > 0 && r < 100) r = 100;"
+new = ""
+
+[[exercise.mutant]]
+desc = 'prices below zero are cut off at zero'
+file = "legacy_fare.hpp"
+old = "return r - r % 5;"
+new = "return r < 0 ? 0 : r - r % 5;"
+
+[[exercise.mutant]]
+desc = 'prices are no longer rounded down to 5 cents'
+file = "legacy_fare.hpp"
+old = "return r - r % 5;"
+new = "return r;"
+
+[[exercise]]
+id = "checkpoint_order_service"
+dir = "09_checkpoint_order_service"
+title = "Checkpoint: an order service that keeps its word"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["checkpoint_order_service.hpp"]
+concepts = ["compensation", "idempotency", "transactional outbox", "scope guard"]
+docs = ["https://microservices.io/patterns/data/transactional-outbox.html", "https://microservices.io/patterns/data/saga.html"]
+hints = [
+  'Write the good way first: check, find, reserve, charge, save. Then ask after every line: what if this one fails?',
+  'An object whose destructor calls a function is a scope guard. Create one directly after reserve worked, and one directly after charge worked. Destructors run in reverse order, also when an exception flies.',
+  'At the end, when save has worked, tell both guards to do nothing.',
+  'relay: loop over store.unsent(). publish inside of a try, break in the catch, and mark_sent only after the try block.',
+]

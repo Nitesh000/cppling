@@ -1,0 +1,21 @@
+name: Something is wrong with an exercise
+description: A mistake, a confusing text, a hint that doesn't help, or a correct answer that isn't accepted
+labels: [exercise]
+body:
+  - type: input
+    id: exercise
+    attributes:
+      label: Which exercise?
+      description: Its id, for example hello
+    validations: { required: true }
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong, and what would be better?
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of ./cppling check --raw
+      description: Only if the check itself behaves strangely
+      render: text
