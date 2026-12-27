@@ -2,12 +2,13 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
 #include <type_traits>
 
 namespace {
 
 template <typename Answer, typename Real>
-void grade(const char* question, const char* think) {
+void grade(const std::string& question, const std::string& think) {
     if constexpr (std::is_same_v<Answer, NotAnswered>)
         FAIL_CHECK("question " << question << ": not answered yet");
     else if constexpr (!std::is_same_v<Answer, Real>)

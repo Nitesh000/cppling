@@ -184,7 +184,7 @@ new = '''            }
     bool is_inside'''
 
 [[exercise.mutant]]
-desc = 'free_places always returns the number of all places, minus one car at most'
+desc = 'free_places never counts more than one car'
 file = "parking.hpp"
 old = "return places_ - static_cast<int>(cars_.size());"
 new = "return places_ - (cars_.empty() ? 0 : 1);"

@@ -1,0 +1,235 @@
+id = "23_http_services"
+title = "HTTP services"
+part = "Popular libraries"
+summary = 'Servers and clients for the web: routes, JSON, middleware, retries, tokens and paging. The daily work of most backend developers.'
+
+[[exercise]]
+id = "http_request"
+dir = "01_http_request"
+title = "What a browser really says"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["http_request.hpp"]
+concepts = ["HTTP/1.1", "parsing", "std::string_view", "std::from_chars"]
+docs = ["https://www.rfc-editor.org/rfc/rfc9112", "https://en.cppreference.com/w/cpp/utility/from_chars", "https://en.cppreference.com/w/cpp/string/basic_string_view"]
+hints = [
+  'Find "\r\n\r\n" first. What stands before it is the head: the request line and the headers, separated by "\r\n".',
+  'Write a small helper that cuts off the text up to a separator, for example `string_view take_until(string_view& rest, string_view separator)`. Nearly everything can be done with it.',
+  '''Exactly three parts means exactly two spaces: `std::ranges::count(line, ' ')`.''',
+  'If you join the values of repeated headers with ", ", then two lengths become "5, 5". That is not a number, so your check refuses it anyway.',
+  '`std::from_chars` into a std::size_t refuses "-1" and "+5" and notices numbers that are too large. Also check that it read to the end.',
+]
+
+[[exercise]]
+id = "http_routes"
+dir = "02_http_routes"
+title = "Your first routes"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["http_routes.hpp"]
+timeout = 30
+concepts = ["cpp-httplib", "routing", "status codes", "error handlers"]
+docs = ["https://github.com/yhirose/cpp-httplib", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status"]
+hints = [
+  '`request.get_param_value("name")` is an empty string if the parameter is missing. That covers two cases at once.',
+  'The route "/square/:number" gives you `request.path_params.at("number")`. Use `std::from_chars` and check that it read everything.',
+  'For an error, a route only sets `response.status = 400;` and returns. The error handler then writes the body, for all errors in one place.',
+  'The exception handler sets the status to 500. The error handler runs after it.',
+]
+
+[[exercise]]
+id = "json_api"
+dir = "03_json_api"
+title = "JSON in, JSON out"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["json_api.hpp"]
+timeout = 30
+concepts = ["REST", "validation", "nlohmann::json", "std::mutex"]
+docs = ["https://json.nlohmann.me/api/basic_json/parse/", "https://json.nlohmann.me/api/basic_json/value/", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/422"]
+hints = [
+  'Go through the gates one after the other. Each one returns at once if something is wrong, except the second: it collects its problems in a JSON object first.',
+  '`j.value("age", json())` gives null for a missing field. Null is neither a string nor a number, so "missing" needs no extra case.',
+  'Compare the age while it is still JSON (`age < 0 || age > 150`). A conversion to int could cut a large number down to a valid one.',
+  'Take the lock before you look whether the name exists, and keep it until the user has been added.',
+  'For the routes: a small lambda `send(response, reply)` that sets the status and `reply.body.dump()` serves both.',
+]
+
+[[exercise]]
+id = "http_middleware"
+dir = "04_http_middleware"
+title = "Onion layers"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["http_middleware.hpp"]
+concepts = ["middleware", "std::function", "function composition", "don't repeat yourself"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://en.cppreference.com/w/cpp/language/lambda"]
+hints = [
+  'All middlewares have the same shape: `return [log](Handler next) -> Handler { return [log, next](const Request& request) -> Response { ... }; };`',
+  'Capture by value. The lambdas live much longer than the function that makes them.',
+  '`chain` puts the innermost layer on first, so go through the list backwards (`std::views::reverse`).',
+  'The request is const. For the id, make a copy, add the header, and pass on the copy.',
+  'In what order? A 500 must be logged and have an id, so something has to catch the exception *inside* of the log. But the log may throw as well. Nobody forbids using `recover` twice.',
+]
+
+[[exercise]]
+id = "http_retry"
+dir = "05_http_retry"
+title = "When the other side hiccups"
+kind = "fix"
+mode = "test"
+level = 4
+edit = ["http_retry.hpp"]
+timeout = 30
+concepts = ["retries", "exponential backoff", "idempotency", "timeouts"]
+docs = ["https://developer.mozilla.org/en-US/docs/Glossary/Idempotent", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Retry-After", "https://github.com/yhirose/cpp-httplib"]
+hints = [
+  'Write two small functions first: `may_repeat(call)` looks at the method and the key, `worth_repeating(answer)` at the status.',
+  'The loop: send. Return if the answer is fine, if repeating is not allowed, or if this was the last attempt. Otherwise sleep and double the delay.',
+  'Double and limit in one step: `delay = std::min(delay * 2, policy.max_delay);`. Then it can never overflow.',
+  'Retry-After: parse the seconds with `std::from_chars`. Limit them *before* you turn them into milliseconds. If the text is no number, use your own delay.',
+  'httplib: `client.set_connection_timeout(timeout)`, `set_read_timeout` and `set_write_timeout` accept a std::chrono duration.',
+]
+
+[[exercise]]
+id = "signed_tokens"
+dir = "06_signed_tokens"
+title = "Bug hunt: the forged badge"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["signed_tokens.hpp"]
+concepts = ["HMAC", "constant-time comparison", "authentication", "input validation"]
+docs = ["https://www.rfc-editor.org/rfc/rfc2104", "https://en.cppreference.com/w/cpp/utility/from_chars", "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"]
+hints = [
+  'What exactly does the signature cover? Whatever it does not cover can be changed by the client.',
+  'What does `constant_time_equal` say if one of the ranges is empty?',
+  'For constant time: first compare the lengths. Then collect all differences without leaving the loop: `difference |= x ^ y`.',
+  'In `verify`, cut the token at the *last* dot. Everything before it is what was signed. Check the signature first, and only then look at name and expiry.',
+  '`std::atol` accepts nearly everything. `std::from_chars` tells you whether the whole text was a number that fits.',
+]
+
+[[exercise]]
+id = "etag_tests"
+dir = "07_etag_tests"
+title = "Nothing new? Then say so"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["etag_tests_test.cpp"]
+concepts = ["ETag", "If-None-Match", "HTTP caching", "table tests"]
+docs = ["https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/ETag", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/If-None-Match"]
+hints = [
+  'Check all three fields of the reply each time: status, body and etag.',
+  'Write one test with a list of headers that must give 304, and one with headers that must give 200. A loop with CAPTURE keeps that short.',
+  'In lists: put the right tag first, last, and in the middle. Once with spaces after the comma, once without.',
+  'Headers that only look similar must give 200: another version, "v77", the label without quotes, two stars.',
+]
+
+[[exercise.mutant]]
+desc = 'the 304 answer still contains the whole document'
+file = "conditional_get.hpp"
+old = 'return {304, "", etag};'
+new = 'return {304, document.content, etag};'
+
+[[exercise.mutant]]
+desc = 'the 304 answer has no ETag'
+file = "conditional_get.hpp"
+old = 'return {304, "", etag};'
+new = 'return {304, "", ""};'
+
+[[exercise.mutant]]
+desc = 'the 200 answer has no ETag, so nothing can ever be stored'
+file = "conditional_get.hpp"
+old = "return {200, document.content, etag};"
+new = 'return {200, document.content, ""};'
+
+[[exercise.mutant]]
+desc = 'the 200 answer has no body'
+file = "conditional_get.hpp"
+old = "return {200, document.content, etag};"
+new = 'return {200, "", etag};'
+
+[[exercise.mutant]]
+desc = 'only the first tag of a list is looked at'
+file = "conditional_get.hpp"
+old = "comma == std::string_view::npos ? if_none_match.size() : comma + 1"
+new = "if_none_match.size()"
+
+[[exercise.mutant]]
+desc = 'only the last tag of a list counts'
+file = "conditional_get.hpp"
+old = "if (tag == etag) known = true;"
+new = "known = tag == etag;"
+
+[[exercise.mutant]]
+desc = 'spaces after a comma confuse the comparison'
+file = "conditional_get.hpp"
+old = "while (tag.starts_with(' ')) tag.remove_prefix(1);"
+new = ""
+
+[[exercise.mutant]]
+desc = 'weak tags (W/) are not recognised'
+file = "conditional_get.hpp"
+old = 'if (tag.starts_with("W/")) tag.remove_prefix(2);'
+new = ""
+
+[[exercise.mutant]]
+desc = 'the star is not recognised'
+file = "conditional_get.hpp"
+old = 'bool known = if_none_match == "*";'
+new = "bool known = false;"
+
+[[exercise.mutant]]
+desc = 'any header at all gives 304: users see old pages'
+file = "conditional_get.hpp"
+old = 'bool known = if_none_match == "*";'
+new = "bool known = !if_none_match.empty();"
+
+[[exercise.mutant]]
+desc = 'the label is always the same, whatever the version'
+file = "conditional_get.hpp"
+old = "std::to_string(document.version)"
+new = "std::to_string(7)"
+
+[[exercise]]
+id = "http_pagination"
+dir = "08_http_pagination"
+title = "A million rows, please"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["http_pagination.hpp"]
+timeout = 30
+concepts = ["cursor pagination", "chunked responses", "NDJSON", "lambda lifetime"]
+docs = ["https://github.com/yhirose/cpp-httplib", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Transfer-Encoding"]
+hints = [
+  'Write one helper for both parameters: it returns the default if the parameter is missing, and std::nullopt if it is nonsense.',
+  'Read `size + 1` events. If you really get that many, there is a next page, and "next" is the id of the last event that you *show*.',
+  'Start with `nlohmann::json page{{"events", nlohmann::json::array()}, {"next", nullptr}};`, so an empty page has an empty list.',
+  'The export: the lambda keeps the last id between its calls, `[&store, after = 0L](std::size_t, httplib::DataSink& sink) mutable {...}`.',
+  'In each call: read 100 events. If there are none, `sink.done()` and return true. Otherwise write them, remember the last id, and return what `write` returned.',
+]
+
+[[exercise]]
+id = "link_shortener"
+dir = "09_link_shortener"
+title = "Checkpoint: a link shortener"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["link_shortener.hpp"]
+timeout = 30
+concepts = ["REST", "authentication", "validation", "thread safety"]
+docs = ["https://github.com/yhirose/cpp-httplib", "https://json.nlohmann.me/", "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302"]
+hints = [
+  'Start with a class `Links` without HTTP: a mutex, a `std::map<std::string, Link>`, and the functions add, find, visit, remove and list. Each takes the lock once.',
+  'Two helpers save much typing: `send(response, status, json)` and `error(response, status, text)`.',
+  'Write the check of the token once: a function that takes a handler and returns a handler that looks at the token first.',
+  'The error handler is called for all errors, also for your own. So only write a body if `response.body` is empty.',
+  '`add` looks for a free code and stores the link under the same lock. `std::map::try_emplace` tells you whether the code was new, `upper_bound(after)` finds the start of a page.',
+]

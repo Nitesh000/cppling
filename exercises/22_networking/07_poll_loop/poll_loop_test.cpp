@@ -14,12 +14,13 @@ using Clock = std::chrono::steady_clock;
 
 // Turns the loop until the condition holds, for three seconds at most.
 bool run_until(EchoServer& server, const std::function<bool()>& done) {
-    auto end = Clock::now() + std::chrono::seconds(3);
+    static bool patient = true;  // after the first failure, don't make the learner wait
+    auto end = Clock::now() + std::chrono::milliseconds(patient ? 3000 : 100);
     while (Clock::now() < end) {
         if (done()) return true;
         server.run_once(5);
     }
-    return done();
+    return patient = done();
 }
 // Reads what is there, without waiting.
 std::string available(int fd) {

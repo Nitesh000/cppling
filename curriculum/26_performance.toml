@@ -1,0 +1,177 @@
+id = "26_performance"
+title = "Performance"
+part = "Deep C++"
+summary = 'Measure first, then make it fast: fewer copies and allocations, data that fits the cache, loops that fit the CPU, and better algorithms.'
+
+[[exercise]]
+id = "measure_time"
+dir = "01_measure_time"
+title = "Measure before you optimise"
+kind = "complete"
+mode = "test"
+level = 3
+optimize = true
+edit = ["measure_time.hpp"]
+concepts = ["benchmark", "std::chrono::steady_clock", "median", "warm-up"]
+docs = ["https://en.cppreference.com/w/cpp/chrono/steady_clock", "https://github.com/google/benchmark/blob/main/docs/user_guide.md"]
+hints = [
+  'Structure: a loop for the warm-up, then a loop over the samples. Each sample is a look at the clock, a loop over the iterations, and another look.',
+  'Convert the time to `std::chrono::duration<double, std::nano>` before you divide, or the fractions get lost. Collect the results in a vector<double>.',
+  'After sorting, the best sample is the first. With n samples, the middle is v[n / 2] if n is odd, and the average of v[n / 2 - 1] and v[n / 2] if it is even.',
+  'verdict: divide the bigger median by the smaller one, and print it with `std::format("{:.1f}x {}", factor, word)`.',
+]
+
+[[exercise]]
+id = "needless_copies"
+dir = "02_needless_copies"
+title = "The copies nobody asked for"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["needless_copies.hpp"]
+concepts = ["const&", "reserve", "emplace_back", "std::move"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector/reserve", "https://en.cppreference.com/w/cpp/iterator/make_move_iterator", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-conventional"]
+hints = [
+  'Look for three things: parameters without &, `for (auto x : ...)`, and a push_back of something that already exists.',
+  'load: reserve first, then emplace_back with the three values. No local Photo is needed.',
+  'largest can remember a pointer to the best photo so far, and return a const reference.',
+  'only_wide owns its parameter, so it may change it: `std::erase_if(photos, ...)`, then return it. In append, `std::move(photo)` in a loop with `auto&` is enough.',
+]
+
+[[exercise]]
+id = "string_building"
+dir = "03_string_building"
+title = "Text without a thousand little strings"
+kind = "optimize"
+mode = "test"
+level = 3
+optimize = true
+edit = ["string_building.hpp"]
+concepts = ["std::string::reserve", "operator+=", "allocations", "std::string_view"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string/reserve", "https://en.cppreference.com/w/cpp/string/basic_string/append"]
+hints = [
+  'Replace `text = text + a + b` with `text += a; text += b;`. Appending a std::string_view directly works too, without creating a std::string.',
+  'A string that grows step by step still allocates about ten times. Estimate the final size before the loop and call reserve.',
+  'join: the size is the sum of all parts plus (number of parts - 1) separators. Mind the empty list.',
+  'replace_all: walk through once with find to count the occurrences. That gives the exact size. In the second walk, append whole pieces between two occurrences.',
+]
+
+[[exercise]]
+id = "soa_particles"
+dir = "04_soa_particles"
+title = "Turn the data on its side"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["soa_particles.hpp"]
+concepts = ["structure of arrays", "data-oriented design", "std::span", "locality"]
+docs = ["https://en.wikipedia.org/wiki/AoS_and_SoA", "https://en.cppreference.com/w/cpp/container/span"]
+hints = [
+  'Replace the one vector of particles by six vectors, one per member. A std::vector<float> converts to a std::span<const float> on its own.',
+  'add pushes one value into each vector, get collects one value from each.',
+  'remove must do the same two steps in all six vectors. A small lambda with an `auto&` parameter saves you from writing it six times.',
+]
+
+[[exercise]]
+id = "branchless"
+dir = "05_branchless"
+title = "Don't make the CPU guess"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["branchless.hpp"]
+concepts = ["branch prediction", "branchless code", "binary search"]
+docs = ["https://en.wikipedia.org/wiki/Branch_predictor", "https://en.cppreference.com/w/cpp/algorithm/lower_bound"]
+hints = [
+  '`v < limit` converted to std::size_t is 0 or 1. Adding it does the same as the `if`.',
+  'keep_below: write the value to out[n] every time. Only decide, by arithmetic, whether n moves on. If it does not, the next value overwrites this one.',
+  'find_place: keep a start and a length instead of first and last. In each round the length shrinks by half, no matter how the comparison turns out.',
+  'Take half = length / 2 and look at sorted[first + half - 1]. If it is less than value, first moves on by half: `first += half * (comparison)`. Then length -= half. When one element is left, compare it once more.',
+]
+
+[[exercise]]
+id = "false_sharing"
+dir = "06_false_sharing"
+title = "Neighbours that slow each other down"
+kind = "optimize"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["false_sharing.hpp"]
+concepts = ["false sharing", "cache line", "alignas", "std::atomic"]
+docs = ["https://en.cppreference.com/w/cpp/language/alignas", "https://en.cppreference.com/w/cpp/thread/hardware_destructive_interference_size"]
+hints = [
+  'Wrap the atomic counter in a small struct with alignas(cache_line), and make a vector of that struct.',
+  'alignas also works in front of a single member. It moves this member, and everything after it, to a new line.',
+  'QueueState: first change the order, so that the two members of the consumer stand together, and the two of the producer. Then put alignas in front of the first member of each pair.',
+]
+
+[[exercise]]
+id = "hash_tuning"
+dir = "07_hash_tuning"
+title = "Hash maps in the fast lane"
+kind = "optimize"
+mode = "test"
+level = 4
+optimize = true
+edit = ["hash_tuning.hpp"]
+concepts = ["std::unordered_map", "hash quality", "heterogeneous lookup", "reserve"]
+docs = ["https://en.cppreference.com/w/cpp/container/unordered_map/find", "https://en.cppreference.com/w/cpp/utility/hash", "https://en.cppreference.com/w/cpp/container/unordered_map/reserve"]
+hints = [
+  'Two 32-bit numbers fit side by side into one std::uint64_t. Convert them to std::uint32_t first, because of negative numbers. Then mix the bits.',
+  'A good mixer repeats two steps: multiply by a large odd number (carries low bits up), and xor with a shifted copy, `h ^= h >> 32` (brings high bits down). End with the shift.',
+  'The map needs four template arguments: key, value, your own hash with `using is_transparent = void;`, and std::equal_to<>.',
+  'operator[] still wants a std::string. In add, call find(word) first, and `emplace(word, 1)` only if the word is new.',
+]
+
+[[exercise]]
+id = "dependency_chains"
+dir = "08_dependency_chains"
+title = "Adding eight numbers at once"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["dependency_chains.hpp"]
+concepts = ["instruction-level parallelism", "SIMD", "loop unrolling", "floating point order"]
+docs = ["https://en.wikipedia.org/wiki/Instruction-level_parallelism", "https://en.cppreference.com/w/cpp/algorithm/reduce"]
+hints = [
+  'Use an array of 8 partial sums. The value with index i goes into the partial sum with number i % 8.',
+  'For real speed, use two loops: the outer one goes in steps of 8, the inner one over the 8 lanes. Then handle the rest at the end.',
+  'Add the 8 partial sums only at the very end. dot is the same, with a[i] * b[i] instead of a[i].',
+]
+
+[[exercise]]
+id = "quadratic_report"
+dir = "09_quadratic_report"
+title = "The report that never ends"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["quadratic_report.hpp"]
+concepts = ["complexity", "hash set", "sliding window", "binary search"]
+docs = ["https://en.cppreference.com/w/cpp/container/unordered_set/insert", "https://en.cppreference.com/w/cpp/algorithm/ranges/lower_bound", "https://en.cppreference.com/w/cpp/algorithm/ranges/upper_bound"]
+hints = [
+  'has_duplicate: put the values into a std::unordered_set one by one. insert(v).second is false if the value was already there.',
+  'window_sums: how does the second window differ from the first? One value joins, one leaves.',
+  'count_in_ranges: sort a copy of the values once. Then std::ranges::lower_bound and std::ranges::upper_bound find both ends of a range.',
+  'With a range that is upside down, the first position lies behind the second. A difference of unsigned numbers would become huge.',
+]
+
+[[exercise]]
+id = "checkpoint_log_report"
+dir = "10_checkpoint_log_report"
+title = "Checkpoint: a million lines, please"
+kind = "project"
+mode = "test"
+level = 4
+optimize = true
+edit = ["checkpoint_log_report.hpp"]
+concepts = ["std::string_view", "std::from_chars", "std::partial_sort", "allocations"]
+docs = ["https://en.cppreference.com/w/cpp/utility/from_chars", "https://en.cppreference.com/w/cpp/string/basic_string_view", "https://en.cppreference.com/w/cpp/algorithm/ranges/partial_sort"]
+hints = [
+  'Write a helper that cuts the next piece off a std::string_view, up to a separator. Use it for lines and for the parts of a line.',
+  'std::from_chars reports a number that is too large, but accepts a minus sign and stops silently at the first strange character. Check both yourself.',
+  'The log lives longer than the map, so the map may use std::string_view as its key. Work on the entry through a reference.',
+  'A hash map has no order, so the comparison for the top list must also compare the paths if the numbers are equal.',
+  'Only the three paths in the result need to become std::string.',
+]

@@ -1,0 +1,177 @@
+id = "20_undefined_behaviour"
+title = "Undefined behaviour & tools"
+part = "Advanced C++"
+summary = 'The mistakes that C++ does not forgive, and the tools that find them. This knowledge separates careful engineers from lucky ones.'
+
+[[exercise]]
+id = "ub_quiz"
+dir = "01_ub_quiz"
+title = "Quiz: defined or undefined?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["ub_quiz.hpp"]
+flags = ["-Wno-uninitialized", "-Wno-unused-value"]
+concepts = ["undefined behaviour", "constexpr"]
+docs = ["https://en.cppreference.com/w/cpp/language/ub", "https://en.cppreference.com/w/cpp/language/operator_arithmetic"]
+hints = [
+  'Unsigned numbers wrap around by definition. For signed numbers, a result that does not fit is undefined.',
+  'C++20 made a few things defined that used to be open: how negative numbers are stored, and therefore shifting them to the right and converting between integer types.',
+  'A pointer may point to an element or exactly one place behind the last one. Reading is only allowed where an element is.',
+]
+
+[[exercise]]
+id = "ub_overflow"
+dir = "02_ub_overflow"
+title = "Numbers that are too big"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["ub_overflow.hpp"]
+concepts = ["signed overflow", "integer promotion", "unsigned arithmetic"]
+docs = ["https://en.cppreference.com/w/cpp/language/operator_arithmetic#Overflows", "https://en.cppreference.com/w/cpp/numeric/midpoint"]
+hints = [
+  'The sanitizer stops at the first problem and names the line. Repair one function at a time.',
+  'checked_add: for a positive b, the sum is too large exactly when a is larger than INT_MAX - b. For a negative b it is the mirror image.',
+  'middle: the distance between low and high always fits. Add half of it to low.',
+  'only_bit: in `1 << bit` the 1 is an int with 32 bits. Make the 1 a std::uint64_t before you shift. For magnitude, calculate in unsigned: 0u - x.',
+  'fnv1a: use std::uint32_t for the hash and for the prime. The bytes are numbers from 0 to 255, so convert each char to unsigned char.',
+]
+
+[[exercise]]
+id = "ub_lifetime"
+dir = "03_ub_lifetime"
+title = "Bug hunt: letters from the dead"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["ub_lifetime.hpp"]
+concepts = ["dangling references", "std::string_view", "lambda captures", "AddressSanitizer"]
+docs = ["https://en.cppreference.com/w/cpp/language/lifetime", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-dangle"]
+hints = [
+  'greeting: the text is a local variable. Who owns it when the function has ended?',
+  'lookup: look at the caller. "white" is not a std::string, so a temporary one is created, and it lives until the end of that line.',
+  'fill_with_first: what does a vector do with its elements when push_back finds no more room?',
+  'letter_reports: [&] stores the address of `line`, and `line` dies at the end of each round of the loop. Capture it by value.',
+]
+
+[[exercise]]
+id = "ub_bit_cast"
+dir = "04_ub_bit_cast"
+title = "Looking at the bits"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["ub_bit_cast.hpp"]
+concepts = ["strict aliasing", "std::bit_cast", "alignment", "byte order"]
+docs = ["https://en.cppreference.com/w/cpp/numeric/bit_cast", "https://en.cppreference.com/w/cpp/language/reinterpret_cast#Type_accessibility"]
+hints = [
+  '`std::bit_cast<Target>(value)` returns a new value with the same bits. It replaces `*reinterpret_cast<Target*>(&value)` directly.',
+  'has_minus_sign and fast_inverse_sqrt can use bits_of. The sign is the highest bit: shift it down by 31.',
+  'read_u32_big_endian must not read a whole number from the packet. Go through the four bytes: value = value << 8 | next byte.',
+  'A std::byte is no number. `std::to_integer<std::uint32_t>(b)` makes one from it.',
+]
+
+[[exercise]]
+id = "ub_uninitialised"
+dir = "05_ub_uninitialised"
+title = "Bug hunt: the ghost in the memory"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["ub_uninitialised.hpp"]
+concepts = ["default member initialisers", "uninitialised memory", "value initialisation"]
+docs = ["https://en.cppreference.com/w/cpp/language/default_initialization", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-always"]
+hints = [
+  'Give each member of Player its value directly at the declaration: `int lives = 3;`.',
+  'Timer: running_ always starts the same way, but left_ depends on the parameter. That is a job for the member initialiser list.',
+  'An array gets zeros with empty braces: `std::array<int, 6> counts{};`.',
+  'What does "for_overwrite" promise in std::make_unique_for_overwrite? A std::vector<int> with 26 elements is simpler anyway.',
+]
+
+[[exercise]]
+id = "ub_evaluation_order"
+dir = "06_ub_evaluation_order"
+title = "Bug hunt: who goes first?"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["ub_evaluation_order.hpp"]
+flags = ["-Wno-sequence-point"]
+concepts = ["order of evaluation", "short-circuit evaluation"]
+docs = ["https://en.cppreference.com/w/cpp/language/eval_order"]
+hints = [
+  'For every line, write down what is READ and what is CHANGED. If the same thing appears in both lists, you have found it.',
+  'book: call take() in two separate statements.',
+  'number_of: the right side of = runs first. At that moment the new name is not in the map yet.',
+  'save_all: `ok && save()` never calls save() once ok is false. Call it first, and combine the results after that.',
+]
+
+[[exercise]]
+id = "crash_reports"
+dir = "07_crash_reports"
+title = "Quiz: read the crash report"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["crash_reports.hpp"]
+concepts = ["AddressSanitizer", "stack traces", "gdb"]
+docs = ["https://github.com/google/sanitizers/wiki/AddressSanitizer", "https://sourceware.org/gdb/current/onlinedocs/gdb.html/Backtrace.html"]
+hints = [
+  'Report 1 has three lists: the bad read, who freed the memory, and who allocated it. Each one ends in main, with a different line number.',
+  'Report 2: [32, 60) means that the array begins at byte 32 and ends before byte 60. The access was at offset 60. So how many bytes behind the beginning?',
+  'Report 3: the frames in the middle have 0x0 in their parameters, so they got the null pointer from their caller. The first caller without one made it.',
+]
+
+[[exercise]]
+id = "static_analysis"
+dir = "08_static_analysis"
+title = "The compiler warned you"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["static_analysis.hpp"]
+flags = ["-Werror=shadow", "-Werror=conversion", "-Werror=sign-compare", "-Werror=parentheses", "-Werror=implicit-fallthrough", "-Werror=non-virtual-dtor", "-Werror=return-type"]
+concepts = ["compiler warnings", "-Werror", "static analysis", "std::cmp_less"]
+docs = ["https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html", "https://clang.llvm.org/extra/clang-tidy/", "https://en.cppreference.com/w/cpp/utility/intcmp"]
+hints = [
+  'Each message ends with the name of its warning in square brackets, such as [-Werror=shadow]. The comment explains them.',
+  'too_long: if the limit is -1, a cast to an unsigned type makes it the largest number of all. Handle negative limits first, or use std::cmp_greater from <utility>.',
+  'kilobytes: which type is large enough for the result? The function already tells you.',
+  'A base class with virtual functions needs `virtual ~Sink() = default;`.',
+]
+
+[[exercise]]
+id = "contract_checks"
+dir = "09_contract_checks"
+title = "Say what you expect"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["contract_checks.hpp"]
+concepts = ["preconditions", "postconditions", "std::source_location", "assert"]
+docs = ["https://en.cppreference.com/w/cpp/utility/source_location", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Ri-expects"]
+hints = [
+  'expects and ensures need a third parameter, with a default argument as shown in the comment. Then: if the condition is false, `violation_handler({"precondition", rule, where});`.',
+  'If the reported line is inside BoundedQueue, then push called expects without a location, so the location is that of push itself.',
+  'Give push, pop and the constructor a last parameter `std::source_location where = std::source_location::current()`, and hand it on to expects.',
+  'The precondition is the first line of the function. When the handler throws, nothing has been changed yet.',
+]
+
+[[exercise]]
+id = "hostile_packets"
+dir = "10_hostile_packets"
+title = "Checkpoint: a parser that fears nothing"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["hostile_packets.hpp"]
+concepts = ["parsing untrusted input", "bounds checks", "std::span", "std::expected"]
+docs = ["https://en.cppreference.com/w/cpp/container/span", "https://en.cppreference.com/w/cpp/utility/expected"]
+hints = [
+  'Start with a small class Reader that owns a span of the remaining bytes. One function takes n bytes from the front, or returns nothing if there are fewer. All other code uses only this.',
+  'A second function of Reader builds a big-endian number from 1, 2 or 4 bytes by shifting. Then the format can be written down almost like the picture in the comment.',
+  'The order matters: read a byte, report truncated if it is missing, then check its value. So "W" alone is truncated, and "X" is bad_magic.',
+  'The checksum is the sum of data.first(data.size() - 1). Test for trailing data before you compare it.',
+  'average: add up in std::int64_t, and convert readings.size() to std::int64_t before the division. Mixing signed and unsigned numbers ruins negative sums.',
+]

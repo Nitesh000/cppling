@@ -73,8 +73,12 @@ string problem(const Course& c, const Problem& p, int columns) {
     string out;
     if (!p.file.empty()) out += where(p) + "\n" + snippet(c, p);
     out += message(p.message, columns);
-    for (auto& n : p.notes) out += "  " + dim(cut("note: " + n, columns - 2)) + "\n";
-    return out + tip(explain(p.message), columns);
+    for (auto& n : p.notes) out += "  " + dim(cut(n, columns - 2)) + "\n";
+    auto t = explain(p.message);
+    if (p.message.contains("no matching"))  // the reason is more useful than the fact
+        for (auto& n : p.notes)
+            if (n.contains("because ") || n.contains("the required") || n.contains("conflicting")) t = explain(n.contains("conflicting") ? n : "constraints not satisfied");
+    return out + tip(t, columns);
 }
 
 string gutter(std::string_view text) { return indent(text, dim("  │ ")); }

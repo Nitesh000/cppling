@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace {
+std::string text(const ExitStatus& s) { return "code " + std::to_string(s.code) + ", signal " + std::to_string(s.signal); }
+
 // open() always returns the lowest free number, so a leak makes it go up.
 int lowest_free_fd() {
     const int fd = ::open("/dev/null", O_RDONLY);
@@ -23,7 +25,7 @@ int lowest_free_fd() {
 
 TEST_CASE("the exit code comes back") {
     CHECK(run_program({"true"}).code == 0);
-    CHECK(run_program({"sh", "-c", "exit 7"}) == ExitStatus{7, 0});
+    CHECK(text(run_program({"sh", "-c", "exit 7"})) == text(ExitStatus{7, 0}));
 }
 
 TEST_CASE("arguments arrive one by one, spaces included") {
@@ -31,11 +33,11 @@ TEST_CASE("arguments arrive one by one, spaces included") {
 }
 
 TEST_CASE("a killed program reports its signal") {
-    CHECK(run_program({"sh", "-c", "kill -9 $$"}) == ExitStatus{-1, SIGKILL});
+    CHECK(text(run_program({"sh", "-c", "kill -9 $$"})) == text(ExitStatus{-1, SIGKILL}));
 }
 
 TEST_CASE("exit code 127 is not the same as a missing program") {
-    CHECK(run_program({"sh", "-c", "exit 127"}) == ExitStatus{127, 0});
+    CHECK(text(run_program({"sh", "-c", "exit 127"})) == text(ExitStatus{127, 0}));
 }
 
 TEST_CASE("a program that does not exist throws ENOENT") {

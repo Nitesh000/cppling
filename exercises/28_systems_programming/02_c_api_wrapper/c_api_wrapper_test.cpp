@@ -15,16 +15,16 @@ extern int kv_string_count;
 TEST_CASE("what goes in comes out again") {
     Store store;
     store.set("colour", "blue");
-    CHECK(store.get("colour") == "blue");
+    CHECK(store.get("colour").value_or("(nothing)") == "blue");
     store.set("colour", "green");
-    CHECK(store.get("colour") == "green");
+    CHECK(store.get("colour").value_or("(nothing)") == "green");
 }
 
 TEST_CASE("a missing key is nullopt, not an exception") {
     Store store;
     store.set("a", "");
     CHECK_FALSE(store.get("b").has_value());
-    CHECK_MESSAGE(store.get("a") == "", "an empty value is still a value");
+    CHECK_MESSAGE(store.get("a").value_or("(nothing)") == "", "an empty value is still a value");
 }
 
 TEST_CASE("errors become exceptions with the text of the library") {
@@ -51,7 +51,7 @@ TEST_CASE("a store can be moved but not copied") {
         Store a;
         a.set("k", "v");
         Store b = std::move(a);
-        CHECK(b.get("k") == "v");
+        CHECK(b.get("k").value_or("(nothing)") == "v");
     }
     CHECK(kv_open_count == before);
 }

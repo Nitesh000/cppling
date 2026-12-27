@@ -1,0 +1,48 @@
+# ci_matrix: The build that never sleeps
+#
+# "It works on my computer" isn't enough for a C++ program: your colleagues have
+# another compiler, and your customers another system. CONTINUOUS INTEGRATION builds
+# and tests every change on fresh machines. With GitHub Actions it is a YAML file in
+# .github/workflows. YAML nests with spaces, and "-" starts an item of a list:
+#
+#     jobs:
+#       greet:
+#         runs-on: ubuntu-24.04
+#         strategy:
+#           matrix:
+#             name: [Ada, Bob]            # two values: the job runs twice
+#         steps:
+#           - uses: actions/checkout@v4   # a ready-made step, with its version
+#           - run: echo "Hi ${{ matrix.name }}"
+#
+# A MATRIX with two lists runs one job for each combination.
+#
+# YOUR TASK: complete the workflow.
+#   1. it runs for each pull request, and for each push to the branch main
+#   2. the job `test` has a matrix: `os` with ubuntu-24.04 and macos-15, and
+#      `build_type` with Debug and Release. It runs on the system of the matrix.
+#      If one combination fails, the others go on (fail-fast)
+#   3. its steps: check out the code, configure with cmake and the build type of the
+#      matrix, build, and run ctest with --output-on-failure
+#   4. a job `sanitizers` on ubuntu-24.04: the same steps, but cmake gets
+#      -DCMAKE_CXX_FLAGS with -fsanitize=address,undefined
+#   5. a job that hangs costs money: both have timeout-minutes, 30 at most
+#   6. the workflow only has to read the code: permissions, contents: read
+#   7. a new push to the same branch cancels the run that is out of date
+#      (concurrency, with cancel-in-progress). The group contains the branch,
+#      otherwise the branches would cancel each other: github.ref
+#
+# Check it:  ./cppling check ci_matrix
+# Stuck?     ./cppling hint ci_matrix
+
+name: CI
+
+on: push
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@master
+      - run: cmake -S . -B build
+      - run: cmake --build build

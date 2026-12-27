@@ -139,18 +139,19 @@ Diagnostics parse_diagnostics(string_view output, string_view ours) {
             for (string_view k : {"fatal error: ", "error: ", "warning: ", "note: "})
                 if (r.starts_with(k)) kind = k;
             if (kind == "note: ") {
-                auto text = r.substr(kind.size());
-                if (last && is_ours(p->file)) {
-                    if (text.starts_with("in instantiation of") && !is_ours(last->file)) {  // Clang says it afterwards
-                        last->file = p->file;
-                        last->line = p->line;
-                        last->column = p->column;
-                    } else if (!last->warning && last->notes.size() < 2 && !text.starts_with("in instantiation") && !text.starts_with("  ")) {
-                        last->notes.push_back(simplify(string(text)));
-                    }
-                } else if (last && last->notes.size() < 2 && (text.contains("because ") || text.contains("the required") || text.contains("constraints not satisfied"))) {
-                    last->notes.push_back(simplify(string(text)));
+                auto text = trimmed(r.substr(kind.size()));
+                if (!last) return true;
+                if (is_ours(p->file) && text.starts_with("in instantiation of") && !is_ours(last->file)) {  // Clang says it afterwards
+                    last->file = p->file;
+                    last->line = p->line;
+                    last->column = p->column;
+                    return true;
                 }
+                // These say why something doesn't fit, wherever they come from.
+                bool reason = false;
+                for (string_view k : {"because ", "the required", "deduced conflicting", "couldn't deduce", "couldn't infer", "candidate expects", "no known conversion", "unsatisfied"}) reason |= text.contains(k);
+                if (last->warning || last->notes.size() >= 3 || text.starts_with("in instantiation")) return true;
+                if (reason || (is_ours(p->file) && last->notes.empty())) last->notes.push_back(simplify(string(text)));
                 return true;
             }
             if (!kind.empty()) {

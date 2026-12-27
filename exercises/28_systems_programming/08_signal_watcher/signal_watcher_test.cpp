@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <optional>
 
 namespace {
 volatile sig_atomic_t old_handler_runs = 0;
@@ -47,9 +46,9 @@ TEST_CASE("signals arrive in order, each one once") {
     ::raise(SIGUSR1);
     ::raise(SIGTERM);
     ::raise(SIGUSR1);
-    CHECK(watcher.next() == std::optional<int>(SIGUSR1));
-    CHECK(watcher.next() == std::optional<int>(SIGTERM));
-    CHECK(watcher.next() == std::optional<int>(SIGUSR1));
+    CHECK(watcher.next().value_or(0) == SIGUSR1);
+    CHECK(watcher.next().value_or(0) == SIGTERM);
+    CHECK(watcher.next().value_or(0) == SIGUSR1);
     CHECK_FALSE(watcher.next().has_value());
 }
 

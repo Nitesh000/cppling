@@ -47,7 +47,7 @@ TEST_CASE("an assignment that fails changes nothing") {
         Cell::fail_at = nth;
         CHECK_THROWS_AS(target = source, std::runtime_error);
         Cell::fail_at = -1;
-        CHECK_MESSAGE(values(target) == V{1, 2}, "the copy failed at cell " << nth << ", so the old content should still be there");
+        CHECK_MESSAGE((values(target) == V{1, 2}), "the copy failed at cell " << nth << ", so the old content should still be there");
         CHECK(values(source) == V{10, 20, 30, 40});
     }
 }

@@ -1,0 +1,222 @@
+id = "09_polymorphism"
+title = "Polymorphism"
+part = "Core C++"
+summary = 'One call, many behaviours: virtual functions, interfaces, std::variant and type erasure, and how to choose between them.'
+
+[[exercise]]
+id = "virtual_functions"
+dir = "01_virtual_functions"
+title = "Every instrument, one conductor"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["virtual_functions.hpp"]
+concepts = ["inheritance", "virtual", "override"]
+docs = ["https://en.cppreference.com/w/cpp/language/virtual", "https://en.cppreference.com/w/cpp/language/override"]
+hints = [
+  'solo only knows that it has an Instrument. Without help the compiler calls the version of Instrument.',
+  'The base class decides which functions can be replaced. One keyword is missing there, for both functions.',
+  'Write `virtual` in front of `sound` and `loudness` in Instrument, and `override` after the versions in Violin and Drum.',
+]
+
+[[exercise]]
+id = "abstract_interface"
+dir = "02_abstract_interface"
+title = "A promise without a body"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["abstract_interface.hpp"]
+concepts = ["abstract classes", "pure virtual functions", "interfaces", "factory"]
+docs = ["https://en.cppreference.com/w/cpp/language/abstract_class", "https://en.cppreference.com/w/cpp/numeric/constants"]
+hints = [
+  'Pure virtual: `virtual double area() const = 0;`. From then on Circle and Rectangle must have their own area and name.',
+  'Check the sizes in the bodies of the constructors, and throw there.',
+  'make_shape: `if (name == "circle" && sizes.size() == 1) return std::make_unique<Circle>(sizes[0]);`, the same for the rectangle, and throw at the end.',
+  'largest: begin with a nullptr, and take over a shape if there is none yet or if its area is really bigger.',
+]
+
+[[exercise]]
+id = "dispatch_quiz"
+dir = "03_dispatch_quiz"
+title = "Quiz: who answers the call?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["dispatch_quiz.hpp"]
+concepts = ["dynamic dispatch", "virtual calls in constructors", "default arguments"]
+docs = ["https://en.cppreference.com/w/cpp/language/virtual", "https://en.cppreference.com/w/cpp/language/default_arguments"]
+hints = [
+  'Virtual: the real object decides. Not virtual: the type written in the code decides.',
+  '`Cat::voice()` with the class name in front calls exactly this version.',
+  'The compiler fills in a default argument, and it works with the type of the reference.',
+  'Construction goes from the base to the derived class, destruction the other way. While the base part is at work, the object is only a Base.',
+]
+
+[[exercise]]
+id = "virtual_destructor"
+dir = "04_virtual_destructor"
+title = "Bug hunt: the last words get lost"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["virtual_destructor.hpp"]
+concepts = ["virtual destructor", "undefined behaviour"]
+docs = ["https://en.cppreference.com/w/cpp/language/destructor", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-dtor-virtual"]
+hints = [
+  '`std::unique_ptr<Sink>` calls `delete` on a `Sink*`. Which destructor does the compiler choose for that?',
+  'A destructor is a function like the others: the one of the real object is only found if it is virtual.',
+  'Add `virtual ~Sink() = default;` to the interface, and `override` to the destructor of BufferedSink.',
+]
+
+[[exercise]]
+id = "slicing"
+dir = "05_slicing"
+title = "Bug hunt: the manager without a bonus"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["slicing.hpp"]
+concepts = ["object slicing", "clone", "polymorphic containers"]
+docs = ["https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rc-copy-virtual", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-slice"]
+hints = [
+  'Find each place where an Employee is copied: one is a parameter, the other a container.',
+  'badge only reads, so it can take a const reference.',
+  '''The company needs `std::vector<std::unique_ptr<Employee>>`. But hire gets only a `const Employee&` and doesn't know the real type. Who knows it?''',
+  'Give Employee a `virtual std::unique_ptr<Employee> clone() const` that returns `std::make_unique<Employee>(*this)`, and override it in Manager. hire stores `e.clone()`.',
+]
+
+[[exercise]]
+id = "override_final"
+dir = "06_override_final"
+title = "Nearly the same function"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["override_final.hpp"]
+concepts = ["override", "final", "function signatures"]
+docs = ["https://en.cppreference.com/w/cpp/language/override", "https://en.cppreference.com/w/cpp/language/final"]
+hints = [
+  '`override` comes after the `const`: `std::string label() const override { ... }`.',
+  'If the compiler says "marked override, but does not override", compare the line with Pricing word by word: name, parameter types, const.',
+  'There are five differences: two missing const, two wrong parameter types, and one spelling mistake.',
+  '`class Sale final : public Pricing` closes a class. A single function is closed with `label() const final`.',
+]
+
+[[exercise]]
+id = "variant_visit"
+dir = "07_variant_visit"
+title = "One of these, and nothing else"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["variant_visit.hpp"]
+concepts = ["std::variant", "std::visit", "std::holds_alternative"]
+docs = ["https://en.cppreference.com/w/cpp/utility/variant", "https://en.cppreference.com/w/cpp/utility/variant/visit"]
+hints = [
+  'Write `return std::visit(overloaded{ ... }, event);` with one lambda per type, each taking `const KeyPress&`, `const Click&` and so on.',
+  'All lambdas of one visit must return the same type. A plain "quit" is no std::string: write `std::string("quit")`.',
+  'In apply the lambdas need `[&]` to reach the state. Test `running` before the visit.',
+  '''For Resize, set the new size first. Then `std::erase_if(state.clicks, ...)` removes the clicks that aren't inside. A small helper function `inside` serves both events.''',
+]
+
+[[exercise]]
+id = "type_erasure"
+dir = "08_type_erasure"
+title = "Anything that can draw itself"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["type_erasure.hpp"]
+concepts = ["type erasure", "templates", "clone", "value semantics"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://en.cppreference.com/w/cpp/memory/unique_ptr/make_unique"]
+hints = [
+  'Begin inside: Model::draw returns `draw_to_text(object)`, and Model::clone returns a new Model with a copy of `object`.',
+  'The constructor: `self_ = std::make_unique<Model<T>>(std::move(object));`',
+  'Drawable::draw passes the call on: `self_->draw()`.',
+  'The copy functions both use `other.self_->clone()`. After a move `self_` may be empty, so test it before.',
+]
+
+[[exercise]]
+id = "contract_tests"
+dir = "09_contract_tests"
+title = "One test suite, many implementations"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["contract_tests_test.cpp"]
+concepts = ["contract tests", "interfaces", "Liskov substitution"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/tutorial.md", "https://en.cppreference.com/w/cpp/utility/optional"]
+hints = [
+  'Begin with a second test case that makes a LogStore and calls check_store.',
+  'Go through the contract sentence by sentence and write at least one CHECK for each half of a sentence.',
+  'Look at the return value of remove in both cases, and at size after each step: after replacing, after removing, and after removing something that is not there.',
+  'Special cases: set a value to the empty text, and set a key again after it was removed.',
+]
+
+[[exercise.mutant]]
+desc = 'MapStore: set does not replace the value of a key that exists'
+file = "store.hpp"
+old = "data_.insert_or_assign(key, value);"
+new = "data_.emplace(key, value);"
+
+[[exercise.mutant]]
+desc = 'MapStore: remove always claims that the key was there'
+file = "store.hpp"
+old = "return data_.erase(key) > 0;"
+new = "data_.erase(key); return true;"
+
+[[exercise.mutant]]
+desc = 'MapStore: an unknown key gives an empty text and not nullopt'
+file = "store.hpp"
+old = "if (it == data_.end()) return std::nullopt;"
+new = 'if (it == data_.end()) return "";'
+
+[[exercise.mutant]]
+desc = 'LogStore: get finds the oldest entry and not the newest'
+file = "store.hpp"
+old = "for (auto it = log_.rbegin(); it != log_.rend(); ++it)"
+new = "for (auto it = log_.begin(); it != log_.end(); ++it)"
+
+[[exercise.mutant]]
+desc = 'LogStore: replacing a value counts the key a second time'
+file = "store.hpp"
+old = "if (!get(key)) ++size_;"
+new = "++size_;"
+
+[[exercise.mutant]]
+desc = 'LogStore: remove forgets to lower the size'
+file = "store.hpp"
+old = "--size_;"
+new = ";"
+
+[[exercise.mutant]]
+desc = 'LogStore: remove does not report that the key was there'
+file = "store.hpp"
+old = '''        --size_;
+        return true;'''
+new = '''        --size_;
+        return false;'''
+
+[[exercise.mutant]]
+desc = 'LogStore: a key with an empty value counts as missing'
+file = "store.hpp"
+old = "if (it->first == key) return it->second;"
+new = "if (it->first == key) return it->second && it->second->empty() ? std::nullopt : it->second;"
+
+[[exercise]]
+id = "polymorphism_checkpoint"
+dir = "10_polymorphism_checkpoint"
+title = "Checkpoint: the smart home"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["polymorphism_checkpoint.hpp"]
+concepts = ["interfaces", "std::variant", "composite pattern", "std::unique_ptr"]
+docs = ["https://en.cppreference.com/w/cpp/language/virtual", "https://en.cppreference.com/w/cpp/utility/variant/visit", "https://en.cppreference.com/w/cpp/utility/variant/get_if"]
+hints = [
+  'Lamp needs two more members: whether it is on, and the hour. A private function `night()` keeps the rule in one place.',
+  'If a device cares about one kind of event only, `if (const auto* t = std::get_if<Temperature>(&event))` is shorter than a visit.',
+  'Group and Home both have a `std::vector<std::unique_ptr<Device>>`, and most of their functions are a loop over it.',
+  '''Home::add: make a `std::unique_ptr<D>`, keep a reference to the object, move the pointer into the vector, and return the reference.''',
+]

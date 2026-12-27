@@ -10,9 +10,10 @@
 // receiver first moves its own clock forward to that number if it is behind,
 // then counts the arrival as an event of its own.
 //
-//     A:  1 --- 2 (send, carries 2)
-//                \
-//     B:  1 ------ 3 (receive) --- 4
+//     A:  1 --- 2 (sends a message that carries 2)
+//               |
+//               v
+//     B:  1 --- 3 (receives it) --- 4
 //
 // If x caused y, then x has the smaller number. The reverse isn't true: a
 // smaller number doesn't prove anything. For that you need a VECTOR CLOCK:

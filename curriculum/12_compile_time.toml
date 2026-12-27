@@ -1,0 +1,258 @@
+id = "12_compile_time"
+title = "Concepts & compile time"
+part = "Core C++"
+summary = 'Let the compiler do the work: calculate results, check requirements and find mistakes before the program ever runs.'
+
+[[exercise]]
+id = "constexpr_table"
+dir = "01_constexpr_table"
+title = "Work done before the program starts"
+kind = "optimize"
+mode = "test"
+level = 2
+edit = ["constexpr_table.hpp"]
+concepts = ["constexpr", "static_assert", "lookup tables"]
+docs = ["https://en.cppreference.com/w/cpp/language/constexpr", "https://en.cppreference.com/w/cpp/language/static_assert"]
+hints = [
+  'Start with the variable: `inline constexpr ... crc_table = make_crc_table();`. The compiler then tells you what stands in the way.',
+  'The table has 256 entries of type std::uint32_t: `std::array<std::uint32_t, 256>`. An array has no push_back, so write to `table[i]`.',
+  'Both functions need `constexpr` in place of `inline`.',
+  'The test in one line: `static_assert(crc32("123456789") == 0xCBF43926u);`.',
+]
+
+[[exercise]]
+id = "compile_time_quiz"
+dir = "02_compile_time_quiz"
+title = "Quiz: when does it run?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["compile_time_quiz.hpp"]
+concepts = ["constant expressions", "std::is_constant_evaluated", "constinit"]
+docs = ["https://en.cppreference.com/w/cpp/language/constant_expression", "https://en.cppreference.com/w/cpp/types/is_constant_evaluated", "https://en.cppreference.com/w/cpp/language/constinit"]
+hints = [
+  'Part 1: read the paragraph "When does a constexpr function really run at compile time?" again. Each of the five cases is in it.',
+  '1e: it is all or nothing. If one part of the value is unknown, the compiler gives up and leaves the whole calculation to the program.',
+  'Part 2: the compiler refuses when a throw is reached, when something undefined happens, and when memory is left over.',
+  'Part 3: constinit is about the first value only. Afterwards it is a variable like any other.',
+]
+
+[[exercise]]
+id = "concepts"
+dir = "03_concepts"
+title = "Say what you need"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["concepts.hpp"]
+concepts = ["concepts", "requires expressions", "constrained templates"]
+docs = ["https://en.cppreference.com/w/cpp/language/constraints", "https://en.cppreference.com/w/cpp/language/requires", "https://en.cppreference.com/w/cpp/concepts"]
+hints = [
+  'Number needs no braces: combine std::integral, std::floating_point and `!std::same_as<T, bool>` with ||, && and parentheses.',
+  'Shape: `requires(const T& s) { { s.area() } -> std::convertible_to<double>; ... }`. The const in the parameter makes sure that the functions work on const objects.',
+  'NumberList: put the expressions and `typename T::value_type;` into the braces. Behind them add `&& Number<typename T::value_type>`.',
+  'Replace `typename` in the template line by the name of the concept: `template <NumberList T>`. larger needs `template <Shape A, Shape B>`.',
+]
+
+[[exercise]]
+id = "concept_overloads"
+dir = "04_concept_overloads"
+title = "The best match wins"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["concept_overloads.hpp"]
+concepts = ["overloading on concepts", "subsumption", "std::ranges::input_range"]
+docs = ["https://en.cppreference.com/w/cpp/language/constraints", "https://en.cppreference.com/w/cpp/ranges/input_range"]
+hints = [
+  'Lookup consists of two parts, connected with &&: the concept std::ranges::input_range<C>, and a requires expression with two parameters, a container and a value.',
+  'In the braces: `{ container.contains(value) } -> std::convertible_to<bool>;`.',
+  'The second version has the same parameters as the first one, but `template <typename C, typename V> requires Lookup<C, V>` above it.',
+  '''"ambiguous" in an error message means that the compiler can't see which one demands more. Lookup must mention std::ranges::input_range<C> directly.''',
+  'kind_of needs three more functions, for example `std::string kind_of(const std::floating_point auto&) { return "fraction"; }`.',
+]
+
+[[exercise]]
+id = "type_traits"
+dir = "05_type_traits"
+title = "Functions for types"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["type_traits.hpp"]
+concepts = ["type traits", "pattern matching on types", "recursion over a pack"]
+docs = ["https://en.cppreference.com/w/cpp/header/type_traits", "https://en.cppreference.com/w/cpp/language/partial_specialization"]
+hints = [
+  'Same: when does the pattern `Same<T, T>` fit? A specialization with one parameter T is all you need.',
+  'RemoveReference needs two specializations, for T& and for T&&. Bare uses the two others: first remove the reference, then the const.',
+  'ArrayLength: `template <typename T, std::size_t N> struct ArrayLength<T[N]>`. IsAnyOf: a fold expression over `Same<T, List>::value`.',
+  'LargestType: the general template handles one type. Add a specialization `LargestType<First, Second, Rest...>`, which drops the smaller one of the first two and goes on with the rest.',
+  'To choose between two types you need a helper `template <bool Condition, typename Yes, typename No> struct Choose`, with a specialization for false.',
+]
+
+[[exercise]]
+id = "sfinae_to_concepts"
+dir = "06_sfinae_to_concepts"
+title = "Old spells, new words"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["sfinae_to_concepts.hpp"]
+concepts = ["SFINAE", "std::enable_if", "requires clauses"]
+docs = ["https://en.cppreference.com/w/cpp/language/sfinae", "https://en.cppreference.com/w/cpp/types/enable_if"]
+hints = [
+  'Begin with has_size. As a concept it is one line: a requires expression with a `const T&`, and in the braces a call of size().',
+  'Define a concept Arithmetic from std::integral and std::floating_point, connected with ||.',
+  'half: `template <Arithmetic T> T half(T x)`. The second template parameter disappears.',
+  'show: one version for std::integral, one for Arithmetic. If the call is ambiguous, Arithmetic is not built from the concept std::integral, but from a plain bool such as std::is_arithmetic_v.',
+]
+
+[[exercise]]
+id = "colour_literal"
+dir = "07_colour_literal"
+title = "Typing mistakes that don't compile"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["colour_literal.hpp"]
+concepts = ["consteval", "user-defined literals", "parsing at compile time"]
+docs = ["https://en.cppreference.com/w/cpp/language/consteval", "https://en.cppreference.com/w/cpp/language/user_literal"]
+hints = [
+  'Write a constexpr helper that turns one hexadecimal digit into a number from 0 to 15, and throws std::invalid_argument for all other characters.',
+  'Check the length (7 or 4) and the # first. After that, every access to text[...] is safe.',
+  'Two digits make `high * 16 + low`. In the short form, high and low are the same digit.',
+  'The literal only calls parse_colour({text, length}). Write consteval in front of it, and constexpr in front of parse_colour and mix.',
+]
+
+[[exercise]]
+id = "fixed_string"
+dir = "08_fixed_string"
+title = "Text as a template parameter"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["fixed_string.hpp"]
+concepts = ["class types as template parameters", "structural types", "deduction from base classes"]
+docs = ["https://en.cppreference.com/w/cpp/language/template_parameters", "https://en.cppreference.com/w/cpp/language/template_argument_deduction"]
+hints = [
+  'The constructor is a loop over N characters. The text has N - 1 characters, because the last one is the closing zero.',
+  'has: a fold expression with ||, which compares `Fields::name` with `Name.view()`.',
+  'Write a static helper `template <FixedString Name, typename T> static constexpr Field<Name, T>& pick(Field<Name, T>& field) { return field; }`, and the same with const.',
+  'get: `template <FixedString Name> requires(has<Name>()) constexpr auto& get() { return pick<Name>(*this).value; }`. The const version returns `const auto&`.',
+  'names: fold with the comma operator. Before each name add ", ", unless the text is still empty.',
+]
+
+[[exercise]]
+id = "crtp"
+dir = "09_crtp"
+title = "A base class that knows its children"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["crtp.hpp"]
+concepts = ["CRTP", "static polymorphism", "static members of templates"]
+docs = ["https://en.cppreference.com/w/cpp/language/crtp", "https://en.cppreference.com/w/cpp/language/member_functions"]
+hints = [
+  'Two lines change the structure: `template <typename Derived> class Sensor`, and `class Thermometer : public Sensor<Thermometer>`.',
+  'Remove the two pure virtual functions, the word virtual at the destructor, and every override.',
+  'In report, get hold of the real object: `const auto& self = static_cast<const Derived&>(*this);`. Then call self.raw() and self.unit().',
+  'The counters need no work: each Sensor<X> is a class of its own, with its own static variable.',
+]
+
+[[exercise]]
+id = "concept_tests"
+dir = "10_concept_tests"
+title = "Test what must not compile"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["concept_tests_test.cpp"]
+concepts = ["testing constraints", "negative tests", "std::hash specialization"]
+docs = ["https://en.cppreference.com/w/cpp/language/constraints", "https://en.cppreference.com/w/cpp/utility/hash"]
+hints = [
+  'Every && in constraints.hpp connects two rules. You need a type for each rule that breaks this one and obeys the others.',
+  'Key: a struct with a std::hash but without ==, a struct with == but without a hash, a struct whose hash returns a std::string, and a pointer.',
+  'Filter: function pointers are handy. `bool (*)(const int&)` is accepted. What about one that returns int, or one that takes a std::string?',
+  'A filter that takes `int&` wants to change the value. That must be refused, because it is called with a const T&.',
+  '''Packet: try std::string and const int. And don't forget a type that has to be accepted.''',
+]
+
+[[exercise.mutant]]
+desc = 'keys no longer need the operator =='
+file = "constraints.hpp"
+old = "concept Key = std::equality_comparable<T>"
+new = "concept Key = true"
+
+[[exercise.mutant]]
+desc = 'keys no longer need a hash'
+file = "constraints.hpp"
+old = "&& requires(const T& key) { { std::hash<T>{}(key) } -> std::convertible_to<std::size_t>; }"
+new = ""
+
+[[exercise.mutant]]
+desc = 'the hash of a key may have any type'
+file = "constraints.hpp"
+old = "{ std::hash<T>{}(key) } -> std::convertible_to<std::size_t>;"
+new = "std::hash<T>{}(key);"
+
+[[exercise.mutant]]
+desc = 'pointers are accepted as keys'
+file = "constraints.hpp"
+old = "&& !std::is_pointer_v<T>;"
+new = ";"
+
+[[exercise.mutant]]
+desc = 'a filter may return anything that converts to bool'
+file = "constraints.hpp"
+old = "std::same_as<std::invoke_result_t<F, const T&>, bool>"
+new = "std::convertible_to<std::invoke_result_t<F, const T&>, bool>"
+
+[[exercise.mutant]]
+desc = 'a filter may change the values'
+file = "constraints.hpp"
+old = '''concept Filter = std::invocable<F, const T&>
+    && std::same_as<std::invoke_result_t<F, const T&>, bool>;'''
+new = '''concept Filter = std::invocable<F, T&>
+    && std::same_as<std::invoke_result_t<F, T&>, bool>;'''
+
+[[exercise.mutant]]
+desc = 'filters are always refused'
+file = "constraints.hpp"
+old = "std::same_as<std::invoke_result_t<F, const T&>, bool>"
+new = "std::same_as<std::invoke_result_t<F, const T&>, void>"
+
+[[exercise.mutant]]
+desc = 'types with complicated copies are accepted as packets'
+file = "constraints.hpp"
+old = "concept Packet = std::is_trivially_copyable_v<T>"
+new = "concept Packet = true"
+
+[[exercise.mutant]]
+desc = 'const types are accepted as packets'
+file = "constraints.hpp"
+old = "&& !std::is_const_v<T>;"
+new = ";"
+
+[[exercise.mutant]]
+desc = 'only numbers are accepted as packets'
+file = "constraints.hpp"
+old = "&& std::is_object_v<T>"
+new = "&& std::is_arithmetic_v<T>"
+
+[[exercise]]
+id = "units"
+dir = "11_units"
+title = "Checkpoint: units that can't be mixed up"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["units.hpp"]
+concepts = ["dimensional analysis in types", "user-defined literals", "concepts", "constexpr"]
+docs = ["https://en.cppreference.com/w/cpp/language/user_literal", "https://en.cppreference.com/w/cpp/language/default_comparisons"]
+hints = [
+  '''Write the operators for the same unit as friends in the class: `friend constexpr Quantity operator+(Quantity a, Quantity b)`. Other units don't fit, so they are refused by themselves.''',
+  'All comparisons in one line: `friend constexpr auto operator<=>(Quantity, Quantity) = default;` (needs <compare>).',
+  'Multiplication needs six numbers: `template <int M1, int S1, int K1, int M2, int S2, int K2>`. The result is a `Quantity<M1 + M2, S1 + S2, K1 + K2>`.',
+  'AnyQuantity: a variable template is_quantity that is false, with a specialization for Quantity<M, S, K>. Remove const and reference first, with std::remove_cvref_t<T>.',
+  'root: `requires(M % 2 == 0 && S % 2 == 0 && K % 2 == 0)`, and the result has half of each exponent.',
+]

@@ -53,17 +53,16 @@ constexpr std::uint32_t mask(Field f) {
 }
 
 template <class Register>
-std::uint32_t read_field(const Register& reg, Field f) {
-    (void)reg, (void)f;
+std::uint32_t read_field([[maybe_unused]] const Register& reg, [[maybe_unused]] Field f) {
     return 0;  // TODO
 }
 
 template <class Register>
-void write_field(Register& reg, Field f, std::uint32_t value) {
-    (void)reg, (void)f, (void)value;  // TODO
+void write_field([[maybe_unused]] Register& reg, [[maybe_unused]] Field f, [[maybe_unused]] std::uint32_t value) {
+    // TODO
 }
 
 template <class Register>
-void clear_flags(Register& status, std::uint32_t flags) {
-    (void)status, (void)flags;  // TODO
+void clear_flags([[maybe_unused]] Register& status, [[maybe_unused]] std::uint32_t flags) {
+    // TODO
 }

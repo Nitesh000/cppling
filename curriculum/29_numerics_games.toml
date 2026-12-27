@@ -1,0 +1,257 @@
+id = "29_numerics_games"
+title = "Numerics, graphics & games"
+part = "Deep C++"
+summary = 'What floating point numbers really do, and what games and simulations build on them: collisions, entities, fair dice, automatic derivatives, and your own ray tracer.'
+
+[[exercise]]
+id = "float_quiz"
+dir = "01_float_quiz"
+title = "Quiz: numbers with holes"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["float_quiz.hpp"]
+concepts = ["floating point", "rounding", "NaN", "precision"]
+docs = ["https://en.cppreference.com/w/cpp/types/numeric_limits", "https://en.cppreference.com/w/cpp/numeric/math/nextafter"]
+hints = [
+  'Which fractions end in base 2? 1/2, 1/4, 1/8 and sums of these. 1/10 goes on for ever: 0.000110011001100...',
+  'A float has 24 digits in base 2, counting the first 1. 2^24 + 1 would need 25.',
+  'Question 4: between 2^19 and 2^20 there are 2^23 steps for 2^19 whole numbers. How many steps is that for each of them?',
+]
+
+[[exercise]]
+id = "stable_numbers"
+dir = "02_stable_numbers"
+title = "Bug hunt: correct formulas, wrong results"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["stable_numbers.hpp"]
+concepts = ["cancellation", "Kahan summation", "Welford's algorithm", "relative error"]
+docs = ["https://en.wikipedia.org/wiki/Kahan_summation_algorithm", "https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance"]
+hints = [
+  'sum: after `next = total + x` you can find out what was rounded away. If total is the bigger one, `(total - next) + x` is exactly the lost part. Collect these parts in a second variable.',
+  'variance: calculate the mean first, or update it with each value. Then only square distances from the mean, which are small.',
+  'solve_quadratic: if b is negative, -b + root adds two positive numbers, which is safe. If b is positive, take -b - root. The other solution comes from x1 * x2 = c.',
+  'nearly_equal: compare the difference with `1e-9 * (the bigger absolute value)`. For numbers around 0 allow a very small absolute difference as well, for example 1e-12.',
+]
+
+[[exercise]]
+id = "matrix_cache_order"
+dir = "03_matrix_cache_order"
+title = "The same work, eight times faster"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["matrix_cache_order.hpp"]
+concepts = ["matrix multiplication", "cache lines", "loop order", "row-major"]
+docs = ["https://en.wikipedia.org/wiki/Loop_interchange", "https://en.wikipedia.org/wiki/Matrix_multiplication_algorithm"]
+hints = [
+  'Look at the innermost loop, where k changes. Which of c(i,j), a(i,k) and b(k,j) stay, which move along a row, and which move down a column?',
+  'The three loops may be nested in any order: the sums stay the same. Which variable should change fastest, so that nothing moves down a column?',
+  'With j as the innermost loop, c(i,j) and b(k,j) both move along a row, and a(i,k) stands still.',
+]
+
+[[exercise]]
+id = "ray_sphere"
+dir = "04_ray_sphere"
+title = "Where does the ray hit?"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["ray_sphere.hpp"]
+concepts = ["vectors", "dot product", "reflection", "ray casting"]
+docs = ["https://raytracing.github.io/books/RayTracingInOneWeekend.html", "https://en.cppreference.com/w/cpp/utility/optional"]
+hints = [
+  'cross: the x of the result uses only y and z of the inputs. Then move the letters on: x to y, y to z, z to x.',
+  'reflect: `dot(v, normal) * normal` is the part of v that goes straight into the wall. What happens if you subtract it once? And twice?',
+  'hit_sphere: try the smaller t, with the minus, first. If it is not above min_t, try the bigger one. If that is not above min_t either, nothing is hit.',
+  'The normal is (point - centre) / radius. That already has length 1.',
+]
+
+[[exercise]]
+id = "fixed_timestep"
+dir = "05_fixed_timestep"
+title = "The jump that depends on your computer"
+kind = "fix"
+mode = "test"
+level = 3
+edit = ["fixed_timestep.hpp"]
+concepts = ["game loop", "fixed time step", "std::chrono", "interpolation"]
+docs = ["https://gafferongames.com/post/fix_your_timestep/", "https://gameprogrammingpatterns.com/game-loop.html"]
+hints = [
+  'You need one more member: the time that is saved up. Each frame adds to it, each step takes step_time_ away.',
+  'A loop with two conditions: enough time saved, and fewer than max_steps_ steps in this frame.',
+  'If there is still at least one whole step saved after the loop, set the saved time to zero.',
+  'blend is the saved time divided by the length of a step. Divide as double: dividing two durations gives a whole number.',
+]
+
+[[exercise]]
+id = "aabb_tests"
+dir = "06_aabb_tests"
+title = "Tests for things that bump"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["aabb_test.cpp"]
+concepts = ["bounding boxes", "boundary tests", "property tests"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md", "https://en.wikipedia.org/wiki/Bounding_volume"]
+hints = [
+  'Choose one box with different numbers everywhere, for example Box{10, 20, 30, 10}, and write down its four edges. Use it in all tests.',
+  'contains: one point exactly on each of the four edges. Two belong to the box, two do not.',
+  'overlaps: for each side one box that only touches and one that is a little deeper. That is 8 checks.',
+  'push_out: for each direction a small box that is only 1 deep there. Compare with a Vec2: `CHECK(push_out(a, b) == Vec2{-1, 0});`. Then a box at a corner, equally deep in x and y.',
+]
+
+[[exercise.mutant]]
+desc = 'a point on the left edge is not inside'
+file = "aabb.hpp"
+old = "p.x >= b.left"
+new = "p.x > b.left"
+
+[[exercise.mutant]]
+desc = 'a point on the bottom edge is inside'
+file = "aabb.hpp"
+old = "p.y < b.bottom()"
+new = "p.y <= b.bottom()"
+
+[[exercise.mutant]]
+desc = 'the top edge is not checked at all'
+file = "aabb.hpp"
+old = "p.y >= b.top && "
+new = ""
+
+[[exercise.mutant]]
+desc = 'the box is as wide as it should be high'
+file = "aabb.hpp"
+old = "return left + width;"
+new = "return left + height;"
+
+[[exercise.mutant]]
+desc = 'standing on the floor counts as being inside it'
+file = "aabb.hpp"
+old = "b.top < a.bottom()"
+new = "b.top <= a.bottom()"
+
+[[exercise.mutant]]
+desc = 'touching a wall from its right side counts as an overlap'
+file = "aabb.hpp"
+old = "a.left < b.right()"
+new = "a.left <= b.right()"
+
+[[exercise.mutant]]
+desc = 'boxes only need to overlap on one axis'
+file = "aabb.hpp"
+old = "b.left < a.right() && a.top < b.bottom()"
+new = "b.left < a.right() || a.top < b.bottom()"
+
+[[exercise.mutant]]
+desc = 'the box is pushed to the left, never to the right'
+file = "aabb.hpp"
+old = "-to_left < to_right ? to_left : to_right"
+new = "to_left"
+
+[[exercise.mutant]]
+desc = 'the box is pushed to the far side in y'
+file = "aabb.hpp"
+old = "-to_top < to_bottom ? to_top : to_bottom"
+new = "-to_top < to_bottom ? to_bottom : to_top"
+
+[[exercise.mutant]]
+desc = 'on a tie the box moves along y'
+file = "aabb.hpp"
+old = "std::abs(x) <= std::abs(y)"
+new = "std::abs(x) < std::abs(y)"
+
+[[exercise.mutant]]
+desc = 'boxes that are apart are pushed too'
+file = "aabb.hpp"
+old = "if (!overlaps(a, b)) return std::nullopt;"
+new = ""
+
+[[exercise]]
+id = "spatial_hash"
+dir = "07_spatial_hash"
+title = "Only ask your neighbours"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["spatial_hash.hpp"]
+concepts = ["spatial hashing", "broad phase", "custom hash", "std::floor"]
+docs = ["https://en.cppreference.com/w/cpp/container/unordered_map", "https://en.cppreference.com/w/cpp/utility/hash", "https://gameprogrammingpatterns.com/spatial-partition.html"]
+hints = [
+  'The size of a cell: two circles can only touch if their centres are at most r1 + r2 apart. What is the biggest value this can have?',
+  'The cell of a circle is floor(x / size), floor(y / size). A cast to int is not the same for negative numbers.',
+  'std::unordered_map<Cell, std::vector<std::size_t>, CellHash>. Cell needs `operator==`, and CellHash an `operator()` that mixes x and y into a std::size_t.',
+  'Go through the circles once. First compare the circle with everybody in the 9 cells, then add it to its own cell. So each pair is found once, and the smaller index is always the other one. Sort at the end.',
+]
+
+[[exercise]]
+id = "tiny_ecs"
+dir = "08_tiny_ecs"
+title = "Entities, components, systems"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["tiny_ecs.hpp"]
+concepts = ["entity component system", "sparse set", "generation counter", "data-oriented design"]
+docs = ["https://en.wikipedia.org/wiki/Entity_component_system", "https://en.cppreference.com/w/cpp/language/fold", "https://github.com/skypjack/entt"]
+hints = [
+  'Begin with SparseSet::get: if the entity is outside of sparse_, or its entry is `none`, return nullptr. Otherwise the entry is the place in data_.',
+  'remove: the last element moves into the hole, and its owner too. Then `sparse_[owners_[hole]] = hole`. Clear the entry of the removed entity at the very end, and take care when the hole IS the last place.',
+  'generations_[index] is the generation that is alive now. destroy adds 1 to it and puts the index on the free_ list. alive compares.',
+  'each: go through owners() and data() of the first type. For the others, `set_of<Rest>().get(index)...` gives a pack of pointers. Pass it to a small lambda `[&](auto*... rest)`, and call f only if `(rest && ...)`.',
+]
+
+[[exercise]]
+id = "autodiff"
+dir = "09_autodiff"
+title = "The computer does your calculus"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["autodiff.hpp"]
+concepts = ["dual numbers", "automatic differentiation", "operator overloading", "Newton's method"]
+docs = ["https://en.wikipedia.org/wiki/Automatic_differentiation", "https://en.cppreference.com/w/cpp/language/operators"]
+hints = [
+  'Take the rules from the comment and replace u by a.value, and the slope of u by a.slope. For the product: `a.slope * b.value + a.value * b.slope`.',
+  'cos(u) has the slope -sin(u) * slope of u. sqrt(u) has the slope of u divided by (2 * sqrt(u)).',
+  'derivative: call f with a Dual whose slope is 1, and return the slope of the result.',
+  'find_zero: one call `const Dual y = f(Dual{x, 1});` has both numbers you need. The step is y.value / y.slope.',
+]
+
+[[exercise]]
+id = "loaded_dice"
+dir = "10_loaded_dice"
+title = "Bug hunt: the unfair casino"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["loaded_dice.hpp"]
+concepts = ["random numbers", "modulo bias", "Fisher-Yates shuffle", "seeds"]
+docs = ["https://en.cppreference.com/w/cpp/numeric/random", "https://en.wikipedia.org/wiki/Fisher%E2%80%93Yates_shuffle", "https://www.pcg-random.org/"]
+hints = [
+  'below: imagine a generator that only gives 0 to 7, and n = 6. Which results of % 6 come up twice?',
+  'Throw some numbers away, so that the rest can be divided evenly by n, and ask the generator again. `(0u - n) % n` tells how many are too many.',
+  'unit: a float can only hold 24 bits. Take only 24 of the 32 (`rng() >> 8`) and divide by 2^24.',
+  'shuffle: there are n^n ways through this loop, but n! orders. Give the last place to a random element, then the place before it to one of the remaining ones, and so on.',
+  'pick_weighted: with the weights 1 and 3 there are the tickets 0, 1, 2, 3. Which of them belong to the first? Try a weight of 0 too.',
+]
+
+[[exercise]]
+id = "ray_tracer"
+dir = "11_ray_tracer"
+title = "Checkpoint: paint with light"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["ray_tracer.cpp"]
+concepts = ["ray tracing", "shading", "recursion", "PPM"]
+docs = ["https://raytracing.github.io/books/RayTracingInOneWeekend.html", "https://netpbm.sourceforge.net/doc/ppm.html", "https://en.cppreference.com/w/cpp/utility/format/format"]
+hints = [
+  'Part 1: std::clamp first, then multiply by 255, then std::lround.',
+  'Part 2: a pixel is 2.0 / height wide and high. The centre of pixel x is at x + 0.5, and the middle of the image at width / 2.0. For y the sign is turned round.',
+  'Part 3: this is hit_sphere from earlier in a loop. Keep the best hit so far. Loop with `const Sphere&`, or the pointer in Hit will dangle.',
+  'Part 4: the shadow is one more call of closest_hit, with a ray from the hit point in the direction to_light.',
+  'Part 4, mirrors: trace calls itself with Ray{point, reflect(direction, normal)} and bounces - 1.',
+]

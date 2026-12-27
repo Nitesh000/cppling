@@ -1,0 +1,171 @@
+id = "19_atomics_lock_free"
+title = "Atomics & lock-free"
+part = "Advanced C++"
+summary = 'Below the mutex: atomic operations, what threads really see of each other, and data structures without locks. Hard, beautiful, and best used in small doses.'
+
+[[exercise]]
+id = "atomic_counters"
+dir = "01_atomic_counters"
+title = "Counting without a queue at the door"
+kind = "fix"
+mode = "test"
+level = 3
+sanitize = "thread"
+timeout = 20
+edit = ["atomic_counters.hpp"]
+concepts = ["std::atomic", "fetch_add", "check-then-act"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/atomic", "https://en.cppreference.com/w/cpp/atomic/atomic/fetch_add"]
+hints = [
+  'Make the three members std::atomic<int> and std::atomic<long>. That satisfies ThreadSanitizer, but two functions are still wrong.',
+  'next_ticket changes the counter and then reads it. Those are two steps, and others can count in between. Use the value that the first operation returns.',
+  'fetch_add and fetch_sub return the value from before. In finish(), the last one is the thread that saw a 1.',
+]
+
+[[exercise]]
+id = "memory_order_quiz"
+dir = "02_memory_order_quiz"
+title = "Quiz: what the other thread sees"
+kind = "predict"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["memory_order_quiz.hpp"]
+concepts = ["memory order", "release and acquire", "sequential consistency"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'Questions 1 to 3: for the guarantee you need both halves, a release store and an acquire load that sees its value.',
+  'Questions 4 to 6: each thread stores first and loads another variable afterwards. Which of the orders forbids those two to swap?',
+  'Question 6: write the four operations in one common line, in any order that respects both threads. Which load is last, and what has happened before it?',
+  'Question 8: when compare_exchange fails, it writes the current value into its first argument.',
+]
+
+[[exercise]]
+id = "publish_safely"
+dir = "03_publish_safely"
+title = "Bug hunt: the parcel arrives before its content"
+kind = "debug"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["publish_safely.hpp"]
+concepts = ["release and acquire", "synchronizes-with", "reference counting"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'Announcement: the store is the sender, the load is the receiver. One of them needs release, the other acquire.',
+  'Shared: somebody who leaves hands over "I am finished with the content". The last one receives this from all the others. But nobody knows beforehand whether they are the last.',
+  'fetch_sub is a load and a store in one, and here it needs both roles: std::memory_order_acq_rel. add_user hands over nothing and can stay as it is.',
+]
+
+[[exercise]]
+id = "cas_loop"
+dir = "04_cas_loop"
+title = "Try, and try again"
+kind = "fix"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["cas_loop.hpp"]
+concepts = ["compare_exchange_weak", "CAS loop", "lock-free"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange"]
+hints = [
+  'update: load once, then loop until compare_exchange_weak(old, f(old)) succeeds. After a failure, `old` holds the current value.',
+  'raise_to: the loop has two reasons to end. Either our exchange succeeded, or the value is high enough already.',
+  'take_tickets: while there are enough tickets, try to exchange `now` for `now - wanted`, and return true if that works. If the loop ends, there were too few.',
+]
+
+[[exercise]]
+id = "spinlock"
+dir = "05_spinlock"
+title = "Are we there yet?"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["spinlock.hpp"]
+concepts = ["std::atomic_flag", "test_and_set", "acquire and release"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/atomic_flag", "https://en.cppreference.com/w/cpp/named_req/Lockable"]
+hints = [
+  'try_lock is one line: we have the lock if test_and_set says that the flag was clear before.',
+  'lock: try test_and_set. As long as it fails, loop with test() until the flag looks clear, then try again.',
+  'Locking receives what the last owner wrote: acquire. Unlocking hands over: release. The peeking with test() can be relaxed.',
+]
+
+[[exercise]]
+id = "spsc_queue"
+dir = "06_spsc_queue"
+title = "One in, one out"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+timeout = 20
+edit = ["spsc_queue.hpp"]
+concepts = ["ring buffer", "single producer, single consumer", "release and acquire"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'Full: tail - head == capacity. Empty: tail == head. Both positions only grow, and the slot is position % capacity.',
+  'try_push: load both positions, return false if full, move the value into the slot, and then store tail + 1. In this order.',
+  'try_pop: load both, return nothing if empty, move the value out of the slot, and then store head + 1.',
+  'Load your own position relaxed and the other one with acquire. Store your own with release.',
+]
+
+[[exercise]]
+id = "aba_stack"
+dir = "07_aba_stack"
+title = "Bug hunt: it looks the same, but it isn't"
+kind = "debug"
+mode = "test"
+level = 5
+sanitize = "thread"
+timeout = 20
+edit = ["aba_stack.hpp"]
+concepts = ["ABA problem", "tagged index", "Treiber stack"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange", "https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'Make head_ a std::atomic<std::uint64_t>. The lower 32 bits are the index, the upper 32 bits are the version.',
+  'Write two small helper functions: one that takes the index out of a head, and one that builds a new head from the old one (version + 1) and an index.',
+  'Both push and pop then compare and exchange the whole 64 bits. "Empty" depends on the index only, not on the version.',
+  'next_ stays as it is and holds only indexes. After a successful CAS in pop, `head` still has the old value, and its index is the result.',
+]
+
+[[exercise]]
+id = "seqlock"
+dir = "08_seqlock"
+title = "Read first, ask later"
+kind = "complete"
+mode = "test"
+level = 5
+sanitize = "thread"
+timeout = 20
+edit = ["seqlock.hpp"]
+concepts = ["seqlock", "optimistic reading", "memory order"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'The data are three members of type std::atomic<long>, one for each field of a Quote.',
+  'store: read the sequence s, store s + 1, store the three fields, store s + 2.',
+  'try_load: read the sequence. Odd: give up. Read the three fields into a Quote. Read the sequence again. Different: give up.',
+  'Orders in store: s + 1 relaxed, the fields and s + 2 release. In try_load: the first look and the fields acquire, the second look relaxed.',
+]
+
+[[exercise]]
+id = "checkpoint_mpmc"
+dir = "09_checkpoint_mpmc"
+title = "Checkpoint: a queue for everybody"
+kind = "project"
+mode = "test"
+level = 5
+sanitize = "thread"
+timeout = 20
+edit = ["checkpoint_mpmc.hpp"]
+concepts = ["MPMC queue", "sequence numbers", "CAS loop", "release and acquire"]
+docs = ["https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange", "https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  'At the beginning, slot i is free for the push at position i. So the constructor sets its sequence to i.',
+  'try_push is a loop: compute the slot for the position, load its sequence with acquire, and compare it with the position. Three cases, as described in the task.',
+  'try_pop at position p: p + 1 means filled, go for it with a CAS on pop_position_. Smaller means empty. Larger means that another consumer was faster. After moving the value out, set the sequence to p + capacity.',
+  'The sequence is the announcement, so load it with acquire and store it with release. The CAS on the positions only distributes numbers and can be relaxed.',
+  'accepted() can be read from push_position_. For refused() you need one more atomic counter.',
+]

@@ -35,7 +35,8 @@ struct Person {
     }
     // The next line for this person, "(nothing)" or "(closed)".
     std::string line(int limit_ms = 2000) {
-        auto end = Clock::now() + std::chrono::milliseconds(limit_ms);
+        static bool patient = true;  // after the first failure, don't make the learner wait
+        auto end = Clock::now() + std::chrono::milliseconds(patient ? limit_ms : 50);
         while (true) {
             pull();
             if (auto at = received.find('\n'); at != std::string::npos) {
@@ -44,7 +45,10 @@ struct Person {
                 return l;
             }
             if (closed) return "(closed)";
-            if (Clock::now() > end) return "(nothing)";
+            if (Clock::now() > end) {
+                if (limit_ms > 1000) patient = false;
+                return "(nothing)";
+            }
             server.run_once(2);
         }
     }
@@ -198,8 +202,8 @@ TEST_CASE("rule 7: somebody who never reads doesn't stop the others") {
     auto end = Clock::now() + std::chrono::seconds(6);
     for (int i = 0; i < 60'000 && !left && Clock::now() < end; ++i) {
         ada.say(text);
-        if (i % 20 != 0) continue;
         s.run_once(0);
+        if (i % 20 != 0) continue;
         bob.pull();
         bob.received.clear();
         ada.pull();

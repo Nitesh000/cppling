@@ -81,11 +81,12 @@ main>section:not(.hero,.map,.head,.band,.last){padding-block:clamp(3rem,7vw,5.5r
 .comb a:hover use{fill:#fff}
 .l1{fill:var(--l1);background:var(--l1)}.l2{fill:var(--l2);background:var(--l2)}.l3{fill:var(--l3);background:var(--l3)}
 .l4{fill:var(--l4);background:var(--l4)}.l5{fill:var(--l5);background:var(--l5)}.pj{fill:var(--pj);background:var(--pj)}
-.comb-labels{display:flex;margin-top:.9rem;font-size:.9rem;line-height:1.25}
-.comb-labels li{border-top:2px solid #5795d0;padding:.5rem .4rem 0 0;margin-right:3px}
-.comb-labels .low{white-space:nowrap;padding-top:1.9rem}
-.comb-labels a{text-decoration:none}.comb-labels a:hover{text-decoration:underline}
-@media(max-width:62rem){.comb-labels{display:none}}
+.comb-axis{display:flex;gap:3px;margin-top:.9rem}
+.comb-axis i{border-top:3px solid #5795d0;font:400 .85rem/1.8 var(--mono);color:#a9cdee;overflow:hidden}
+@media(max-width:47.990rem){.comb-axis i{font-size:0}}
+.comb-legend{display:flex;flex-wrap:wrap;gap:.2rem 2rem;margin-top:.9rem}
+.comb-legend a{display:block;padding:.3rem 0;text-decoration:none}.comb-legend a:hover{text-decoration:underline}
+.comb-legend span{font:400 .9rem var(--mono);color:#a9cdee;margin-right:.6em}
 
 .facts{display:grid;gap:2.25rem 3.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
 .facts h2{font-size:1.4rem;margin-bottom:.6rem}
@@ -150,6 +151,9 @@ a.kind:hover{text-decoration:underline}
 .concepts li{display:inline}.concepts li+li::before{content:" · "}
 .intro{margin-top:1.1rem}.intro>*+*,.intro li+li{margin-top:.85rem}.intro li+li{margin-top:.4rem}
 .intro pre{background:var(--soft);border-radius:8px;padding:.9rem 1.1rem;font-size:.9rem;line-height:1.55}
+.intro li>*+*,.intro li>:first-child:is(p,pre){margin-top:.4rem}.intro li>pre{margin-block:.5rem}
+.intro dl{display:grid;gap:.15rem 1.25rem;margin-top:.85rem}.intro dt{font:700 .92rem/1.75 var(--mono)}.intro dd{margin:0 0 .45rem}
+@media(min-width:48rem){.intro dl{grid-template-columns:minmax(0,max-content) minmax(0,1fr)}.intro dt{max-width:15rem}}
 .intro ul{list-style:disc;padding-left:1.3rem}.intro ol{list-style:decimal;padding-left:1.5rem}
 .task strong{color:var(--mark)}
 .do{display:flex;flex-wrap:wrap;gap:.6rem 1.5rem;align-items:center;margin-top:1.4rem;font-size:.97rem}

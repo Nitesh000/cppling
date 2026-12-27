@@ -1,0 +1,158 @@
+id = "18_coroutines"
+title = "Coroutines"
+part = "Advanced C++"
+summary = 'Functions that stop in the middle and go on later. You look inside the machine, build generators, tasks and an event loop, and learn which bugs wait there.'
+
+[[exercise]]
+id = "coroutine_quiz"
+dir = "01_coroutine_quiz"
+title = "Quiz: stop and go"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["coroutine_quiz.hpp"]
+concepts = ["co_await", "coroutine frame", "suspension points", "awaiter"]
+docs = ["https://en.cppreference.com/w/cpp/language/coroutines"]
+hints = [
+  'In walk.hpp, initial_suspend returns std::suspend_always. So calling the function creates the coroutine and stops at once, before the first line.',
+  'Go through the code with a finger on the caller and one on the coroutine. At each real stop, switch to the caller. At each resume(), switch back.',
+  'Question 3: local variables live in the frame, and destroy() destroys them like the end of a scope would. Question 4: only variables that were created already.',
+  'Question 5: await_suspend is only called if await_ready returned false. await_resume is always called, but after the stop if there was one.',
+]
+
+[[exercise]]
+id = "use_generator"
+dir = "02_use_generator"
+title = "One at a time, please"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["use_generator.hpp"]
+concepts = ["co_yield", "lazy sequences", "recursive generators"]
+docs = ["https://en.cppreference.com/w/cpp/language/coroutines", "https://en.cppreference.com/w/cpp/coroutine/generator"]
+hints = [
+  'fibonacci: keep the current and the next number in two variables, and co_yield the current one in an endless loop.',
+  'filter: a range-for over the source with an if and a co_yield inside.',
+  'take: the range-for asks for the next number at the end of each round. So count down after co_yield and leave with co_return before that happens. And n could be 0.',
+  'in_order: for the left part, call in_order recursively and co_yield each of its values. Then the value itself, then the right part. An empty tree ends at once.',
+]
+
+[[exercise]]
+id = "build_generator"
+dir = "03_build_generator"
+title = "Inside the machine"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["build_generator.hpp"]
+concepts = ["promise_type", "std::coroutine_handle", "frame ownership"]
+docs = ["https://en.cppreference.com/w/cpp/coroutine/coroutine_handle", "https://en.cppreference.com/w/cpp/language/coroutines"]
+hints = [
+  'The promise needs two members: a std::optional<T> for the value and a std::exception_ptr for an exception. Generator needs one: the handle.',
+  'get_return_object: `return Generator(std::coroutine_handle<promise_type>::from_promise(*this));`. initial_suspend, final_suspend and yield_value all return std::suspend_always.',
+  'next(): if there is no handle or it is done(), return nothing. Otherwise clear the old value, resume(), rethrow an exception if there is one, and return the value by moving it out.',
+  'Ownership as in your own unique_ptr: destroy() in the destructor if the handle is not empty, std::exchange(other.handle_, {}) in the move constructor.',
+]
+
+[[exercise]]
+id = "awaitable_event"
+dir = "04_awaitable_event"
+title = "Wake me when it happens"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["awaitable_event.hpp"]
+concepts = ["await_ready", "await_suspend", "await_resume", "callbacks to co_await"]
+docs = ["https://en.cppreference.com/w/cpp/language/coroutines", "https://en.cppreference.com/w/cpp/coroutine/coroutine_handle"]
+hints = [
+  'Event has a bool and a std::vector of handles. Its awaiter holds a reference to the event: ready if the bool is true, and await_suspend stores the handle.',
+  'set() resumes the handles. A resumed coroutine may use the event again, so move the vector into a local variable before the loop.',
+  'SensorAwaiter needs a member for the value. The callback stores the value there and resumes the handle. await_resume returns it.',
+  'The callback may be called inside sensor.request() already. That is fine, as long as await_suspend does nothing after it.',
+]
+
+[[exercise]]
+id = "lazy_task"
+dir = "05_lazy_task"
+title = "Coroutines that call coroutines"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["lazy_task.hpp"]
+concepts = ["Task<T>", "continuation", "final_suspend", "exceptions"]
+docs = ["https://en.cppreference.com/w/cpp/language/coroutines", "https://en.cppreference.com/w/cpp/coroutine/noop_coroutine"]
+hints = [
+  'Start from your generator: the same handle, the same move operations, the same exception_ptr. return_value stores the result in an optional.',
+  'The promise gets one more member: `std::coroutine_handle<> continuation`. await_suspend of the task stores the waiting coroutine there, and then starts the task.',
+  'final_suspend returns your own FinalAwaiter. It is never ready. Its await_suspend(std::coroutine_handle<promise_type> h) finds the continuation in h.promise(). All its functions are noexcept.',
+  'await_suspend may return the handle that shall run next. For the task that is handle_, for the FinalAwaiter it is the continuation, or std::noop_coroutine() if there is none.',
+]
+
+[[exercise]]
+id = "symmetric_transfer"
+dir = "06_symmetric_transfer"
+title = "Bug hunt: the tower of resumes"
+kind = "debug"
+mode = "test"
+level = 4
+optimize = true
+edit = ["symmetric_transfer.hpp"]
+concepts = ["symmetric transfer", "std::noop_coroutine", "stack overflow"]
+docs = ["https://en.cppreference.com/w/cpp/coroutine/noop_coroutine", "https://en.cppreference.com/w/cpp/language/coroutines"]
+hints = [
+  'Search for resume(). There are three calls. The one in start() is called by normal code and is fine.',
+  'The other two are inside an await_suspend. Change its return type to std::coroutine_handle<> and return the handle instead of resuming it.',
+  'If there is no continuation, the FinalAwaiter still has to return something: std::noop_coroutine().',
+]
+
+[[exercise]]
+id = "virtual_event_loop"
+dir = "07_virtual_event_loop"
+title = "One thread, many things"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["virtual_event_loop.hpp"]
+concepts = ["event loop", "timers", "simulated time"]
+docs = ["https://en.cppreference.com/w/cpp/container/multimap", "https://en.cppreference.com/w/cpp/coroutine/coroutine_handle"]
+hints = [
+  'You need a collection of (time, handle), sorted by time. A std::multimap keeps entries with the same time in the order in which they were added.',
+  'sleep returns an awaiter with a reference to the loop and the due time, now + duration. Its await_suspend adds the entry.',
+  'One step: take the first entry OUT, set the clock to its time, then resume the handle. The order matters, because the coroutine may go to sleep again at once.',
+  'run_until: repeat the step while the first entry is due at t or earlier, then set the clock to t. The destructor calls destroy() on every handle that is left.',
+]
+
+[[exercise]]
+id = "coroutine_lifetimes"
+dir = "08_coroutine_lifetimes"
+title = "Bug hunt: gone before the wake-up"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["coroutine_lifetimes.hpp"]
+concepts = ["dangling references", "coroutine parameters", "lambda captures"]
+docs = ["https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-coro", "https://en.cppreference.com/w/cpp/language/coroutines"]
+hints = [
+  'For each variable that is used after a stop, ask: where does the object live, and who destroys it, and when?',
+  'words: the frame holds a reference to the text of the caller. What if the parameter were a value?',
+  'numbered: the captures are members of the lambda object, a local variable of numbered(). When is it destroyed, and when does the body run? The prefix could be a parameter, or numbered() could be a coroutine itself.',
+  'longest: a string_view points to characters that somebody else owns, here the generator. What does the generator do with the old value when it is asked for the next one?',
+]
+
+[[exercise]]
+id = "checkpoint_async"
+dir = "09_checkpoint_async"
+title = "Checkpoint: a hundred downloads, one thread"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["checkpoint_async.hpp"]
+concepts = ["channels", "when_all", "limited concurrency", "structured concurrency"]
+docs = ["https://en.cppreference.com/w/cpp/language/coroutines", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-coro"]
+hints = [
+  'Channel has a deque of values, a deque of waiting awaiters (pointers are fine, they live in the coroutine frames) and a bool. The awaiter holds a std::optional<T> and the handle.',
+  'send(): if somebody waits, move the value directly into the first awaiter and loop.post its handle. Otherwise store the value. close(): post all who wait, without a value.',
+  'when_all: write a helper coroutine `Task<void> part(Task<T> task, State& state, size_t index, Channel<int>& finished)`. It awaits the task, stores the result or std::current_exception(), and reports to the channel. Spawn one per task, then receive as many reports.',
+  'map_limited: start `limit` worker coroutines with when_all. They share a variable `next`: while there are inputs left, take one, co_await f(input), store the result at the same index.',
+  'Use free function templates with parameters for the helpers, not lambdas with captures: a lambda object dies before its coroutine is resumed.',
+]

@@ -16,7 +16,7 @@ struct Gift {
 int first(const std::string& s) { return s.empty() ? 0 : s[0]; }
 void bump(int& n) { ++n; }
 int& same(int& n) { return n; }
-std::string read(Book b) { return b.title; }
+std::string title_of(Book b) { return b.title; }
 
 struct Reader {
     int calls = 0;
@@ -96,9 +96,9 @@ TEST_CASE("traced returns references as references") {
 TEST_CASE("traced moves temporaries") {
     Book mine("Dune");
     Book::copies = 0;
-    CHECK(traced(read, Book("Emma")) == "Emma");
+    CHECK(traced(title_of, Book("Emma")) == "Emma");
     CHECK(Book::copies == 0);
-    CHECK(traced(read, mine) == "Dune");
+    CHECK(traced(title_of, mine) == "Dune");
     CHECK(Book::copies == 1);
     CHECK(mine.title == "Dune");
 }

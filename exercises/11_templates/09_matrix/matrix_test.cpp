@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -115,14 +116,14 @@ TEST_CASE("multiplying with the identity changes nothing") {
 TEST_CASE("trace adds the diagonal of square matrices") {
     check_trace(sq, 5);
     check_trace(identity<int, 4>(), 4);
-    CHECK_MESSAGE(!has_trace<Matrix<int, 2, 3>>, "trace of a 2 x 3 matrix should not compile");
+    CHECK_MESSAGE((!has_trace<Matrix<int, 2, 3>>), "trace of a 2 x 3 matrix should not compile");
 }
 
 TEST_CASE("product multiplies any number of matrices") {
     CHECK(show_product(a) == "1 2 3 / 4 5 6");
     CHECK(show_product(a, b) == "7 8 / 16 17");
     CHECK(show_product(a, b, sq, a) == show(((a * b) * sq) * a));
-    CHECK(show_product(a, b, sq, sq) == "145 210 / 320 463");
+    CHECK(show_product(a, b, sq, sq) == "169 246 / 367 534");
 }
 
 TEST_CASE("is_matrix recognises matrices of all shapes") {

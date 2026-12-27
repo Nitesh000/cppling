@@ -1,0 +1,228 @@
+id = "33_delivery"
+title = "Delivery"
+part = "Industry expert"
+summary = 'The way from your commit to the users: containers, automatic builds on many systems, version numbers with a meaning, careful rollouts, and reports when something breaks out there.'
+
+[[exercise]]
+id = "dockerfile_multistage"
+dir = "01_dockerfile_multistage"
+title = "From 1.4 GB to a few MB"
+kind = "refactor"
+mode = "test"
+level = 3
+edit = ["Dockerfile"]
+concepts = ["Docker", "multi-stage build", "layer cache", "non-root"]
+docs = ["https://docs.docker.com/build/building/multi-stage/", "https://docs.docker.com/build/building/best-practices/", "https://docs.docker.com/reference/dockerfile/"]
+hints = [
+  'Start with the two FROM lines: `FROM gcc:14.2-bookworm AS build`, and at the end `FROM debian:bookworm-slim`. All building stays in the first stage.',
+  'The order in the first stage: WORKDIR, one RUN with apt-get, COPY CMakeLists.txt, COPY src, RUN cmake.',
+  'The RUN for the packages: update && install -y --no-install-recommends ... && rm -rf /var/lib/apt/lists/*, all in one instruction. A backslash at the end of a line continues it.',
+  'The last stage needs only COPY --from=build /app/build/server /usr/local/bin/server, a USER with a number such as 10001, EXPOSE, and ENTRYPOINT.',
+  'Delete the ENV line with the password without a replacement. The value is handed over when the container is started.',
+]
+
+[[exercise]]
+id = "ci_matrix"
+dir = "02_ci_matrix"
+title = "The build that never sleeps"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["ci.yml"]
+concepts = ["continuous integration", "GitHub Actions", "build matrix", "YAML"]
+docs = ["https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions", "https://cmake.org/cmake/help/latest/manual/ctest.1.html"]
+hints = [
+  '`on` becomes a map with two keys: `pull_request:` without a value, and `push:` with `branches: [main]` below it.',
+  'strategy belongs to the job, on the same level as runs-on and steps. Below it are fail-fast and matrix. In runs-on write `${{ matrix.os }}`.',
+  'Configure with `cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}`, test with `ctest --test-dir build --output-on-failure`.',
+  'permissions and concurrency are at the top level, next to `on` and `jobs`. The group can be `ci-${{ github.ref }}`.',
+]
+
+[[exercise]]
+id = "semver_changelog"
+dir = "03_semver_changelog"
+title = "What does 2.0.0 promise?"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["semver_changelog.hpp"]
+concepts = ["semantic versioning", "Conventional Commits", "operator<=>", "changelog"]
+docs = ["https://semver.org/", "https://www.conventionalcommits.org/en/v1.0.0/", "https://en.cppreference.com/w/cpp/regex"]
+hints = [
+  'A regular expression can check a whole version. A number without leading zeros is `0|[1-9]\d*`.',
+  'operator<=> goes from the most to the least important part: `if (auto c = a.major <=> b.major; c != 0) return c;`, and so on.',
+  'Pre-release parts: first look whether each one is a number. Without leading zeros, a number with more digits is greater, so you never have to convert it.',
+  'release: sort all commits into three lists first. Which lists are empty decides about the next number, and the same lists make the text.',
+  'A pattern for a commit: letters, perhaps a scope in brackets, perhaps "!", then a colon, a space and some text.',
+]
+
+[[exercise]]
+id = "hardening_flags"
+dir = "04_hardening_flags"
+title = "Seat belts from the compiler"
+kind = "complete"
+mode = "cmake"
+level = 4
+edit = ["Hardening.cmake"]
+concepts = ["hardening", "reproducible builds", "INTERFACE library", "generator expressions"]
+docs = ["https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html", "https://cmake.org/cmake/help/latest/manual/cmake-generator-expressions.7.html", "https://cmake.org/cmake/help/latest/command/target_compile_options.html"]
+hints = [
+  'Three commands are enough: target_compile_options, target_compile_definitions and target_link_options, all with hardening INTERFACE. Definitions are written without -D there.',
+  'The folder of the sources is ${CMAKE_SOURCE_DIR}. Replace it with a dot.',
+  'A generator expression with a space in it needs quotes. "$<$<NOT:$<CONFIG:Debug>>:SHELL:-U... -D...>" keeps the two options together.',
+  'For Linux only: `$<$<PLATFORM_ID:Linux>:-Wl,-z,relro>`, and the same for now.',
+]
+
+[[exercise]]
+id = "feature_rollout"
+dir = "05_feature_rollout"
+title = "Delivered is not released"
+kind = "complete"
+mode = "test"
+level = 3
+sanitize = "thread"
+edit = ["feature_rollout.hpp"]
+concepts = ["feature flags", "stable hashing", "kill switch", "snapshot"]
+docs = ["https://martinfowler.com/articles/feature-toggles.html", "https://en.cppreference.com/w/cpp/utility/hash"]
+hints = [
+  'FNV-1a: a std::uint64_t and a loop over the bytes. Read them as unsigned char, otherwise bytes above 127 become negative.',
+  'enabled is a list of early returns in exactly the order of the task.',
+  'update: check all flags first. Only if all are fine, replace the state.',
+  'Keep the state in a std::shared_ptr<const FlagMap>. A reader copies the pointer under the lock and then reads without a lock. update swaps the pointer.',
+]
+
+[[exercise]]
+id = "canary_gate"
+dir = "06_canary_gate"
+title = "The bird in the mine"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["canary_gate_test.cpp"]
+concepts = ["canary release", "blue/green", "boundary values"]
+docs = ["https://martinfowler.com/bliki/CanaryRelease.html", "https://martinfowler.com/bliki/BlueGreenDeployment.html"]
+hints = [
+  'Write a list of all limits first: 100 requests, 10 errors, 1 percentage point, 1.5 times, 20 ms. Each one needs a test on both sides.',
+  'With 1000 requests on the canary and an old version without errors, 10 errors are exactly 1 point, and 11 are more.',
+  'Use an old version with 5 % errors as well. And use groups with different sizes: 1000 requests against 200.',
+  'For the 20 ms the old version has to be very quick, for example 2 ms. What is the answer for 20 and for 21?',
+  'What if the old version had no requests at all?',
+]
+
+[[exercise.mutant]]
+desc = 'with exactly 100 requests it still waits'
+file = "canary_gate.hpp"
+old = "canary.requests < 100"
+new = "canary.requests <= 100"
+
+[[exercise.mutant]]
+desc = 'with few requests, exactly 10 errors are not enough for a rollback'
+file = "canary_gate.hpp"
+old = "canary.errors >= 10"
+new = "canary.errors > 10"
+
+[[exercise.mutant]]
+desc = 'with few requests, 9 errors already cause a rollback'
+file = "canary_gate.hpp"
+old = "canary.errors >= 10"
+new = "canary.errors >= 9"
+
+[[exercise.mutant]]
+desc = 'an error rate that is exactly 1 point higher causes a rollback'
+file = "canary_gate.hpp"
+old = "difference * 100 > canary"
+new = "difference * 100 >= canary"
+
+[[exercise.mutant]]
+desc = 'the errors of the old version are ignored'
+file = "canary_gate.hpp"
+old = " - old_version.errors * canary.requests"
+new = ""
+
+[[exercise.mutant]]
+desc = 'the numbers of errors are compared, although the groups have different sizes'
+file = "canary_gate.hpp"
+old = "canary.errors * old_requests - old_version.errors * canary.requests"
+new = "(canary.errors - old_version.errors) * old_requests"
+
+[[exercise.mutant]]
+desc = 'an old version without requests always leads to Promote'
+file = "canary_gate.hpp"
+old = "    const long old_requests ="
+new = "    if (old_version.requests == 0) return Verdict::Promote;\n    const long old_requests ="
+
+[[exercise.mutant]]
+desc = 'a p99 of exactly 1.5 times the old one causes a rollback'
+file = "canary_gate.hpp"
+old = "canary.p99_ms > old_version.p99_ms * 1.5"
+new = "canary.p99_ms >= old_version.p99_ms * 1.5"
+
+[[exercise.mutant]]
+desc = 'a canary that is up to twice as slow is accepted'
+file = "canary_gate.hpp"
+old = "old_version.p99_ms * 1.5"
+new = "old_version.p99_ms * 2"
+
+[[exercise.mutant]]
+desc = 'the rule that up to 20 ms is always fast enough is gone'
+file = "canary_gate.hpp"
+old = "canary.p99_ms > 20 && "
+new = ""
+
+[[exercise.mutant]]
+desc = 'up to 50 ms are always fast enough, instead of 20'
+file = "canary_gate.hpp"
+old = "canary.p99_ms > 20 "
+new = "canary.p99_ms > 50 "
+
+[[exercise]]
+id = "secret_redaction"
+dir = "07_secret_redaction"
+title = "Bug hunt: the password in the log"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["secret_redaction.hpp"]
+concepts = ["secrets", "redaction", "constant-time comparison", "explicit"]
+docs = ["https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html", "https://en.cppreference.com/w/cpp/regex/regex_replace"]
+hints = [
+  'Secret: an explicit constructor, no conversion operator, and three fixed stars in << and in the formatter.',
+  'Constant time: no `return` and no `break` inside of the loop. Collect the differences of all bytes with |= and ^, and look at the result at the end. Treat the missing bytes of the shorter one as 0, and remember that the lengths differ.',
+  'redact: std::regex::icase ignores upper and lower case. Without format_first_only, every match is replaced.',
+  'Several small replacements, one after the other, are easier than one big pattern: value in double quotes, value in single quotes, value without quotes, header, URL.',
+  'After the name there may be a quote, then `\s*[=:]\s*`. Put everything that stays into one group, and write it back with $1.',
+]
+
+[[exercise]]
+id = "crash_fingerprint"
+dir = "08_crash_fingerprint"
+title = "Ten thousand crashes, three bugs"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["crash_fingerprint.hpp"]
+concepts = ["crash reporting", "stack trace", "grouping", "parsing"]
+docs = ["https://sourceware.org/gdb/current/onlinedocs/gdb.html/Backtrace.html", "https://en.cppreference.com/w/cpp/algorithm/stable_sort"]
+hints = [
+  'parse_frame: read the spaces, the #, the digits and perhaps "0x... in ". Then go through the rest and count open brackets. The first " (" with no open bracket is the end.',
+  'normalize: go through the text with a depth for < and >, and copy only what is at depth 0. The first ( at depth 0 ends the name.',
+  'Before you look at brackets, check whether the rest starts with "operator<<", "operator<", "operator->", "operator()" or "(anonymous namespace)". Copy those as a whole, the longer ones first.',
+  'group: count in a std::map, which is sorted by name. Then std::ranges::stable_sort by the number.',
+]
+
+[[exercise]]
+id = "checkpoint_release_pipeline"
+dir = "09_checkpoint_release_pipeline"
+title = "Checkpoint: from a commit to all users"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["checkpoint_release_pipeline.hpp"]
+concepts = ["pipeline", "topological sort", "progressive rollout", "rollback"]
+docs = ["https://en.wikipedia.org/wiki/Topological_sorting", "https://sre.google/workbook/canarying-releases/"]
+hints = [
+  'plan: put all steps into a map. Again and again, collect those that need nothing from the map, and remove them together. If nothing can be collected but the map is not empty, that is a circle.',
+  'Make all three checks one after the other, each with its own loop, and not in one loop. So the order of the messages is right.',
+  'run: go through the waves. A step runs only if all its needs have the status Passed. That way "skipped" is passed on by itself.',
+  'rollout: check the stages first. Then one try block around the whole way up, and after it a loop with three attempts for the way back.',
+]

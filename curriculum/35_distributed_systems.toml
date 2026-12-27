@@ -11,6 +11,7 @@ kind = "complete"
 mode = "test"
 level = 3
 edit = ["logical_clocks.hpp"]
+flags = ["-Wno-unused-parameter"]
 concepts = ["Lamport clock", "vector clock", "happened-before", "conflict detection"]
 docs = ["https://en.wikipedia.org/wiki/Lamport_timestamp", "https://en.wikipedia.org/wiki/Vector_clock"]
 hints = [
@@ -63,6 +64,7 @@ kind = "complete"
 mode = "test"
 level = 4
 edit = ["quorum_store.hpp"]
+flags = ["-Wno-unused-parameter"]
 concepts = ["replication", "quorum", "read repair", "tombstone"]
 docs = ["https://en.wikipedia.org/wiki/Quorum_(distributed_computing)", "https://en.cppreference.com/w/cpp/utility/expected"]
 hints = [
@@ -98,6 +100,7 @@ kind = "complete"
 mode = "test"
 level = 4
 edit = ["gossip_members.hpp"]
+flags = ["-Wno-unused-parameter"]
 concepts = ["gossip protocol", "failure detection", "heartbeat", "generation"]
 docs = ["https://en.wikipedia.org/wiki/Gossip_protocol", "https://en.cppreference.com/w/cpp/language/default_comparisons"]
 hints = [
@@ -187,6 +190,7 @@ kind = "complete"
 mode = "test"
 level = 4
 edit = ["saga_journal.hpp"]
+flags = ["-Wno-unused-parameter"]
 concepts = ["saga", "compensation", "idempotency", "crash recovery"]
 docs = ["https://en.wikipedia.org/wiki/Compensating_transaction", "https://en.wikipedia.org/wiki/Idempotence"]
 hints = [
@@ -194,4 +198,80 @@ hints = [
   'Then ask before every action: what does the journal already say about this step? If it is "done", go on with the next one. If it is "failed", go straight to the way back.',
   'Do not write "start" a second time if it is already there, but do run the action again: nobody knows whether it happened.',
   'On the way back start at the step before the failed one. Skip steps that are "undone". Write "undone" only after the compensation returned true.',
+]
+
+[[exercise]]
+id = "two_phase_commit"
+dir = "09_two_phase_commit"
+title = "All or nothing, on several computers"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["two_phase_commit.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["two-phase commit", "atomic commitment", "write before you speak", "presumed abort"]
+docs = ["https://en.wikipedia.org/wiki/Two-phase_commit_protocol", "https://en.cppreference.com/w/cpp/utility/variant/get_if"]
+hints = [
+  'Start with Bank. Its first tests need no network at all. Write a small function that computes the free money.',
+  'Bank and Prepare: three cases in this order. Decided already: do nothing. Prepared already: say yes again. New: check the money, then maybe reserve and say yes, or say no.',
+  'Coordinator: write one function remind(id) that sends the right thing to everybody who has not answered yet: a Prepare while undecided, a Decision afterwards. begin, tick and the decision itself all use it.',
+  'Collect the votes in a std::set<int> of bank ids, so a repeated vote counts once. After the decision, empty the set and use it again for the acks.',
+  'Restart: in the constructor, set `commit = false` for every transaction on disk that has no decision. The next tick tells the banks.',
+]
+
+[[exercise]]
+id = "raft_election"
+dir = "10_raft_election"
+title = "Who is the boss?"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["raft_election.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["Raft", "leader election", "terms", "split brain", "randomised timeouts"]
+docs = ["https://raft.github.io/", "https://en.wikipedia.org/wiki/Raft_(algorithm)", "https://en.cppreference.com/w/cpp/utility/variant/visit"]
+hints = [
+  'You need a few more members: the time at which the next election starts, the time of the next heartbeat, and a std::set<int> of the nodes that voted for you.',
+  'Begin receive() with the rule about higher terms, once for all messages. After it, every message has either your term or an older one.',
+  'Then use overloads: one private function handle(from, message, now) per message type, called with std::visit and a generic lambda.',
+  'Grant a vote if: the term is yours, AND you have voted for nobody or for the same node, AND your last_log <= the one in the request. Write voted_for, then reply.',
+  'Count votes only as a candidate, only for the current term, and against the size of the whole cluster: `votes.size() * 2 > cluster_size`. Check it also right after you vote for yourself.',
+]
+
+[[exercise]]
+id = "raft_log"
+dir = "11_raft_log"
+title = "One history for everybody"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["raft_log.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["Raft", "log replication", "commit index", "replicated state machine"]
+docs = ["https://raft.github.io/", "https://en.wikipedia.org/wiki/State_machine_replication"]
+hints = [
+  'Indexes start at 1 and vectors at 0, so entry i is log_[i - 1]. A small helper term_at(index) that returns 0 for index 0 avoids most mistakes.',
+  'Follower: walk through the new entries with a counter `index` that starts at prev_index. For each: is there an entry with this index and the same term? Then do nothing. Otherwise cut the log off here and append.',
+  'After the walk, `index` is the last confirmed entry. The commit index becomes max(old commit, min(request.commit, index)).',
+  'Leader and commit: copy the match values, add the length of your own log, sort them from large to small. The one at position size / 2 is on a majority.',
+  'Then check the term of that entry: commit only if it is your own term. Entries before it are committed with it.',
+]
+
+[[exercise]]
+id = "always_open_store"
+dir = "12_always_open_store"
+title = "Checkpoint: the shop that never closes"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["always_open_store.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["eventual consistency", "Dynamo", "siblings", "anti-entropy", "quorum"]
+docs = ["https://en.wikipedia.org/wiki/Dynamo_(storage_system)", "https://en.wikipedia.org/wiki/Eventual_consistency", "https://en.wikipedia.org/wiki/CAP_theorem"]
+hints = [
+  'Work part by part, and check after each one. The tests are named after the parts.',
+  'older(x, y): y covers x (each counter of x is at most the one in y), and x does not cover y.',
+  'For put and get, keep a map from request number to what you are waiting for: the set of nodes that have answered, the merged versions, and the function `done`.',
+  'Timeouts: network_.after(timeout, ...) with a lambda that looks the request up in the map. If it is still there, remove it and call done(false). If not, it was answered already.',
+  'Take the request out of the map BEFORE you call done, because done may start a new request. `auto entry = map.extract(it); entry.mapped().done(true);`',
 ]

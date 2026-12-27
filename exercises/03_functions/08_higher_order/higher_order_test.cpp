@@ -71,7 +71,7 @@ TEST_CASE("every counter counts for itself") {
 
 TEST_CASE("filter keeps what the function wants") {
     CHECK(show(filter({1, 2, 3, 4, 5, 6}, [](int n) { return n % 2 == 0; })) == "2 4 6 ");
-    const int limit{3};
+    int limit{3};
     CHECK(show(filter({5, 1, 4, 3}, [limit](int n) { return n > limit; })) == "5 4 ");
 }
 

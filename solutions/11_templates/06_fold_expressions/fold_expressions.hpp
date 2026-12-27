@@ -36,7 +36,8 @@ std::string join(const std::string& separator, const Args&... args) {
     // A lambda is handy when each step does more than one thing. Before C++17
     // this needed recursion: one function for the first argument, which called
     // itself with the rest. You will still see that in older code.
-    auto print = [&](const auto& value) {
+    // For zero arguments, nobody uses print: [[maybe_unused]] avoids a warning.
+    [[maybe_unused]] auto print = [&](const auto& value) {
         if (!first) out << separator;
         first = false;
         out << value;

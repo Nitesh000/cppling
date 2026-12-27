@@ -1,0 +1,43 @@
+id = "36_capstones"
+title = "Capstone projects"
+part = "Industry expert"
+summary = 'Eight small versions of real infrastructure, each built from what you have learned: a parser, a Redis, a database engine, a scheduler, a load balancer, a language, a search engine and a replicated store. Take a weekend for each.'
+
+[[exercise]]
+id = "json_parser"
+dir = "01_json_parser"
+title = "Capstone: a JSON library"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["json.cpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["recursive descent", "Unicode escapes", "error positions", "round trip"]
+docs = ["https://www.json.org/json-en.html", "https://www.rfc-editor.org/rfc/rfc8259", "https://en.cppreference.com/w/cpp/utility/to_chars"]
+hints = [
+  'Write a class Parser with the text, a position, and the helpers peek() (returns 0 at the end), skip_space(), expect(c) and fail(message). Every rule of the grammar becomes a member function.',
+  'Numbers: walk over the text and check the grammar first, then give exactly that piece to std::strtod. A result that is not std::isfinite was too large.',
+  'A pair \uD83D\uDE00 gives 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00). UTF-8 has 1, 2, 3 or 4 bytes for characters below 0x80, 0x800, 0x10000 and the rest.',
+  'fail() can compute line and column from the position: count the line breaks before it. So you only need to keep one number. Keep the start of a number, key or escape in a variable to report it later.',
+  'Writing: std::to_chars(buffer, buffer + 32, number) without a format gives the shortest text that is read back as the same number.',
+]
+
+[[exercise]]
+id = "mini_redis"
+dir = "02_mini_redis"
+title = "Capstone: a Redis of your own"
+kind = "project"
+mode = "test"
+level = 5
+timeout = 30
+edit = ["mini_redis.hpp"]
+flags = ["-Wno-unused-parameter"]
+concepts = ["event loop", "poll", "wire protocol", "expiry", "pipelining"]
+docs = ["https://redis.io/docs/latest/develop/reference/protocol-spec/", "https://redis.io/docs/latest/commands/", "https://man7.org/linux/man-pages/man2/poll.2.html"]
+hints = [
+  'Parser: work with a position, and erase from the buffer only at the very end, when the request is complete. Then "incomplete" can return at any point without cleaning up. A helper that reads "*12\r\n" or "$12\r\n" does half of the work.',
+  'Database: keep a map from key to a struct with a std::variant (text or std::deque) and an optional expiry time. Let ALL commands find their entry through one function that deletes it if it has expired.',
+  'A helper such as lookup_as<T>(key) can throw a private exception if the type is wrong. Catch it once in run() and turn it into an error reply.',
+  'Event loop: each client has an input buffer and an output buffer. Readable: read_some, then handle requests in a loop until parse_request returns nothing. Writable: write_some. Watch for POLLOUT only while the output is not empty.',
+  'Do not erase a client from the vector while you walk through the poll results. Mark it, and erase afterwards. Accept new clients after that, so that the indexes still match.',
+]

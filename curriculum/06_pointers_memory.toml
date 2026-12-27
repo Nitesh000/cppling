@@ -1,0 +1,143 @@
+id = "06_pointers_memory"
+title = "Pointers & memory"
+part = "Foundations"
+summary = 'Look under the bonnet: where values live, when they die, and how pointers lead to them. This chapter explains most crashes that you will ever see in C++.'
+
+[[exercise]]
+id = "pointer_basics"
+dir = "01_pointer_basics"
+title = "The address of a value"
+kind = "complete"
+mode = "test"
+level = 1
+edit = ["pointer_basics.hpp"]
+concepts = ["pointers", "address-of &", "dereference *", "->"]
+docs = ["https://en.cppreference.com/w/cpp/language/pointer"]
+hints = [
+  'Without a star you work with the address, with a star you work with the value. All three functions are about values.',
+  'swap_values: when you write `*a = *b;`, the old value of `*a` is lost. Keep it in a normal `int` first.',
+  'larger: compare `*a` with `*b`, but return `a` or `b`, without a star.',
+  'heal: `Hero copy = *hero;` heals a copy. Use `hero->health` instead, and `std::min` from <algorithm> or an `if` for the limit.',
+]
+
+[[exercise]]
+id = "reference_quiz"
+dir = "02_reference_quiz"
+title = "Quiz: pointer or reference?"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["reference_quiz.hpp"]
+concepts = ["pointers", "references", "pass by value"]
+docs = ["https://en.cppreference.com/w/cpp/language/reference", "https://en.cppreference.com/w/cpp/language/pointer"]
+hints = [
+  'Draw a box for every variable and an arrow for every pointer. `p = ...` moves the arrow, `*p = ...` changes the box at its end.',
+  'A reference is glued to its variable. In question 2, read `r` as another spelling of `a`, and the code becomes simple.',
+  'Questions 4 and 5: parameters are copies. A copied address still leads to the original box. A copied number does not.',
+  'Question 7: `*pp` is another spelling of `p`, because pp leads to p. So the line says `p = &b`.',
+]
+
+[[exercise]]
+id = "null_checks"
+dir = "03_null_checks"
+title = "Pointing at nothing"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["null_checks.hpp"]
+concepts = ["nullptr", "null checks", "short-circuit &&"]
+docs = ["https://en.cppreference.com/w/cpp/language/nullptr", "https://en.cppreference.com/w/cpp/language/operator_logical"]
+hints = [
+  'Before every `->`, ask yourself: can the pointer on its left be nullptr here? In boss_name there are two arrows, so there are two questions.',
+  'find: return `&e` as soon as you have found it. Which value says "not found" after the loop?',
+  'top_boss: the loop goes one step too far. Look at `employee->boss` in the condition, and handle nullptr before the loop.',
+  'is_above: begin with `employee->boss`, walk up until there is nobody left, and return true when you meet `boss` on the way.',
+]
+
+[[exercise]]
+id = "stack_and_heap"
+dir = "04_stack_and_heap"
+title = "Who cleans up?"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["stack_and_heap.hpp"]
+concepts = ["stack and heap", "new", "delete", "delete[]"]
+docs = ["https://en.cppreference.com/w/cpp/language/new", "https://en.cppreference.com/w/cpp/language/delete", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-newdelete"]
+hints = [
+  'make_box: `new Box(...)` creates a box and gives you its address. That is all you need to return.',
+  'destroy_box: delete the box first, then set the pointer to nullptr. What would happen in the other order?',
+  'make_row: `new Box[count]` creates the boxes with the value 0. Fill them in a loop with `row[i].value = ...`.',
+  'grow_row: three steps in this order: create the new row, copy `old_size` boxes, `delete[]` the old row.',
+]
+
+[[exercise]]
+id = "dangling"
+dir = "05_dangling"
+title = "Bug hunt: the ghost house"
+kind = "debug"
+mode = "test"
+level = 3
+edit = ["dangling.cpp", "dangling.hpp"]
+concepts = ["dangling pointers", "lifetime", "AddressSanitizer"]
+docs = ["https://en.cppreference.com/w/cpp/language/lifetime", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rf-dangle"]
+hints = [
+  'Ask three questions in each function: who is the owner of the thing? When does it die? Who still looks at it afterwards?',
+  'full_name: `name` dies at the closing brace, so a reference to it can never work. Return the string itself. The declaration in dangling.hpp must change in the same way.',
+  'badge: `"Dr. " + name` is a new string without a name, and it dies at the semicolon. Which type would keep it alive?',
+  'best_bonus: every round of the loop has its own `bonus`. Remember the best value in an `int` declared before the loop, not an address.',
+  'banish: put the text into a variable first, and delete afterwards.',
+]
+
+[[exercise]]
+id = "const_pointers"
+dir = "06_const_pointers"
+title = "What exactly is const?"
+kind = "fix"
+mode = "test"
+level = 2
+edit = ["const_pointers.hpp"]
+concepts = ["const correctness", "pointer to const", "const pointer"]
+docs = ["https://en.cppreference.com/w/cpp/language/pointer", "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rconst-ref"]
+hints = [
+  'Compare the comments of the three types with the two examples at the top. A const before the star protects the value, a const after the star protects the pointer.',
+  'Which of the three functions has the job to change the numbers? The other two get a `const int*`.',
+  'smallest: once the parameter is const, the variable `best` and the result need the same type.',
+  'count_zeros: the compiler now complains about an assignment. Did the author want to assign, or to compare?',
+]
+
+[[exercise]]
+id = "span_walk"
+dir = "07_span_walk"
+title = "Walking through memory"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["span_walk.hpp"]
+concepts = ["pointer arithmetic", "std::span", "half-open ranges"]
+docs = ["https://en.cppreference.com/w/cpp/container/span", "https://en.cppreference.com/w/cpp/language/operator_arithmetic"]
+hints = [
+  'sum: move `first` forward with `++first` until it equals `last`. Add `*first` in each round.',
+  'double_all: it is the same trap as in the container quiz. The loop variable is a copy, unless it is a reference.',
+  'trim_zeros: while the span is not empty and its front is 0, replace it by `numbers.subspan(1)`. Do the same at the back with `first(...)`.',
+  'best_group: handle the impossible widths first. A group can start at the positions 0 to `size - width`, that last one included.',
+  'best_group: start with the sum of the first group as the best one, because 0 would be too high for negative numbers.',
+]
+
+[[exercise]]
+id = "linked_list"
+dir = "08_linked_list"
+title = "Checkpoint: the treasure hunt"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["linked_list.hpp"]
+concepts = ["linked list", "new and delete", "nullptr", "destructor"]
+docs = ["https://en.cppreference.com/w/cpp/container/forward_list", "https://en.cppreference.com/w/cpp/language/destructor"]
+hints = [
+  'Start with push_front, values and the destructor. The new node leads to the old head, and then becomes the head: `head_ = new Node(value, head_);`',
+  'Destructor: after `delete head_` you can not read `head_->next` any more. Save it in a variable before.',
+  'push_back: walk to the node whose `next` is nullptr, and hang the new node there. An empty list has no such node, so handle it first.',
+  'remove: you need the node BEFORE the one you remove, because its `next` must change. If the first node is removed, `head_` must change instead.',
+  'reverse: start with `Node* reversed = nullptr;`. For each node: save its next, let it lead to `reversed`, make it the new `reversed`, go on with the saved one. At the end `head_ = reversed;`.',
+]

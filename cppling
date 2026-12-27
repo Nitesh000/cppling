@@ -7,7 +7,7 @@ while [ -L "$self" ]; do
     link=$(readlink "$self")
     case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
 done
-root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
 bin=$root/.cppling/bin/cppling
 stamp=$root/.cppling/bin/compiler
 

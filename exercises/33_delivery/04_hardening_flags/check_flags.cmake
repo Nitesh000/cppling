@@ -1,0 +1,38 @@
+# Not part of the task. Reads the final settings of the target `app`.
+file(READ "${DIR}/flags.txt" flags)
+set(problems "")
+
+function(need text why)
+    string(FIND "${flags}" "${text}" at)
+    if(at EQUAL -1)
+        set(problems "${problems}\n  - ${why}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+need("-fstack-protector-strong" "the stack protector is missing")
+need("-Wformat-security" "the warning about dangerous printf calls is missing")
+need("_GLIBCXX_ASSERTIONS" "the assertions of GCC's library are missing")
+need("_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST" "the hardening mode of Clang's library is missing")
+need("-ffile-prefix-map=" "the source folder is still part of the program")
+
+string(REGEX MATCH "_FORTIFY_SOURCE=3" fortify "${flags}")
+if(TYPE STREQUAL "Debug")
+    if(fortify)
+        string(APPEND problems "\n  - _FORTIFY_SOURCE is set in a Debug build, where nothing is optimised")
+    endif()
+else()
+    if(NOT fortify)
+        string(APPEND problems "\n  - _FORTIFY_SOURCE=3 is missing in a ${TYPE} build")
+    elseif(NOT flags MATCHES "-U_FORTIFY_SOURCE[ ]+-D_FORTIFY_SOURCE=3")
+        string(APPEND problems "\n  - put -U_FORTIFY_SOURCE directly before -D_FORTIFY_SOURCE=3")
+    endif()
+endif()
+
+if(SYSTEM STREQUAL "Linux")
+    need("-Wl,-z,relro" "the linker option relro is missing")
+    need("-Wl,-z,now" "the linker option now is missing")
+endif()
+
+if(problems)
+    message(FATAL_ERROR "The settings of a ${TYPE} build are not complete:${problems}\n\nThis is what CMake uses:\n${flags}")
+endif()

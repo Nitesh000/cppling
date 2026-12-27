@@ -2,7 +2,6 @@
 
 #include <doctest/doctest.h>
 #include <fcntl.h>
-#include <sys/resource.h>
 
 #include <algorithm>
 #include <system_error>
@@ -111,18 +110,12 @@ TEST_CASE("socket_pair gives two connected sockets") {
 }
 
 TEST_CASE("socket_pair reports an error") {
-    // Allow no new descriptors for a moment, so that the system call must fail.
-    rlimit before{};
-    ::getrlimit(RLIMIT_NOFILE, &before);
-    rlimit none = before;
-    none.rlim_cur = 0;
-    ::setrlimit(RLIMIT_NOFILE, &none);
+    // Pairs exist for sockets inside one computer only, not for the internet (AF_INET).
     int code = 0;
     try {
-        auto p = socket_pair();
+        [[maybe_unused]] auto p = socket_pair(AF_INET);
     } catch (const std::system_error& e) {
         code = e.code().value();
     }
-    ::setrlimit(RLIMIT_NOFILE, &before);
-    CHECK_MESSAGE(code == EMFILE, "expected a std::system_error with the code EMFILE (too many open files)");
+    CHECK_MESSAGE(code == EOPNOTSUPP, "expected a std::system_error with the code EOPNOTSUPP (not supported)");
 }

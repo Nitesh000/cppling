@@ -1,0 +1,192 @@
+id = "15_stdlib"
+title = "Standard library"
+part = "Core C++"
+summary = 'Time and calendars, files, random numbers, patterns, formatting and bits: tools that you already have, so nobody has to write them again.'
+
+[[exercise]]
+id = "durations"
+dir = "01_durations"
+title = "Time has units"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["durations.hpp"]
+concepts = ["std::chrono", "duration_cast", "steady_clock"]
+docs = ["https://en.cppreference.com/w/cpp/chrono/duration", "https://en.cppreference.com/w/cpp/chrono/hh_mm_ss", "https://en.cppreference.com/w/cpp/chrono/duration/ceil"]
+hints = [
+  'Durations can be added with += and compared with >=, even if their units differ.',
+  'For the clock, `std::chrono::hh_mm_ss parts(time);` has the functions hours(), minutes() and seconds(). `{:02}` in std::format fills up with a zero.',
+  'A minute that has begun counts: which of floor, round and ceil is that?',
+  'For the speed you need hours with a fraction: `std::chrono::duration<double, std::ratio<3600>> hours = time;`.',
+]
+
+[[exercise]]
+id = "calendar"
+dir = "02_calendar"
+title = "Thirty days hath September"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["calendar.hpp"]
+concepts = ["year_month_day", "sys_days", "weekday"]
+docs = ["https://en.cppreference.com/w/cpp/chrono/year_month_day", "https://en.cppreference.com/w/cpp/chrono/weekday", "https://en.cppreference.com/w/cpp/chrono/year_month_day_last"]
+hints = [
+  'Build the date from `std::chrono::year{year}`, `std::chrono::month{month}` and `std::chrono::day{day}`, then ask `ok()`.',
+  'Turn both dates into `std::chrono::sys_days`. Their difference is a duration in days, and count() makes a number of it.',
+  'Add the months to the year_month_day. If the result is not ok(), take `year / month / std::chrono::last` of the moved date.',
+  'For the working days, step by one day in a loop while `std::chrono::weekday{day}` is Saturday or Sunday. A sys_days turns back into a Date by itself.',
+]
+
+[[exercise]]
+id = "random_hunt"
+dir = "03_random_hunt"
+title = "Bug hunt: The predictable dice"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["random_tools.hpp"]
+concepts = ["std::mt19937", "distributions", "seeds", "std::shuffle"]
+docs = ["https://en.cppreference.com/w/cpp/numeric/random", "https://en.cppreference.com/w/cpp/algorithm/random_shuffle", "https://en.cppreference.com/w/cpp/algorithm/sample"]
+hints = [
+  'Roll the dice ten times and print the results. When is the engine created, and with which seed?',
+  'In `pick`, look closely at the type of the second parameter. Whose engine moves forward?',
+  'Three cards, each swapped with one of three positions: 3 * 3 * 3 = 27 equally likely ways. Can 27 be shared fairly among 6 orders? The library has an algorithm for mixing.',
+  'Nothing prevents the lottery from drawing a number twice. Either fill a std::set until it has 6 numbers, or look at std::sample.',
+]
+
+[[exercise]]
+id = "file_tools"
+dir = "04_file_tools"
+title = "Files and folders"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["file_tools.hpp"]
+concepts = ["std::filesystem", "std::ofstream", "atomic rename"]
+docs = ["https://en.cppreference.com/w/cpp/filesystem", "https://en.cppreference.com/w/cpp/filesystem/recursive_directory_iterator", "https://en.cppreference.com/w/cpp/filesystem/rename"]
+hints = [
+  '`fs::recursive_directory_iterator` visits everything. Skip what is not a regular file, and sort at the end.',
+  '`entry.path().lexically_relative(folder).generic_string()` is the path inside the folder, with / between the parts.',
+  'Build the numbered name from `wanted.parent_path()`, `wanted.stem()` and `wanted.extension()`, and count up while the name exists.',
+  'For saving: `fs::path temporary = file; temporary += ".tmp";`. Write, close, check the stream, and only then `fs::rename(temporary, file)`.',
+]
+
+[[exercise]]
+id = "stream_hunt"
+dir = "05_stream_hunt"
+title = "Bug hunt: The last number twice"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["stream_tools.hpp"]
+concepts = ["std::istream", "stream state", "std::getline", "manipulators"]
+docs = ["https://en.cppreference.com/w/cpp/io/basic_istream/operator_gtgt", "https://en.cppreference.com/w/cpp/io/basic_istream/ignore", "https://en.cppreference.com/w/cpp/io/manip"]
+hints = [
+  'In `read_numbers`, follow the text "1 2\n" step by step. After the 2 has been read, is the stream still good? What does the next `in >> n` do, and what happens with n?',
+  'Reading is the condition: `for (int n; in >> n;)`.',
+  '''After `in >> count`, the rest of the first line is still there. `in.ignore(std::numeric_limits<std::streamsize>::max(), '\n')` skips it. You need the header <limits>.''',
+  'Either save `out.flags()` and `out.fill()` and restore them, or let std::format build the text: `{:02x}` is a hexadecimal number with two digits.',
+]
+
+[[exercise]]
+id = "regex_captures"
+dir = "06_regex_captures"
+title = "Patterns in text"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["text_patterns.hpp"]
+concepts = ["std::regex", "capture groups", "raw strings"]
+docs = ["https://en.cppreference.com/w/cpp/regex", "https://en.cppreference.com/w/cpp/regex/regex_match", "https://en.cppreference.com/w/cpp/regex/regex_iterator"]
+hints = [
+  'An order number is `[A-Z]{2}`, then a dash, then `\d{4,6}`. Which of the two functions looks at the whole text?',
+  'In the log line, [ and ] need a backslash. The module is `(\w+)`: it cannot contain a colon, so it stops at the first one.',
+  'Loop with `std::sregex_iterator it(text.begin(), text.end(), pattern), end;` until `it != end` is false. `(*it)[1]` is the group.',
+  'For the dates, use three groups and `std::regex_replace(text, pattern, "$3-$2-$1")`. A dot in a pattern stands for any character, unless it is written as `\.`.',
+]
+
+[[exercise]]
+id = "custom_formatter"
+dir = "07_custom_formatter"
+title = "Teach std::format your types"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["money_format.hpp"]
+concepts = ["std::formatter", "std::format_to", "format specifications"]
+docs = ["https://en.cppreference.com/w/cpp/utility/format/formatter", "https://en.cppreference.com/w/cpp/utility/format/format_to"]
+hints = [
+  'In `parse`, let an iterator `it` start at ctx.begin(). If there is a c, remember it in a bool member and move on by one.',
+  'After that, `it` has to be at the end or at a closing brace. Otherwise throw std::format_error. Return `it`.',
+  'What is -5 / 100? Handle the sign on its own, and calculate with the absolute value.',
+  'Let `std::formatter<Level>` inherit from `std::formatter<std::string_view>`, remove its `parse`, and end `format` with `return std::formatter<std::string_view>::format(word, ctx);`.',
+]
+
+[[exercise]]
+id = "charconv_speed"
+dir = "08_charconv_speed"
+title = "Numbers without the baggage"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["number_text.hpp"]
+concepts = ["std::from_chars", "std::to_chars", "allocations"]
+docs = ["https://en.cppreference.com/w/cpp/utility/from_chars", "https://en.cppreference.com/w/cpp/utility/to_chars"]
+hints = [
+  'You do not have to cut the text into parts. from_chars reads a number and tells you where it stopped.',
+  'After a number there are three cases: the end of the text (finished), a comma (go on behind it), or anything else (refuse).',
+  'Text that ends with a comma needs no special case: from_chars finds no number behind it, and reports an error.',
+  'For writing, a local `char buffer[16];` is enough for an int. `out.append(buffer, end)` copies the characters into the string.',
+]
+
+[[exercise]]
+id = "bits_quiz"
+dir = "09_bits_quiz"
+title = "Quiz: Bits and pieces"
+kind = "predict"
+mode = "test"
+level = 2
+edit = ["bits_quiz.hpp"]
+concepts = ["<bit>", "std::popcount", "integer promotion"]
+docs = ["https://en.cppreference.com/w/cpp/header/bit", "https://en.cppreference.com/w/cpp/language/implicit_conversion"]
+hints = [
+  'Write 44 as bits: 32 + 8 + 4 = 101100. Questions 1, 2 and 4 can be read from that directly.',
+  'Question 3: the number has 32 bits in total. How many of them come before the first 1?',
+  'Question 6: 44 is 101100, and 43 is 101011. A bit stays only if it is 1 in both.',
+  'Question 8: `one` becomes an int with 32 bits first. After turning all bits around, the number is negative. For every int, ~x is the same as -x - 1.',
+]
+
+[[exercise]]
+id = "bitset_tuple"
+dir = "10_bitset_tuple"
+title = "Small helpers: bitset and tuple"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["rights.hpp"]
+concepts = ["std::bitset", "std::tie", "std::apply", "fold expressions"]
+docs = ["https://en.cppreference.com/w/cpp/utility/bitset", "https://en.cppreference.com/w/cpp/utility/tuple/tie", "https://en.cppreference.com/w/cpp/utility/apply"]
+hints = [
+  'A small private function that turns a Right into a std::size_t with static_cast makes all the others one line long.',
+  '`covers`: take the bits that both have (&). If these are all the needed bits, the answer is yes.',
+  '`older` compares two `std::tie(...)` with <.',
+  '`join`: call std::apply with a lambda that takes `const auto&... value`. Inside, a fold such as `((out << separator << value, separator = ", "), ...);` writes one after the other.',
+]
+
+[[exercise]]
+id = "checkpoint_stdlib"
+dir = "11_checkpoint_stdlib"
+title = "Checkpoint: Room for new backups"
+kind = "project"
+mode = "test"
+level = 3
+edit = ["backups.hpp"]
+concepts = ["std::chrono::sys_days", "std::filesystem", "std::from_chars", "dry run"]
+docs = ["https://en.cppreference.com/w/cpp/chrono/year_month_day", "https://en.cppreference.com/w/cpp/filesystem/directory_iterator", "https://en.cppreference.com/w/cpp/filesystem/remove"]
+hints = [
+  'Do the functions in their order. Each one uses the ones before it.',
+  'The name has a fixed form, so the year, month and day are always at the same distance from the end. After reading them, check ok().',
+  'To refuse every strange form at once: build the name for the day you have read with backup_name, and compare it with the name you got.',
+  'For `expired`, go through the sorted days and remember in a `std::set<std::chrono::year_month>` which months you have seen. The first day of a month that you meet is its earliest.',
+  'In `clean_up`, collect all backups first, then ask `expired`, and only then delete. Read the file size before you remove the file.',
+]

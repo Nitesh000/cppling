@@ -53,14 +53,15 @@ private:
     int fd_ = -1;
 };
 
-// Two sockets that are connected with each other. The system call is
+// Two sockets that are connected with each other. AF_UNIX: inside this computer. The system call is
 //
 //     int fds[2];
-//     ::socketpair(AF_UNIX, SOCK_STREAM, 0, fds)
+//     ::socketpair(domain, SOCK_STREAM, 0, fds)
 //
 // It returns 0 on success. Otherwise throw a std::system_error with the value of
 // errno and std::generic_category().
-inline std::pair<Socket, Socket> socket_pair() {
+inline std::pair<Socket, Socket> socket_pair(int domain = AF_UNIX) {
     // TODO
+    (void)domain;
     return {};
 }

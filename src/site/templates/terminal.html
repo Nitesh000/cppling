@@ -6,14 +6,19 @@
 <span class="d">   20 │</span> int main() {
 <span class="d">   21 │</span>     std::cout &lt;&lt; "Hello, C++!" &lt;&lt; '\n'
 <span class="d">      │</span>                                       <b class="bad">▲</b>
-<span class="d">   22 │</span>     cout &lt;&lt; "Let's build something fast."
-
   expected ';' before 'cout'
 
-  <b>A statement ends with a semicolon.</b>
-  <span class="w">→</span> Put a ; at the end of line 21.
+  A statement or declaration isn't finished: the
+  <span class="f">;</span> is missing. The compiler only notices at the
+  next word, so it often points at the line below
+  the mistake.
+  <span class="w">→</span> Look at the end of the line it points at, and
+    of the line above, and add the <span class="f">;</span>.
 
 <span class="p">$</span> ./cppling check hello
-<b class="ok">✓ The output is exactly right</b>
-</code></pre>
+<b class="ok">✓ Solved! The output is exactly right.</b>
+
+Program output
+<span class="d">  │</span> Hello, C++!
+<span class="d">  │</span> Let's build something fast.</code></pre>
 </figure>

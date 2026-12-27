@@ -10,10 +10,11 @@
 class ThermometerTest : public testing::Test {
 protected:
     // Chosen with care: the highest is neither first nor last, all values are
-    // different, and two are negative. With 1, 2, 3 many bugs would look right.
+    // different, two are negative, and the parts behind the point don't cancel out.
+    // With 1, 2, 3 many bugs would look right.
     // Older code does this in a function SetUp(). A constructor is simpler.
     ThermometerTest() {
-        for (double t : {-2.0, 10.0, 4.5, -8.5}) thermometer.add(t);
+        for (double t : {-2.0, 10.0, 4.5, -8.25}) thermometer.add(t);
     }
 
     Thermometer thermometer;
@@ -26,12 +27,12 @@ TEST_F(ThermometerTest, CountsItsValues) {
 }
 
 TEST_F(ThermometerTest, CalculatesTheAverage) {
-    EXPECT_DOUBLE_EQ(thermometer.average(), 1.0);
+    EXPECT_DOUBLE_EQ(thermometer.average(), 1.0625);
 }
 
 TEST_F(ThermometerTest, KnowsTheExtremes) {
     EXPECT_DOUBLE_EQ(thermometer.highest(), 10.0);
-    EXPECT_DOUBLE_EQ(thermometer.lowest(), -8.5);
+    EXPECT_DOUBLE_EQ(thermometer.lowest(), -8.25);
 }
 
 TEST_F(ThermometerTest, FindsTheHighestOfNegativeValues) {

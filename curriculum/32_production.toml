@@ -1,0 +1,197 @@
+id = "32_production"
+title = "Production readiness"
+part = "Industry expert"
+summary = 'What separates a program that works on your computer from a service that runs for years: it stops cleanly, survives the failures of others, limits the greedy, and tells you how it feels.'
+
+[[exercise]]
+id = "graceful_shutdown"
+dir = "01_graceful_shutdown"
+title = "Leaving without breaking things"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["graceful_shutdown.hpp"]
+concepts = ["graceful shutdown", "SIGTERM", "std::condition_variable", "draining"]
+docs = ["https://en.cppreference.com/w/cpp/thread/condition_variable", "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/"]
+hints = [
+  'You need a mutex, a queue, a flag `closed`, the threads, and the number of workers that are still running. submit checks the flag and adds the job under the same lock.',
+  'A worker waits until the server is closed or the queue is not empty. If the queue is empty after that, the worker ends. Run the job without the lock.',
+  'drain and abort can be called twice and from two threads, so they can not join. Let the last worker notify a second condition variable, and wait until the number of running workers is 0. Join in the destructor.',
+  'abort is drain with one more step: before it waits, it swaps the queue with an empty one and remembers the size.',
+]
+
+[[exercise]]
+id = "retry_backoff"
+dir = "02_retry_backoff"
+title = "Try again, but politely"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["retry_backoff.hpp"]
+concepts = ["exponential backoff", "jitter", "retry budget", "rethrow"]
+docs = ["https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/", "https://en.cppreference.com/w/cpp/language/throw"]
+hints = [
+  'A loop with `try { return action(); }` in it. The return works for every type, also for void.',
+  'Catch Permanent first and send it on with `throw;`. Then `catch (...)`: if this was the last attempt, `throw;` as well. That keeps the original type.',
+  'Keep the current limit in a variable and double it after each wait, but never above max. Then there is no power of two that could overflow.',
+  'Check the budget inside of the catch block, where you can still use `throw;`. Sleep after it.',
+]
+
+[[exercise]]
+id = "circuit_breaker"
+dir = "03_circuit_breaker"
+title = "Stop calling a dead server"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["circuit_breaker.hpp"]
+concepts = ["circuit breaker", "state machine", "std::mutex", "cascading failure"]
+docs = ["https://martinfowler.com/bliki/CircuitBreaker.html", "https://en.cppreference.com/w/cpp/thread/scoped_lock"]
+hints = [
+  'Split it into three steps: ask for permission (with the lock), run the action (without it), report the result (with the lock).',
+  'Three states are enough. The first caller after the cooldown changes Open to HalfOpen and may go on. Everybody who finds HalfOpen is refused.',
+  'Late results: count the changes of the state. Remember the number when a call begins, and ignore its result if the number is another one at the end.',
+  'For void and for values the same code works if the report happens in the destructor of a small object with a flag `ok`.',
+]
+
+[[exercise]]
+id = "rate_limiter_hunt"
+dir = "04_rate_limiter_hunt"
+title = "Bug hunt: the leaky token bucket"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["rate_limiter_hunt.hpp"]
+concepts = ["token bucket", "rounding", "iterator invalidation", "unbounded memory"]
+docs = ["https://en.wikipedia.org/wiki/Token_bucket", "https://en.cppreference.com/w/cpp/container/map/erase_if"]
+hints = [
+  'Take the complaints one by one, each has a test. The first needs a std::min.',
+  '100 ms with 5 per second is half a token. In whole numbers that is 0, but `last` moves on anyway, and the half is lost. Count in smaller units: thousandths of a token.',
+  'If now is before last, treat the difference as 0. The new time is stored nevertheless.',
+  'retry_after has to round up: add (divisor - 1) before the division.',
+  'cleanup has two problems: erasing inside of the loop makes the iterator invalid, and the stored number of tokens is old. std::erase_if solves the first one.',
+]
+
+[[exercise]]
+id = "metrics_prometheus"
+dir = "05_metrics_prometheus"
+title = "Numbers for the night shift"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["metrics_prometheus.hpp"]
+concepts = ["metrics", "Prometheus", "histogram", "labels"]
+docs = ["https://prometheus.io/docs/instrumenting/exposition_formats/", "https://prometheus.io/docs/practices/histograms/"]
+hints = [
+  'Two maps inside of each other do all the sorting: name to metric, and in every metric Labels to values. A std::map can be the key of another std::map.',
+  'Write a helper that turns Labels, and perhaps an additional `le`, into {a="b",le="1"}. It is needed in all lines.',
+  'For a histogram keep a number for each bound, the sum and the count. A value belongs to every bucket whose bound is greater than or equal to it.',
+  'Check the type of the metric before you change anything. `map[labels]` already creates an entry, so call it last.',
+]
+
+[[exercise]]
+id = "logs_correlation"
+dir = "06_logs_correlation"
+title = "One request, a hundred lines"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["logs_correlation.hpp"]
+concepts = ["structured logging", "correlation id", "thread_local", "log injection"]
+docs = ["https://en.cppreference.com/w/cpp/language/storage_duration", "https://www.json.org/json-en.html"]
+hints = [
+  'json_text: a loop with a switch. For the rest use `std::format("\\u{:04x}", ...)`, with two backslashes in the source. Compare as unsigned char, or UTF-8 text breaks.',
+  'The context is a `thread_local` vector of fields inside of a static function. The constructor remembers the old size, the destructor cuts the vector back to it.',
+  'write: put the fields of the context and then those of the call into one vector. If a name is there already, replace only its value.',
+  'json_value: std::visit with a generic lambda. For std::string call json_text, for all others std::format("{}", x) gives valid JSON.',
+]
+
+[[exercise]]
+id = "idempotency_keys"
+dir = "07_idempotency_keys"
+title = "Pay once, even if you ask twice"
+kind = "complete"
+mode = "test"
+level = 4
+sanitize = "thread"
+edit = ["idempotency_keys.hpp"]
+concepts = ["idempotency key", "std::shared_future", "check-then-act race"]
+docs = ["https://en.cppreference.com/w/cpp/thread/shared_future", "https://en.cppreference.com/w/cpp/thread/promise"]
+hints = [
+  'A map from the key to an entry with: the request, a std::shared_future<std::string>, and a std::optional with the time when it finished.',
+  'Under one lock: remove old entries, look for the key, and create the entry if it is new. The creator keeps the std::promise.',
+  'Leave the lock. The creator runs the action, all others return `future.get()`.',
+  'On an exception: first erase the entry (with the lock), then promise.set_exception(std::current_exception()).',
+]
+
+[[exercise]]
+id = "health_probes_quiz"
+dir = "08_health_probes_quiz"
+title = "Quiz: are you alive?"
+kind = "predict"
+mode = "test"
+level = 3
+edit = ["health_probes_quiz.hpp"]
+concepts = ["liveness", "readiness", "crash loop"]
+docs = ["https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/"]
+hints = [
+  'Only the liveness probe can restart a pod. Only the readiness probe decides about requests.',
+  'All three pods use the same database. If a probe checks it, all pods give the same answer in the same second.',
+  'For 6 and 7, write down the seconds 1, 2, 3, ... of a fresh pod: does it answer? How many failures is that? Does it count already?',
+]
+
+[[exercise]]
+id = "config_validation"
+dir = "09_config_validation"
+title = "All mistakes at once, at the start"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["config_validation.hpp"]
+concepts = ["configuration", "std::from_chars", "parse, don't validate", "fail fast"]
+docs = ["https://en.cppreference.com/w/cpp/utility/from_chars", "https://12factor.net/config"]
+hints = [
+  'Collect the problems in a std::vector<std::string>, and throw at the very end if it is not empty.',
+  'Write one helper for numbers: digits only, otherwise nothing. std::from_chars accepts a minus, so check the characters yourself. std::errc::result_out_of_range means "too big".',
+  'TIMEOUT: split at the first character that is not a digit. Turn the unit into a factor: 1, 1000 or 60000.',
+  'Compare the number with the maximum before you multiply. If it is already above 300000, it is too long with every unit.',
+]
+
+[[exercise]]
+id = "deadline_budget"
+dir = "10_deadline_budget"
+title = "Nobody is waiting any more"
+kind = "fix"
+mode = "test"
+level = 4
+edit = ["deadline_budget.hpp"]
+concepts = ["deadline propagation", "bulkhead", "RAII", "graceful degradation"]
+docs = ["https://grpc.io/docs/guides/deadlines/", "https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange"]
+hints = [
+  'at_most: the new budget is the smaller one of t and remaining(). And remaining() is at least 0.',
+  'A defaulted move copies the pointer, so two Slots give the same place back. Empty the old one with std::exchange, and check for nullptr in the destructor.',
+  'enter: between the check and the decrease another thread can come in. Use a loop with compare_exchange_weak.',
+  'Move the ads into a function of their own. Its return ends the life of the slot, and a try/catch there turns every std::exception into "no ads".',
+  'The ads get min(200 ms, remaining - 500 ms). If that is not positive, skip them.',
+]
+
+[[exercise]]
+id = "checkpoint_resilient_client"
+dir = "11_checkpoint_resilient_client"
+title = "Checkpoint: a client that survives the night"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["checkpoint_resilient_client.hpp"]
+concepts = ["resilience", "retry", "circuit breaker", "stale fallback"]
+docs = ["https://sre.google/sre-book/addressing-cascading-failures/", "https://martinfowler.com/bliki/CircuitBreaker.html"]
+hints = [
+  'Write one private function for a single attempt. It counts, calls the transport, turns an exception into a Reply with status 0, and tells the breaker about the result.',
+  'The breaker needs two members: the failures in a row, and until when it is open. If you do not reset the failures when it opens, one more failure after the cooldown opens it again: that is half-open for free.',
+  'The loop: breaker open? count refused and stop. No time left? stop. Attempt. Then decide: return, throw BadRequest, or wait.',
+  'Before you wait, ask the breaker again. If the last failure has opened it, this get is refused now, without the wait.',
+  'After the loop there are only two ways: the last good answer for this key with stale = true, or Unavailable.',
+]

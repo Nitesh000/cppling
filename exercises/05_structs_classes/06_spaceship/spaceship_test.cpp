@@ -5,31 +5,38 @@
 #include <algorithm>
 #include <vector>
 
+namespace {
+
+Version version(int big, int small, int patch) { return {big, small, patch}; }
+Card card(Suit suit, int rank) { return {suit, rank}; }
+
+}  // namespace
+
 TEST_CASE("versions are compared from left to right") {
-    CHECK_MESSAGE(Version{1, 0, 0} < Version{2, 0, 0}, "1.0.0 is older than 2.0.0");
-    CHECK_MESSAGE(Version{1, 9, 9} < Version{2, 0, 0}, "1.9.9 is older than 2.0.0");
-    CHECK_MESSAGE(Version{1, 9, 3} < Version{1, 10, 0}, "1.9.3 is older than 1.10.0");
-    CHECK_MESSAGE(Version{1, 2, 3} < Version{1, 2, 4}, "1.2.3 is older than 1.2.4");
+    CHECK_MESSAGE(version(1, 0, 0) < version(2, 0, 0), "1.0.0 is older than 2.0.0");
+    CHECK_MESSAGE(version(1, 9, 9) < version(2, 0, 0), "1.9.9 is older than 2.0.0");
+    CHECK_MESSAGE(version(1, 9, 3) < version(1, 10, 0), "1.9.3 is older than 1.10.0");
+    CHECK_MESSAGE(version(1, 2, 3) < version(1, 2, 4), "1.2.3 is older than 1.2.4");
 }
 
 TEST_CASE("the other comparisons of versions agree") {
-    CHECK(Version{2, 0, 0} > Version{1, 9, 9});
-    CHECK(Version{1, 2, 3} >= Version{1, 2, 3});
-    CHECK(Version{1, 2, 3} <= Version{1, 2, 3});
-    CHECK_FALSE(Version{1, 2, 3} < Version{1, 2, 3});
-    CHECK(Version{1, 2, 3} == Version{1, 2, 3});
-    CHECK(Version{1, 2, 3} != Version{1, 2, 4});
+    CHECK(version(2, 0, 0) > version(1, 9, 9));
+    CHECK(version(1, 2, 3) >= version(1, 2, 3));
+    CHECK(version(1, 2, 3) <= version(1, 2, 3));
+    CHECK_FALSE(version(1, 2, 3) < version(1, 2, 3));
+    CHECK(version(1, 2, 3) == version(1, 2, 3));
+    CHECK(version(1, 2, 3) != version(1, 2, 4));
 }
 
 TEST_CASE("the rank of a card decides first") {
-    CHECK_MESSAGE(Card{Suit::spades, 3} < Card{Suit::clubs, 14}, "the ace of clubs beats the 3 of spades");
-    CHECK_MESSAGE(Card{Suit::hearts, 11} > Card{Suit::spades, 10}, "the jack of hearts beats the 10 of spades");
+    CHECK_MESSAGE(card(Suit::spades, 3) < card(Suit::clubs, 14), "the ace of clubs beats the 3 of spades");
+    CHECK_MESSAGE(card(Suit::hearts, 11) > card(Suit::spades, 10), "the jack of hearts beats the 10 of spades");
 }
 
 TEST_CASE("the suit decides between equal ranks") {
-    CHECK(Card{Suit::clubs, 9} < Card{Suit::diamonds, 9});
-    CHECK(Card{Suit::diamonds, 9} < Card{Suit::hearts, 9});
-    CHECK(Card{Suit::hearts, 9} < Card{Suit::spades, 9});
+    CHECK(card(Suit::clubs, 9) < card(Suit::diamonds, 9));
+    CHECK(card(Suit::diamonds, 9) < card(Suit::hearts, 9));
+    CHECK(card(Suit::hearts, 9) < card(Suit::spades, 9));
 }
 
 TEST_CASE("equal cards are neither smaller nor greater") {

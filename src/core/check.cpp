@@ -107,6 +107,9 @@ Strings library_objects(const Course& c, const Exercise& e, const Library& lib) 
     static std::mutex m;
     std::scoped_lock lock(m);
     auto flags = lib.plain ? Strings{"-O1", "-pthread"} : base_flags(e);
+    // No debug information for libraries: next to theirs, GCC's sanitizers fail
+    // to find the line numbers of the learner's own header files.
+    std::erase(flags, "-g");
     std::string key = toolchain().cxx + toolchain().version;
     for (auto& f : flags) key += f;
     std::ostringstream name;

@@ -1,0 +1,197 @@
+id = "21_libraries"
+title = "Everyday libraries"
+part = "Popular libraries"
+summary = 'Nobody writes everything alone. These libraries are in thousands of C++ projects, and knowing them makes you useful from your first day.'
+
+[[exercise]]
+id = "json_orders"
+dir = "01_json_orders"
+title = "Bug hunt: the order without a note"
+kind = "debug"
+mode = "test"
+level = 2
+edit = ["json_orders.hpp"]
+concepts = ["nlohmann/json", "parsing", "exceptions at boundaries"]
+docs = ["https://json.nlohmann.me/api/basic_json/at/", "https://json.nlohmann.me/api/basic_json/value/"]
+hints = [
+  'Use `.at("key")` instead of `["key"]` for reading. It throws an exception for a missing key.',
+  'All exceptions of the library derive from `nlohmann::json::exception`. Catch that, and throw a std::invalid_argument with its message.',
+  'For the note, look first: `auto it = j.find("note");`. Read it only if `it != j.end() && !it->is_null()`.',
+  'confirmation: build a `nlohmann::json j = {{"order", order.id}, ...};` and return `j.dump()`. The library takes care of quotes.',
+]
+
+[[exercise]]
+id = "json_mapping"
+dir = "02_json_mapping"
+title = "Your structs, as JSON"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["json_mapping.hpp"]
+concepts = ["to_json", "from_json", "NLOHMANN_DEFINE_TYPE", "serialisation"]
+docs = ["https://json.nlohmann.me/features/arbitrary_types/", "https://json.nlohmann.me/features/enum_conversion/"]
+hints = [
+  'Window is an easy case: one line with the macro, directly after the struct.',
+  'The macro for enums, NLOHMANN_JSON_SERIALIZE_ENUM, turns an unknown text into the first value without a word. Write to_json and from_json for Theme yourself, before Settings uses them.',
+  'In from_json for Settings, `s.volume = j.value("volume", s.volume);` keeps the default of the struct. That works for theme and windows as well.',
+  'font: in to_json, `if (s.font) j["font"] = *s.font;`. In from_json, look with find. After that, check the volume.',
+  'Then save is `nlohmann::json(settings).dump()`, and load is `nlohmann::json::parse(text).get<Settings>()`.',
+]
+
+[[exercise]]
+id = "fmt_receipt"
+dir = "03_fmt_receipt"
+title = "Print a receipt"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["fmt_receipt.hpp"]
+concepts = ["{fmt}", "fmt::formatter", "fmt::join", "dynamic width"]
+docs = ["https://fmt.dev/11.0/api/", "https://fmt.dev/11.0/syntax/"]
+hints = [
+  'Build the finished text first, such as "12.50 EUR", and hand it to the formatter of the base class. It does the alignment.',
+  '`{:02}` prints a number with at least two digits, filled with zeros. Take care of the minus sign yourself: -5 / 100 is 0.',
+  'receipt: name and tags together are the label. The price gets all characters that are left: width minus the length of the label, but never less than 0.',
+  'A format for "right-aligned, filled with dots, width as a parameter": `{:.>{}}`.',
+]
+
+[[exercise]]
+id = "spdlog_lazy"
+dir = "04_spdlog_lazy"
+title = "Logging that costs nothing when it is off"
+kind = "optimize"
+mode = "test"
+level = 3
+edit = ["spdlog_lazy.hpp"]
+concepts = ["spdlog", "log levels", "sinks", "lazy evaluation"]
+docs = ["https://github.com/gabime/spdlog/wiki/3.-Custom-formatting", "https://github.com/gabime/spdlog/wiki/4.-Sinks"]
+hints = [
+  'make_logger: create the sink with std::make_shared<spdlog::sinks::ostream_sink_mt>(out), then the logger with name and sink. Then set_pattern, set_level and flush_on.',
+  'The pattern is "[%l] %n: %v".',
+  'Importer: the text of the warning is built for every row, even for the good ones. Move it to where it is needed.',
+  'Either ask first, `if (log_->should_log(spdlog::level::debug))`, also for the warning. Or write a fmt::formatter<Row> and pass the row itself: `log_->debug("reading {}", row)`.',
+]
+
+[[exercise]]
+id = "cli11_backup"
+dir = "05_cli11_backup"
+title = "A command line like the big ones"
+kind = "complete"
+mode = "test"
+level = 2
+edit = ["cli11_backup.hpp"]
+concepts = ["CLI11", "command line options", "exit codes"]
+docs = ["https://cliutils.github.io/CLI11/book/chapters/options.html", "https://cliutils.github.io/CLI11/book/chapters/flags.html"]
+hints = [
+  'Make an Options object, and bind each option to one of its members. The name "source" without dashes is a positional argument.',
+  'Bound to a std::vector, an option accepts several values. Bound to an int, a flag counts how often it is given.',
+  'Does -x swallow the folders behind it? Options with a vector take all values they can get. `->allow_extra_args(false)` limits them to one each time.',
+  'Wrap parse in try/catch for CLI::ParseError. Then `int code = app.exit(e, text, text);` with a std::ostringstream gives you both the exit code and the output.',
+]
+
+[[exercise]]
+id = "toml_config"
+dir = "06_toml_config"
+title = "Settings that people like to write"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["toml_config.hpp"]
+concepts = ["toml++", "configuration", "helpful error messages"]
+docs = ["https://marzer.github.io/tomlplusplus/", "https://toml.io/en/v1.0.0"]
+hints = [
+  'toml::parse throws a toml::parse_error. It has `source().begin.line` and `description()`.',
+  '`table.get("port")` gives a pointer to the node, or nullptr if the key is missing. `node->as_integer()` gives nullptr if it is another type. So you can tell the two cases apart.',
+  'Write a small helper that throws a ConfigError from a source region and a text. And one that reads a required text from a table: you need it for path and target.',
+  '`as_integer()->get()` is a std::int64_t. Compare it with 1 and 65535 before you turn it into an int.',
+  '[[route]] is an array of tables: `node->as_array()`, and for each entry `entry.as_table()`. Both can be nullptr. The line of a table is `table->source().begin.line`.',
+]
+
+[[exercise]]
+id = "magic_enum_names"
+dir = "07_magic_enum_names"
+title = "No more endless switches"
+kind = "refactor"
+mode = "test"
+level = 2
+edit = ["magic_enum_names.hpp"]
+concepts = ["magic_enum", "enum class", "template specialisation"]
+docs = ["https://github.com/Neargye/magic_enum/blob/master/doc/reference.md", "https://github.com/Neargye/magic_enum/blob/master/doc/limitations.md"]
+hints = [
+  'enum_name returns an empty text if a value has no name. That is the case for "unknown(17)".',
+  'parse is one line: enum_cast with magic_enum::case_insensitive.',
+  'HttpStatus has values above 127. Specialise enum_range for it, directly after the enum and before the first use.',
+  'choices: `magic_enum::enum_names<E>()` is an array. In front of the last name comes " or ", in front of the others ", ", and in front of the first one nothing.',
+]
+
+[[exercise]]
+id = "taskflow_report"
+dir = "08_taskflow_report"
+title = "Draw the work as a graph"
+kind = "refactor"
+mode = "test"
+level = 3
+timeout = 30
+edit = ["taskflow_report.hpp"]
+concepts = ["Taskflow", "task graphs", "parallelism"]
+docs = ["https://taskflow.github.io/taskflow/index.html", "https://taskflow.github.io/taskflow/ExceptionHandling.html"]
+hints = [
+  'Create one task for each step: `auto merge = flow.emplace([&] { steps.merge(); });`.',
+  'Six arrows need only three lines: `merge.succeed(users, orders)`, then merge.precede with two tasks, then publish.succeed with two.',
+  '`executor.run(flow)` only starts the graph and returns a future. With `.get()` you wait for the end, and get the exception of a failed step.',
+]
+
+[[exercise]]
+id = "moodycamel_log"
+dir = "09_moodycamel_log"
+title = "Don't wait for the disk"
+kind = "optimize"
+mode = "test"
+level = 4
+timeout = 30
+edit = ["moodycamel_log.hpp"]
+concepts = ["ConcurrentQueue", "producer and consumer", "batching", "clean shutdown"]
+docs = ["https://github.com/cameron314/concurrentqueue", "https://en.cppreference.com/w/cpp/thread/jthread"]
+hints = [
+  'You need a queue, and a std::jthread that runs a loop: take many, write them, repeat. log() only calls enqueue.',
+  'The writer sleeps in wait_dequeue_bulk. So how does the destructor wake it up? Send a special element, for example an empty std::optional<std::string>.',
+  'The special element may overtake lines from other threads. When it arrives, write what you have, then go on with try_dequeue_bulk until that returns 0.',
+  'The order of the members matters: the thread must be the last one. So it starts after the queue exists, and is joined before the queue is destroyed.',
+]
+
+[[exercise]]
+id = "google_benchmark"
+dir = "10_google_benchmark"
+title = "Measure the right thing"
+kind = "fix"
+mode = "test"
+level = 3
+optimize = true
+edit = ["google_benchmark.hpp"]
+libs = ["benchmark"]
+concepts = ["Google Benchmark", "DoNotOptimize", "benchmark setup"]
+docs = ["https://github.com/google/benchmark/blob/main/docs/user_guide.md"]
+hints = [
+  'Everything before the loop `for (auto _ : state)` runs once and is not measured.',
+  'BM_sort: after the first round the numbers are sorted. Keep the original, and give every round a copy.',
+  'The copy should not be measured: `state.PauseTiming();`, copy, `state.ResumeTiming();`.',
+  'At the end, after the loop: `state.SetItemsProcessed(state.iterations() * state.range(0));`.',
+]
+
+[[exercise]]
+id = "logstat_cli"
+dir = "11_logstat_cli"
+title = "Checkpoint: a tool with a configuration"
+kind = "project"
+mode = "test"
+level = 4
+edit = ["logstat_cli.hpp"]
+concepts = ["CLI11", "toml++", "nlohmann/json", "layered settings"]
+docs = ["https://cliutils.github.io/CLI11/book/", "https://marzer.github.io/tomlplusplus/", "https://json.nlohmann.me/api/basic_json/parse/"]
+hints = [
+  'Split the work: a struct Settings, a struct with the numbers of one service, and functions for reading the settings, counting, and each kind of output. run() only connects them.',
+  'Bind --min-level and --format to empty strings. After reading the file, change the settings only if the string is not empty. So an explicit "debug" wins over the file.',
+  'CLI11 can check a text with your own function: `->check([](const std::string& s) { return known(s) ? "" : "unknown value"; })`. An empty result means: fine. The error message then names the option.',
+  '`nlohmann::json::parse(line, nullptr, false)` returns a value with is_discarded() instead of throwing. Then check is_object(), and the types of the three fields.',
+  'toml::parse_file throws a toml::parse_error if the file is missing or broken. Collect everything about the file in one try block that returns 2.',
+]

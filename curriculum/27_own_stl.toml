@@ -1,0 +1,230 @@
+id = "27_own_stl"
+title = "Build your own STL"
+part = "Deep C++"
+summary = 'Write the smart pointers and containers you have used all along. Afterwards you know what they cost and why they have their rules.'
+
+[[exercise]]
+id = "own_unique_ptr"
+dir = "01_own_unique_ptr"
+title = "std::unique_ptr from scratch"
+kind = "complete"
+mode = "test"
+level = 3
+edit = ["own_unique_ptr.hpp"]
+concepts = ["std::unique_ptr", "std::exchange", "custom deleter", "[[no_unique_address]]"]
+docs = ["https://en.cppreference.com/w/cpp/memory/unique_ptr", "https://en.cppreference.com/w/cpp/utility/exchange"]
+hints = [
+  'Write release and reset first. The destructor and the move functions become one-liners with them.',
+  '`std::exchange(pointer_, p)` stores p and returns the old pointer. Call the deleter with the old one afterwards, if it is not nullptr.',
+  'The move constructor takes `other.release()` and moves the deleter. The assignment is `reset(other.release())`, plus the deleter. This is safe for self-assignment, too.',
+  'For the size, remember how an empty member can take no space: the attribute from the quiz about object layout.',
+]
+
+[[exercise]]
+id = "own_vector"
+dir = "02_own_vector"
+title = "std::vector, exception-safe"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["own_vector.hpp"]
+concepts = ["std::vector", "strong exception guarantee", "std::move_if_noexcept", "copy-and-swap"]
+docs = ["https://en.cppreference.com/w/cpp/container/vector/push_back", "https://en.cppreference.com/w/cpp/utility/move_if_noexcept", "https://en.cppreference.com/w/cpp/memory/destroy_n"]
+hints = [
+  'Growing has a fixed order: get the new block, create all elements in it, and only then destroy the old ones and free the old block. If something throws, clean up the new block and throw again.',
+  'When emplace_back grows, create the NEW element first, at its final place in the new block. Its arguments may refer to an element that you are about to move.',
+  '`std::construct_at(block + i, std::move_if_noexcept(data_[i]))` copies or moves, whichever is safe. In the catch block, destroy exactly the elements you have created.',
+  'Add a private or public swap function. Then: move constructor = swap with an empty vector; assignment = make a copy (or take over), then swap.',
+  'Let the copy constructor delegate: `Vector(const Vector& other) : Vector() { ... }`. The object then counts as complete, and its destructor runs if a copy throws.',
+]
+
+[[exercise]]
+id = "own_string"
+dir = "03_own_string"
+title = "A string that hides short texts"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["own_string.hpp"]
+concepts = ["short string optimisation", "union", "self-referential objects"]
+docs = ["https://en.cppreference.com/w/cpp/string/basic_string", "https://en.cppreference.com/w/cpp/language/union"]
+hints = [
+  'Start with the members: data_, size_, and the anonymous union. Add a helper is_short() that compares data_ with small_.',
+  'Every `delete[] data_` now needs a condition, and every read of capacity_ too: a short string has no capacity_, its answer is always 15.',
+  'swap can no longer just exchange the three members, because data_ may point into the object itself. Write a function `take(String& other)` with two cases instead: copy the small buffer, or take over the block.',
+  'append: writing capacity_ destroys small_, since they share their bytes. The text to append may be in there. Copy everything into the new block first.',
+]
+
+[[exercise]]
+id = "own_optional"
+dir = "04_own_optional"
+title = "Bug hunt: the haunted optional"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["own_optional.hpp"]
+concepts = ["std::optional", "object lifetime", "union", "self-assignment"]
+docs = ["https://en.cppreference.com/w/cpp/utility/optional", "https://en.cppreference.com/w/cpp/utility/optional/operator%3D"]
+hints = [
+  'Compare each function with the table of the four cases in the comment. Which functions ignore one of the cases?',
+  'The two constructors that copy and move look almost the same. What is the difference?',
+  'emplace: what happens to a value that is already there? And what does the flag say while the constructor is running, or after it has thrown?',
+  'Copy assignment: read it with the thought that `other` and `*this` are the same object. If both are full, assign value to value.',
+]
+
+[[exercise]]
+id = "own_shared_ptr"
+dir = "05_own_shared_ptr"
+title = "Counting owners"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["own_shared_ptr.hpp"]
+concepts = ["std::shared_ptr", "control block", "std::weak_ptr", "compare_exchange"]
+docs = ["https://en.cppreference.com/w/cpp/memory/shared_ptr", "https://en.cppreference.com/w/cpp/memory/weak_ptr/lock", "https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange"]
+hints = [
+  'Put the logic into ControlBlock: add_strong, drop_strong, add_weak, drop_weak. drop_strong destroys the object when it saw a 1, and then calls drop_weak. drop_weak does `delete this` when it saw a 1.',
+  '`template <class U> struct PointerBlock : ControlBlock { U* object; void destroy_object() override { delete object; } }`. The constructor of SharedPtr is a template, so it still knows U.',
+  'Assignment by value: `other` is a copy already. Swap both members with it, and its destructor takes care of the old object.',
+  'lock: "increase if not zero" must be one atomic step. Loop: read the value; if it is 0, give up; otherwise compare_exchange_weak(n, n + 1).',
+  'For make_shared_own, a block that contains the object in a union: create it with std::construct_at in the constructor, and destroy it with std::destroy_at in destroy_object. The destructor of the block does nothing.',
+]
+
+[[exercise]]
+id = "own_function"
+dir = "06_own_function"
+title = "One type for everything you can call"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["own_function.hpp"]
+concepts = ["type erasure", "std::function", "small buffer optimisation", "virtual functions"]
+docs = ["https://en.cppreference.com/w/cpp/utility/functional/function", "https://en.cppreference.com/w/cpp/types/decay"]
+hints = [
+  'First make it work with the heap only: `template <class F> struct Holder : Callable { F f; ... }`, and `callable_ = new Holder<std::decay_t<F>>(std::forward<F>(f));`.',
+  'To copy an object of unknown type, Callable needs a virtual function that creates a copy: the holder knows its own type. For moving out of a buffer it needs another one.',
+  'Now the buffer: a constexpr bool that checks the size of the holder (at most 24), its alignment, and std::is_nothrow_move_constructible_v<F>. With `if constexpr`, choose between std::construct_at in the buffer and new.',
+  'The Function is small if callable_ points to its own buffer_. Then use std::destroy_at, otherwise delete.',
+  'With R = void, `return f(...)` would not compile if f returns something. Use `if constexpr (std::is_void_v<R>)`.',
+]
+
+[[exercise]]
+id = "own_list_tests"
+dir = "07_own_list_tests"
+title = "Test a list, break a list"
+kind = "write tests"
+mode = "mutate"
+level = 4
+edit = ["own_list_tests_test.cpp"]
+concepts = ["std::list", "invariants", "sentinel", "mutation testing"]
+docs = ["https://en.cppreference.com/w/cpp/container/list", "https://en.cppreference.com/w/cpp/container/list/splice"]
+hints = [
+  'Write a function expect(list, values) that checks size(), empty(), the way forwards, and the way backwards with --it. Limit the number of steps, in case the list has become an endless ring.',
+  'Call it for BOTH lists after a copy, a move or a splice. What should the source look like?',
+  'insert and erase return positions. Check what they point to, for the front, the middle and the end.',
+  'Continue to use a list after each operation: push something into a list that was emptied, moved from, or spliced away.',
+]
+
+[[exercise.mutant]]
+desc = 'erase repairs only the links in the forward direction'
+file = "own_list.hpp"
+old = "        after->previous = dead->previous;\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'erase returns the element in front of the erased one'
+file = "own_list.hpp"
+old = '''        Link* after = dead->next;'''
+new = '''        Link* before = dead->previous;
+        Link* after = dead->next;
+        if (before != &sentinel_) {
+            before->next = after;
+            after->previous = before;
+            delete static_cast<Node*>(dead);
+            --size_;
+            return iterator(before);
+        }'''
+
+[[exercise.mutant]]
+desc = 'insert returns the position behind the new element'
+file = "own_list.hpp"
+old = "return iterator(node);"
+new = "return iterator(node->next);"
+
+[[exercise.mutant]]
+desc = 'after a splice, the source list still reports its old size'
+file = "own_list.hpp"
+old = "        other.size_ = 0;\n        other.sentinel_.next = other.sentinel_.previous = &other.sentinel_;\n"
+new = "        other.sentinel_.next = other.sentinel_.previous = &other.sentinel_;\n"
+
+[[exercise.mutant]]
+desc = 'splice always adds the elements at the end, no matter which position it got'
+file = "own_list.hpp"
+old = "        Link* after = where.link_;\n        Link* first = other.sentinel_.next;"
+new = "        Link* after = where.link_ ? &sentinel_ : nullptr;\n        Link* first = other.sentinel_.next;"
+
+[[exercise.mutant]]
+desc = 'splice forgets one backward link in the target'
+file = "own_list.hpp"
+old = "        after->previous = last;\n"
+new = ""
+
+[[exercise.mutant]]
+desc = 'assignment adds the new values to the old ones'
+file = "own_list.hpp"
+old = "        clear();\n        splice(end(), other);"
+new = "        splice(end(), other);"
+
+[[exercise]]
+id = "own_hash_map"
+dir = "08_own_hash_map"
+title = "A flat hash map"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["own_hash_map.hpp"]
+concepts = ["open addressing", "linear probing", "backward shift deletion", "load factor"]
+docs = ["https://en.wikipedia.org/wiki/Open_addressing", "https://en.wikipedia.org/wiki/Linear_probing"]
+hints = [
+  'Write one helper: locate(key) returns the slot with this key, or the empty slot where the search ended. find, operator[] and erase all begin with it.',
+  'operator[]: look first. Only if the key is missing, check `(size_ + 1) * 4 > capacity * 3`, grow, and locate again, because all homes have changed.',
+  'grow: create a new vector of double size (at least 8), swap it with slots_, and put each old entry into the slot that locate returns.',
+  'erase: for each element at slot i behind the gap, compute two distances around the ring: from its home to i, and from the gap to i. `(i - home) & (capacity - 1)` works, even when the subtraction wraps around.',
+  'If the distance from home is at least as large as the distance from the gap, move the element into the gap, and i becomes the new gap.',
+]
+
+[[exercise]]
+id = "own_variant"
+dir = "09_own_variant"
+title = "One of many types"
+kind = "complete"
+mode = "test"
+level = 5
+edit = ["own_variant.hpp"]
+concepts = ["std::variant", "function table", "parameter pack", "fold expression"]
+docs = ["https://en.cppreference.com/w/cpp/utility/variant", "https://en.cppreference.com/w/cpp/utility/variant/visit2", "https://en.cppreference.com/w/cpp/language/fold"]
+hints = [
+  'First you need the position of T in Ts. A constexpr function can fill an array `bool same[] = {std::same_as<T, Ts>...};` and search for true.',
+  'Then two private helpers: `as<T>()` casts memory_ to T*, and `create<T>(args...)` constructs a T and sets index_.',
+  'visit: `using Call = R (*)(F&, Variant&);` and `static constexpr Call table[] = { [](F& g, Variant& v) -> R { return g(*v.template as<Ts>()); }... };`',
+  'With visit, the rest is short. Destroying: visit with `[](auto& x) { std::destroy_at(&x); }`. Copying and moving: visit the other variant, and create the same type here.',
+  'operator= gets a finished new value in `other`. Destroy the old one, then move from other. Nothing in there can throw.',
+]
+
+[[exercise]]
+id = "checkpoint_own_deque"
+dir = "10_checkpoint_own_deque"
+title = "Checkpoint: a deque that std::ranges loves"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["checkpoint_own_deque.hpp"]
+concepts = ["ring buffer", "random access iterator", "std::ranges", "exception safety"]
+docs = ["https://en.cppreference.com/w/cpp/iterator/random_access_iterator", "https://en.cppreference.com/w/cpp/container/deque", "https://en.cppreference.com/w/cpp/memory/construct_at"]
+hints = [
+  'Write a helper slot(i) that computes (first_ + i) % capacity_. Then operator[], pop_back and emplace_back are short. For emplace_front, the slot is the one before first_, or the last one if first_ is 0.',
+  'Growing: get the new block, create the new element in it first, then move the old ones over in order, so that first_ is 0 again. For emplace_front, the new element goes to slot 0 and the old ones start at 1.',
+  'Copy and move as in own_vector: a swap function, a copy constructor that delegates to Deque(), and assignments that swap.',
+  'Iterator: write operator+= with a signed number, and build all other arithmetic on it. `n + it`, `it + n` and `a - b` are friend functions. <=> gives you all four order comparisons.',
+  'The conversion to a const iterator is a constructor from Iterator<false> with `requires Const`. Iterator<true> must be a friend, to read the private members.',
+]

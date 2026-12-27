@@ -16,7 +16,7 @@ static void with_injection(Test test) {
 }
 
 TEST_CASE("the constructor says what the service needs") {
-    CHECK_MESSAGE(std::is_constructible_v<InvoiceService, Config, Day, Printer&>, "needed: InvoiceService(Config, std::function<long()>, Printer&)");
+    CHECK_MESSAGE((std::is_constructible_v<InvoiceService, Config, Day, Printer&>), "needed: InvoiceService(Config, std::function<long()>, Printer&)");
     CHECK_MESSAGE(!std::is_default_constructible_v<InvoiceService>, "InvoiceService() hides what the class needs");
 }
 

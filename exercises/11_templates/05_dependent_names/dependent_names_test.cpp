@@ -40,9 +40,8 @@ TEST_CASE("a downloader writes to its own log") {
     Downloader<Memory> d;
     d.download("example.org/a");
     d.download("example.org/b");
-    CHECK_MESSAGE(d.sink().lines == std::vector<std::string>{"download 1: example.org/a", "download 2: example.org/b"},
-                  "the messages should be in the downloader's own sink, which now has " << d.sink().lines.size()
-                                                                                       << " lines");
+    const std::vector<std::string> expected = {"download 1: example.org/a", "download 2: example.org/b"};
+    CHECK_MESSAGE(d.sink().lines == expected, "the messages should be in the downloader's own sink");
     CHECK_MESSAGE(program_log.empty(), "the log of the whole program received " << program_log.size() << " messages");
 }
 

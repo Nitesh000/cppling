@@ -1,0 +1,241 @@
+id = "34_low_latency"
+title = "Low latency & trading"
+part = "Industry expert"
+summary = 'When every microsecond counts: measure the tail, stay away from the allocator, parse without copies, and build the matching engine of an exchange.'
+
+[[exercise]]
+id = "latency_histogram"
+dir = "01_latency_histogram"
+title = "The average hides the pain"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["latency_histogram.hpp"]
+concepts = ["percentiles", "tail latency", "HdrHistogram", "std::bit_width"]
+docs = ["https://en.cppreference.com/w/cpp/numeric/bit_width", "https://github.com/HdrHistogram/HdrHistogram"]
+hints = [
+  'std::bit_width(64) is 7. How far must you shift a value with 7 bits so that 6 bits are left? And one with 8 bits?',
+  'After `value >> shift` you have a number from 32 to 63. For a shift of 1 the buckets begin at 64, for 2 at 96. So the bucket is `shift * 32 + (value >> shift)`.',
+  'highest_in goes back: `shift = bucket / 32 - 1`, `top = bucket - shift * 32`. The highest value has only ones in the lower `shift` bits.',
+  'percentile: `wanted` is p * count / 100, rounded up, but at least 1. Add up the buckets until you reach it.',
+]
+
+[[exercise]]
+id = "fixed_point_prices"
+dir = "02_fixed_point_prices"
+title = "Bug hunt: the missing cent"
+kind = "debug"
+mode = "test"
+level = 4
+edit = ["fixed_point_prices.hpp"]
+concepts = ["fixed point", "integer overflow", "tick size", "rounding"]
+docs = ["https://en.cppreference.com/w/cpp/language/operator_arithmetic", "https://en.cppreference.com/w/cpp/utility/format/spec"]
+hints = [
+  '1.15 * 10000 is a tiny bit less than 11500 in double, and the cast cuts off the rest. Rounding would hide the problem for a while. Leave out the double completely.',
+  'Go through the characters. Each digit makes `value = value * 10 + digit`. Count the digits behind the point, and at the end multiply by 10 until there are 4.',
+  'Overflow: check BEFORE you multiply. The smallest Price is one further from 0 than the biggest, so it is easier to collect all digits as a negative number and change the sign at the end.',
+  'format_price: handle the sign first, then the whole part and the 4 digits separately with {:04}. At the end remove at most two zeros.',
+  'The rest of -300 % 500 is -300 in C++. If the rest is negative, round_down must go one tick further. If the rest is 0, both functions return the price itself.',
+]
+
+[[exercise]]
+id = "market_feed"
+dir = "03_market_feed"
+title = "A million messages per second"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["market_feed.hpp"]
+concepts = ["binary protocols", "zero copy", "framing", "static polymorphism"]
+docs = ["https://en.cppreference.com/w/cpp/types/byte", "https://en.cppreference.com/w/cpp/container/span"]
+hints = [
+  'Write a small template `big_endian<T>(const std::byte* p)` first: a loop that shifts by 8 and adds the next byte, with std::to_integer.',
+  'The loop: while at least 2 bytes are left, read the length. If the message is not complete, stop. Look at the type, call the handler, then go on by 2 + length.',
+  'Compare with what is LEFT: `buffer.size() - used - 2 < length`.',
+  'The body of an add has 25 bytes: id at 0, side at 8, quantity at 9, symbol at 13, price at 21. One check at the beginning is enough for all of them.',
+  'std::string_view(reinterpret_cast<const char*>(p), 8) looks at the bytes in place. find_last_not_of(" ") finds the end of the symbol.',
+]
+
+[[exercise]]
+id = "spsc_cached_ring"
+dir = "04_spsc_cached_ring"
+title = "The fastest way between two threads"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["spsc_cached_ring.hpp"]
+sanitize = "thread"
+timeout = 30
+concepts = ["lock-free queue", "false sharing", "alignas", "cached indexes"]
+docs = ["https://en.cppreference.com/w/cpp/language/alignas", "https://en.cppreference.com/w/cpp/thread/hardware_destructive_interference_size", "https://en.cppreference.com/w/cpp/atomic/memory_order"]
+hints = [
+  '`alignas(64)` in front of a member makes it start on a new cache line. What must be together, and what must be apart?',
+  'The producer gets a plain std::size_t `head_copy_`. Nobody else touches it, so it needs no atomic.',
+  'push: if `tail - head_copy_ == Capacity`, load the real head_ into the copy, and compare again. Only then return false.',
+  'pop does the same with a copy of the tail, when `head == tail_copy_`.',
+]
+
+[[exercise]]
+id = "order_pool"
+dir = "05_order_pool"
+title = "No memory requests on the hot path"
+kind = "optimize"
+mode = "test"
+level = 4
+edit = ["order_pool.hpp"]
+concepts = ["object pool", "intrusive list", "free list", "generation counter"]
+docs = ["https://en.wikipedia.org/wiki/Object_pool_pattern", "https://en.wikipedia.org/wiki/Free_list"]
+hints = [
+  'A node has the order, `previous`, `next`, a generation, and whether it is in use. The constructor makes a std::vector<Node> with `capacity` nodes, and links all of them as the free list.',
+  'Use a special index, for example 0xFFFFFFFF, for "there is none". The queue needs `first_` and `last_`, the free list only its first node.',
+  'Write one private function `release(slot)`: take the node out of the queue, raise its generation, and put it on the free list. pop and cancel both use it.',
+  'Taking out a node: its previous one (or first_) must point to its next one, and its next one (or last_) back to its previous one.',
+]
+
+[[exercise]]
+id = "order_book"
+dir = "06_order_book"
+title = "Who wants to buy, and for how much?"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["order_book.hpp"]
+concepts = ["order book", "std::map", "std::greater", "secondary index"]
+docs = ["https://en.cppreference.com/w/cpp/container/map", "https://en.cppreference.com/w/cpp/utility/functional/greater_void", "https://en.wikipedia.org/wiki/Order_book"]
+hints = [
+  'You need two views of the same data: orders by id (a hash map), and totals by price (sorted, one map for each side).',
+  'std::map<Price, Total, std::greater<>> sorts from high to low. Then begin() is the best level on both sides.',
+  'reduce: work out first how much really goes away, `min(by, quantity of the order)`. Take this from the level and from the order.',
+  'cancel is reduce by everything the order still has. The level is erased when its number of orders becomes 0.',
+]
+
+[[exercise]]
+id = "risk_tests"
+dir = "07_risk_tests"
+title = "Tests that are worth millions"
+kind = "write tests"
+mode = "mutate"
+level = 3
+edit = ["risk_test.cpp"]
+concepts = ["pre-trade risk", "boundary tests", "specification", "mutation testing"]
+docs = ["https://github.com/doctest/doctest/blob/master/doc/markdown/assertions.md", "https://en.wikipedia.org/wiki/Knight_Capital_Group"]
+hints = [
+  'Write two small helpers, `buy(quantity, price, position)` and `sell(...)`, that call check_order with fixed limits and a last price of 1000. Then each test is one short line.',
+  'With a last price of 1000 and 10 percent, 1100 and 900 are allowed, 1101 and 899 are not.',
+  'The position has four cases: buying up to the limit, buying beyond it, and the same two for selling, with a negative position.',
+  'Two things are easy to forget: an order that makes a much too big position smaller, and an order with several problems at once. Which one is reported?',
+]
+
+[[exercise.mutant]]
+desc = 'an order for 0 shares passes'
+file = "risk.hpp"
+old = "order.quantity <= 0"
+new = "order.quantity < 0"
+
+[[exercise.mutant]]
+desc = 'the maximum quantity itself is refused'
+file = "risk.hpp"
+old = "order.quantity > limits.max_quantity"
+new = "order.quantity >= limits.max_quantity"
+
+[[exercise.mutant]]
+desc = 'prices that are far too low are not noticed'
+file = "risk.hpp"
+old = "std::abs(order.price - last_price)"
+new = "order.price - last_price"
+
+[[exercise.mutant]]
+desc = 'a price exactly at the allowed distance is refused'
+file = "risk.hpp"
+old = "distance * 100 > last_price"
+new = "distance * 100 >= last_price"
+
+[[exercise.mutant]]
+desc = 'the distance is measured from the price of the order, not from the last price'
+file = "risk.hpp"
+old = "> last_price * limits.max_distance_percent"
+new = "> order.price * limits.max_distance_percent"
+
+[[exercise.mutant]]
+desc = 'the value is calculated with the last price'
+file = "risk.hpp"
+old = "order.quantity * order.price > limits.max_value"
+new = "order.quantity * last_price > limits.max_value"
+
+[[exercise.mutant]]
+desc = 'an order with exactly the maximum value is refused'
+file = "risk.hpp"
+old = "order.price > limits.max_value"
+new = "order.price >= limits.max_value"
+
+[[exercise.mutant]]
+desc = 'a sell is counted like a buy'
+file = "risk.hpp"
+old = "position - order.quantity"
+new = "position + order.quantity"
+
+[[exercise.mutant]]
+desc = 'only the current position is checked, not the one after the trade'
+file = "risk.hpp"
+old = "std::abs(after) > limits.max_position &&"
+new = "std::abs(position) > limits.max_position &&"
+
+[[exercise.mutant]]
+desc = 'the position may not reach its limit'
+file = "risk.hpp"
+old = "std::abs(after) > limits.max_position &&"
+new = "std::abs(after) >= limits.max_position &&"
+
+[[exercise.mutant]]
+desc = 'there is no limit for negative positions'
+file = "risk.hpp"
+old = "std::abs(after) > limits.max_position &&"
+new = "after > limits.max_position &&"
+
+[[exercise.mutant]]
+desc = 'a position that is too big can no longer be reduced'
+file = "risk.hpp"
+old = " && std::abs(after) > std::abs(position)"
+new = ""
+
+[[exercise.mutant]]
+desc = 'the wrong problem is reported when the price and the value are both bad'
+file = "risk.hpp"
+old = "return Verdict::price_too_far;"
+new = "return order.quantity * order.price > limits.max_value ? Verdict::too_much_value : Verdict::price_too_far;"
+
+[[exercise]]
+id = "timing_wheel"
+dir = "08_timing_wheel"
+title = "A million alarm clocks"
+kind = "complete"
+mode = "test"
+level = 4
+edit = ["timing_wheel.hpp"]
+concepts = ["timers", "timing wheel", "iterator stability", "re-entrancy"]
+docs = ["https://en.cppreference.com/w/cpp/container/list", "https://en.cppreference.com/w/cpp/container/unordered_map"]
+hints = [
+  'Keep a counter `now_` with the number of ticks so far. A timer is due at now_ + delay, and its place is `due % number of places`.',
+  'cancel: a std::unordered_map from the id to a std::list iterator finds the timer at once. List iterators stay valid when other elements come and go.',
+  'tick: go through the list of ONE place. Fire only those with `due == now_`. The others are for a later round.',
+  'A callback may change the list you are walking over. First collect the ids that are due. Then for each id: look it up again (it may be cancelled), move the callback out, erase the timer, and only then call it.',
+]
+
+[[exercise]]
+id = "matching_engine"
+dir = "09_matching_engine"
+title = "Checkpoint: your own stock exchange"
+kind = "project"
+mode = "test"
+level = 5
+edit = ["matching_engine.hpp"]
+timeout = 20
+concepts = ["matching engine", "price-time priority", "order types", "determinism"]
+docs = ["https://en.wikipedia.org/wiki/Order_matching_system", "https://en.cppreference.com/w/cpp/container/map", "https://en.cppreference.com/w/cpp/container/list"]
+hints = [
+  'The data: for each side a std::map from the price to a std::list of waiting orders, with the best price first (std::greater<> for the bids). And an unordered_map from the id to side, price and list iterator.',
+  'The loop: while there is quantity left, the other side is not empty and its best price suits, trade with the FRONT order of the best level. Remove what is empty: the order from the list and the id map, and the level from the map.',
+  'To avoid writing everything twice, make `match` a template with the two maps as parameters: `match(order, asks_, bids_)` for a buy, the other way round for a sell. `opposite.key_comp()` knows which price is better.',
+  'fok: first only count how much is available at prices that suit. If it is not enough, return without touching the book.',
+  'replace: same price and not more quantity: change the number in place. Otherwise cancel, then submit a new limit order with the same id and side.',
+]

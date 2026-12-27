@@ -12,14 +12,16 @@ TEST_CASE("question 1: arguments of a thread") {
     int n = 1;
     auto add = [](int x) { x += 10; };
     { std::jthread t(add, n); }
-    CHECK_MESSAGE(question_1 == n, "question 1: wrong. Whose x does the thread change?");
+    const bool right = question_1 == n;
+    CHECK_MESSAGE(right, "question 1: wrong. Whose x does the thread change?");
 }
 
 TEST_CASE("question 2: std::ref") {
     int n = 1;
     auto add = [](int& x) { x += 10; };
     { std::jthread t(add, std::ref(n)); }
-    CHECK_MESSAGE(question_2 == n, "question 2: wrong. What does std::ref change, and when is the thread finished?");
+    const bool right = question_2 == n;
+    CHECK_MESSAGE(right, "question 2: wrong. What does std::ref change, and when is the thread finished?");
 }
 
 TEST_CASE("question 3: launch policies") {
@@ -30,7 +32,8 @@ TEST_CASE("question 3: launch policies") {
         auto c = std::async(std::launch::async, [&] { ++calls; });
         b.get();
     }
-    CHECK_MESSAGE(question_3 == calls.load(), "question 3: wrong. When does deferred work run? And what does the destructor of c do?");
+    const bool right = question_3 == calls.load();
+    CHECK_MESSAGE(right, "question 3: wrong. When does deferred work run? And what does the destructor of c do?");
 }
 
 TEST_CASE("question 4: exceptions") {
@@ -43,7 +46,8 @@ TEST_CASE("question 4: exceptions") {
     } catch (int n) {
         answer += n * 100;
     }
-    CHECK_MESSAGE(question_4 == answer, "question 4: wrong. Which line throws, and which lines are skipped?");
+    const bool right = question_4 == answer;
+    CHECK_MESSAGE(right, "question 4: wrong. Which line throws, and which lines are skipped?");
 }
 
 TEST_CASE("question 5: get") {
@@ -52,7 +56,8 @@ TEST_CASE("question 5: get") {
     p.set_value(3);
     int answer = f.get();
     if (f.valid()) answer += 10;
-    CHECK_MESSAGE(question_5 == answer, "question 5: wrong. How often can you call get() on a std::future?");
+    const bool right = question_5 == answer;
+    CHECK_MESSAGE(right, "question 5: wrong. How often can you call get() on a std::future?");
 }
 
 TEST_CASE("question 6: try_to_lock") {
@@ -72,5 +77,6 @@ TEST_CASE("question 6: try_to_lock") {
         std::unique_lock third(m, std::try_to_lock);
         if (third.owns_lock()) answer += 10;
     }
-    CHECK_MESSAGE(question_6 == answer, "question 6: wrong. Who holds the mutex at each of the two attempts?");
+    const bool right = question_6 == answer;
+    CHECK_MESSAGE(right, "question 6: wrong. Who holds the mutex at each of the two attempts?");
 }

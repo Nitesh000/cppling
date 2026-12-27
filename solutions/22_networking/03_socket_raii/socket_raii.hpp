@@ -48,9 +48,9 @@ private:
     int fd_ = -1;
 };
 
-inline std::pair<Socket, Socket> socket_pair() {
+inline std::pair<Socket, Socket> socket_pair(int domain = AF_UNIX) {
     int fds[2];
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+    if (::socketpair(domain, SOCK_STREAM, 0, fds) != 0)
         throw std::system_error(errno, std::generic_category(), "socketpair");
     // From here on, both descriptors have an owner.
     return {Socket(fds[0]), Socket(fds[1])};

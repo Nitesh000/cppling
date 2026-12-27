@@ -286,7 +286,7 @@ public:
         auto lsan = build_and_run("lsan", "int main() {\n    int* volatile p = new int(1);\n    p = nullptr;\n    return p != nullptr;\n}\n", {"-fsanitize=address"});
         report(lsan.output.contains("detected memory leaks"), false, "LeakSanitizer finds memory leaks", "Optional. It can't run inside a debugger and in some containers, so leaks may go unnoticed.\n" + ui::clip(lsan.output, 6));
 #endif
-        auto tsan = build_and_run("tsan", "#include <thread>\nint n;\nint main() {\n    std::thread t([] { ++n; });\n    ++n;\n    t.join();\n}\n", {"-fsanitize=thread"});
+        auto tsan = build_and_run("tsan", "#include <thread>\nint n;\nvoid count() {\n    for (int i = 0; i < 100000; ++i) ++n;\n}\nint main() {\n    std::thread a(count), b(count);\n    a.join();\n    b.join();\n}\n", {"-fsanitize=thread"});
         report(tsan.output.contains("data race"), false, "ThreadSanitizer finds data races", "The concurrency chapters need it. On Fedora: `sudo dnf install libtsan`. If it says \"unexpected memory mapping\": `sudo sysctl vm.mmap_rnd_bits=28`\n" + ui::clip(tsan.output, 6));
         std::error_code ec;
         fs::remove_all(dir, ec);
